@@ -5,7 +5,7 @@ homepage    = "https://autobrr.com"
 
 [inputs.host]
 type        = "string"
-description = "Address the web UI listens on"
+description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
 default     = "127.0.0.1"
 
 [inputs.port]
@@ -32,6 +32,13 @@ perm     = "0600"
 
 [service]
 exec = "{{bin}}/autobrr --config={{config_dir}}"
+
+# autobrr takes these over what config.toml says. The config is seeded, so
+# bale never writes it again, and a change to an input reaches an installed
+# instance through here.
+[service.env]
+AUTOBRR__HOST = "{{inputs.host}}"
+AUTOBRR__PORT = "{{inputs.port}}"
 
 [health]
 http = "/api/healthz/liveness"

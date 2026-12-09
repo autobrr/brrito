@@ -34,6 +34,7 @@ var (
 	// follows the rule for instance names.
 	rxpRecipeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	rxpInputName  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	rxpEnvName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	rxpPerm       = regexp.MustCompile(`^0[0-7]{3}$`)
 )
 
@@ -135,6 +136,10 @@ type File struct {
 type Service struct {
 	// Exec is the command line that starts the app in the foreground.
 	Exec string `toml:"exec"`
+	// Env is the environment the app starts with. An input goes here or into
+	// Exec when a change to it has to reach an app that is already installed:
+	// the engine rewrites the service on every apply, and a seeded file never.
+	Env map[string]string `toml:"env"`
 }
 
 // Health is how the engine knows the app is up after it started the service.
@@ -408,6 +413,21 @@ func (r *Recipe) validateService() error {
 
 	if err := r.validateText(r.Service.Exec); err != nil {
 		return errors.Wrap(err, "service exec")
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(r.Service.Env)) {
+		if !rxpEnvName.MatchString(name) {
+			return errors.New("invalid service env name '%s': must be letters, digits and underscores", name)
+		}
+
+		value := r.Service.Env[name]
+		if strings.ContainsAny(value, "\r\n") {
+			return errors.New("service env %s must be one line", name)
+		}
+
+		if err := r.validateText(value); err != nil {
+			return errors.Wrap(err, "service env %s", name)
+		}
 	}
 
 	return nil

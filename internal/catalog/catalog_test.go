@@ -37,19 +37,36 @@ func TestCatalog_Autobrr(t *testing.T) {
 	values := map[string]string{
 		recipe.VarBin:       "/var/lib/bale/instances/ze0s/autobrr/current/bin",
 		recipe.VarConfigDir: "/home/ze0s/.config/autobrr",
-		"inputs.host":       "127.0.0.1",
-		"inputs.port":       "7474",
+		recipe.VarOwner:     "ze0s",
+		recipe.VarInstance:  "autobrr2",
+		"inputs.host":       "0.0.0.0",
+		"inputs.port":       "7475",
 	}
 
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
 	assert.Equal(t, "/var/lib/bale/instances/ze0s/autobrr/current/bin/autobrr --config=/home/ze0s/.config/autobrr", exec)
 
+	// Host and port reach autobrr through the service, which bale rewrites
+	// on every apply. The seeded config is written once, so it must not hold
+	// them: a later change to an input would leave it behind.
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{"AUTOBRR__HOST": "0.0.0.0", "AUTOBRR__PORT": "7475"}, env)
+
 	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
 
 	config, err := recipe.Render(r.Templates[r.Files[0].Template], values)
 	require.NoError(t, err)
-	assert.Contains(t, config, "host = \"127.0.0.1\"\nport = 7474\n")
+	assert.Contains(t, config, "bale install autobrr --owner ze0s --name autobrr2 --set port=7475\n")
+
+	assert.NotRegexp(t, `(?m)^\s*(host|port)\s*=`, config)
 }
 
 func TestCatalog_FindByName_NotFound(t *testing.T) {

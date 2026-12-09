@@ -50,6 +50,10 @@ perm     = "0600"
 [service]
 exec = "{{bin}}/autobrr --config={{config_dir}}"
 
+[service.env]
+AUTOBRR__HOST = "{{inputs.host}}"
+AUTOBRR__PORT = "{{inputs.port}}"
+
 [health]
 http = "/api/healthz/liveness"
 port = "{{inputs.port}}"
@@ -115,7 +119,10 @@ func TestParse(t *testing.T) {
 	assert.Equal(t, Source{Default: "prebuilt", Prebuilt: &Prebuilt{Bins: []string{"autobrr", "autobrrctl"}}}, got.Source)
 	assert.Equal(t, []Dir{{Path: "{{config_dir}}", Perm: Perm{mode: 0o700, set: true}}, {Path: "{{config_dir}}/logs"}}, got.Dirs)
 	assert.Equal(t, []File{{Path: "{{config_dir}}/config.toml", Template: "templates/config.toml", Mode: FileModeSeed, Perm: Perm{mode: 0o600, set: true}}}, got.Files)
-	assert.Equal(t, &Service{Exec: "{{bin}}/autobrr --config={{config_dir}}"}, got.Service)
+	assert.Equal(t, &Service{
+		Exec: "{{bin}}/autobrr --config={{config_dir}}",
+		Env:  map[string]string{"AUTOBRR__HOST": "{{inputs.host}}", "AUTOBRR__PORT": "{{inputs.port}}"},
+	}, got.Service)
 	assert.Equal(t, &Health{HTTP: "/api/healthz/liveness", Port: "{{inputs.port}}"}, got.Health)
 	assert.Equal(t, map[string]string{"templates/config.toml": testTemplate}, got.Templates)
 
@@ -513,6 +520,21 @@ func TestParse_Errors(t *testing.T) {
 			name:    "service_exec_of_two_lines",
 			edit:    replace("recipe.toml", `exec = "{{bin}}/autobrr --config={{config_dir}}"`, `exec = "{{bin}}/autobrr\n--config={{config_dir}}"`),
 			wantErr: "service exec must be one line",
+		},
+		{
+			name:    "env_name_invalid",
+			edit:    replace("recipe.toml", `AUTOBRR__HOST = `, `AUTOBRR-HOST = `),
+			wantErr: "invalid service env name 'AUTOBRR-HOST': must be letters, digits and underscores",
+		},
+		{
+			name:    "env_of_two_lines",
+			edit:    replace("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, `AUTOBRR__HOST = "{{inputs.host}}\nLD_PRELOAD=/tmp/x.so"`),
+			wantErr: "service env AUTOBRR__HOST must be one line",
+		},
+		{
+			name:    "env_uses_unknown_variable",
+			edit:    replace("recipe.toml", `AUTOBRR__PORT = "{{inputs.port}}"`, `AUTOBRR__PORT = "{{inputs.webui_port}}"`),
+			wantErr: "service env AUTOBRR__PORT: unknown variable 'inputs.webui_port'",
 		},
 		{
 			name: "health_without_service",
