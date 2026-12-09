@@ -235,7 +235,9 @@ wait "$pid"
 		// systemd knows of no unit of bale's any more, loaded or on disk,
 		// and no link to one is left dangling.
 		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'bale-*'"))
-		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'bale-*'"))
+		// Listing unit files exits 1 when none matches, so the output is the
+		// answer, and an error message counts as output.
+		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'bale-*' 2>&1 || true"))
 		assert.Equal(t, brokenLinks, sh(t, instance, "find /etc/systemd/system -xtype l | sort"))
 
 		// What bale keeps for itself: the lock, the place for instances,
