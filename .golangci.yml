@@ -1,7 +1,5 @@
 version: "2"
 
-# Base: autobrr/qui's config, with harbrr's complexity and type-safety gates.
-
 issues:
   # Report every finding. Both caps must be lifted, or a linter's output is
   # truncated at 50 and repeated runs disagree about what exists.
@@ -23,7 +21,7 @@ formatters:
 
 linters:
   enable:
-    # --- inherited from autobrr/qui ---
+    # --- bugs and style ---
     - containedctx
     - copyloopvar
     - errname
