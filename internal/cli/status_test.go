@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"testing"
+
+	"github.com/autobrr/bale/internal/host"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestStatus(t *testing.T) {
+	a, f := newTestApp(t)
+
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+
+	assert.Equal(t, `Instance: ze0s/demo
+Recipe:   demo
+Version:  2.0.0
+Unit:     bale-demo.service, active, enabled
+Health:   healthy at http://127.0.0.1:7474/healthz
+Inputs:
+  port = 7474
+`, mustRun(t, a, "status", "demo"))
+
+	assert.JSONEq(t, `{
+		"owner": "ze0s",
+		"name": "demo",
+		"recipe": "demo",
+		"version": "2.0.0",
+		"inputs": {"port": "7474"},
+		"unit": "bale-demo.service",
+		"enabled": true,
+		"active": "active",
+		"health": {"url": "http://127.0.0.1:7474/healthz", "ok": true}
+	}`, mustRun(t, a, "status", "demo", "--output=json"))
+
+	// A status of an app that is down is still a status, and no failure.
+	require.NoError(t, f.StopUnit(t.Context(), testUnit))
+
+	assert.Equal(t, `Instance: ze0s/demo
+Recipe:   demo
+Version:  2.0.0
+Unit:     bale-demo.service, inactive, enabled
+Health:   unhealthy, could not reach: http://127.0.0.1:7474/healthz: connection refused
+Inputs:
+  port = 7474
+`, mustRun(t, a, "status", "demo"))
+
+	assert.JSONEq(t, `{
+		"owner": "ze0s",
+		"name": "demo",
+		"recipe": "demo",
+		"version": "2.0.0",
+		"inputs": {"port": "7474"},
+		"unit": "bale-demo.service",
+		"enabled": true,
+		"active": "inactive",
+		"health": {
+			"url": "http://127.0.0.1:7474/healthz",
+			"ok": false,
+			"detail": "could not reach: http://127.0.0.1:7474/healthz: connection refused"
+		}
+	}`, mustRun(t, a, "status", "demo", "-o", "json"))
+
+	_, err := run(t, a, "status", "demo", "--output=yaml")
+	require.EqualError(t, err, "unsupported output 'yaml': must be text or json")
+}
+
+func TestList(t *testing.T) {
+	a, f := newTestApp(t)
+
+	assert.Equal(t, "NAME  OWNER  RECIPE  VERSION  STATE\n", mustRun(t, a, "list"))
+	assert.Equal(t, "[]\n", mustRun(t, a, "list", "--output=json"))
+
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+	mustRun(t, a, "install", "demo", "--owner=ze0s", "--name=second")
+
+	require.NoError(t, f.StopUnit(t.Context(), "bale-second.service"))
+
+	assert.Equal(t, `NAME    OWNER  RECIPE  VERSION  STATE
+demo    ze0s   demo    2.0.0    active
+second  ze0s   demo    2.0.0    inactive
+`, mustRun(t, a, "list"))
+
+	// The second instance got the next port up without being told.
+	assert.JSONEq(t, `[
+		{
+			"owner": "ze0s",
+			"name": "demo",
+			"recipe": "demo",
+			"version": "2.0.0",
+			"inputs": {"port": "7474"},
+			"unit": "bale-demo.service",
+			"enabled": true,
+			"active": "active"
+		},
+		{
+			"owner": "ze0s",
+			"name": "second",
+			"recipe": "demo",
+			"version": "2.0.0",
+			"inputs": {"port": "7475"},
+			"unit": "bale-second.service",
+			"enabled": true,
+			"active": "inactive"
+		}
+	]`, mustRun(t, a, "list", "-o", "json"))
+
+	_, err := run(t, a, "list", "demo")
+	require.Error(t, err)
+}
+
+func TestLogs(t *testing.T) {
+	a, f := newTestApp(t)
+
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		return host.Result{Stdout: "asked: " + cmd.String() + "\n"}, nil
+	})
+
+	assert.Equal(t, "asked: journalctl --unit=bale-demo.service --lines=100 --no-pager\n", mustRun(t, a, "logs", "demo"))
+	assert.Equal(t, "asked: journalctl --unit=bale-demo.service --lines=5 --no-pager\n", mustRun(t, a, "logs", "demo", "-n", "5"))
+
+	_, err := run(t, a, "logs", "demo", "--lines=0")
+	require.EqualError(t, err, "invalid --lines 0: must be at least 1")
+}

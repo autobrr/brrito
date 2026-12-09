@@ -5,7 +5,7 @@ A seedbox app installer for Debian and Ubuntu. bale installs, upgrades, repairs 
 bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, written in Go.
 
 > [!WARNING]
-> bale is in early development and cannot install anything yet. The only command is `bale version`.
+> bale is in early development. It installs one app, autobrr, and its commands and file layout will still change.
 
 ## Goals
 
@@ -15,6 +15,30 @@ bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, wr
 - Several versions and instances of an app side by side.
 - An end-to-end test for every recipe.
 - Import of an existing swizzin install.
+
+## Usage
+
+bale runs as root. An app runs as the user named with `--owner`, which defaults to the user who ran `sudo`.
+
+```sh
+sudo bale install autobrr --owner ze0s   # install, or change an installed app
+sudo bale install autobrr --dry-run      # print what would change
+sudo bale list                           # installed apps
+sudo bale status autobrr                 # one app, and whether it answers
+sudo bale logs autobrr                   # its last log lines
+sudo bale doctor                         # check every app and change nothing
+sudo bale repair autobrr                 # put back what doctor reports
+sudo bale remove autobrr                 # remove, keeping config and data
+sudo bale remove autobrr --purge         # remove config and data too
+```
+
+A second instance of an app takes a name of its own, and bale picks a free port for it.
+
+```sh
+sudo bale install autobrr --name autobrr2
+```
+
+An install that fails puts back everything it changed. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ## Building
 

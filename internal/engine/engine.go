@@ -24,13 +24,14 @@ import (
 
 // machine is the host as the engine uses it. The engine hands it to every
 // resource kind, so it lists what they all need next to the engine's own
-// three calls.
+// four calls.
 //
 //nolint:interfacebloat // It is the sum of what four resource kinds call.
 type machine interface {
 	LookupUser(name string) (host.User, error)
 	PortFree(ctx context.Context, port int) (bool, error)
 	HTTPStatus(ctx context.Context, url string) (int, error)
+	Run(ctx context.Context, cmd host.Command) (host.Result, error)
 
 	Stat(name string) (host.FileInfo, error)
 	Lstat(name string) (host.FileInfo, error)
