@@ -1,0 +1,7 @@
+# Written by bale when this instance was installed. bale does not touch the
+# file again, so it is yours and autobrr's from here.
+#
+# Every option: https://autobrr.com/configuration/autobrr
+
+host = "{{inputs.host}}"
+port = {{inputs.port}}

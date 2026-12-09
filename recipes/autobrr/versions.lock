@@ -1,0 +1,12 @@
+schema = 1
+
+[[version]]
+version = "1.92.0"
+
+[version.prebuilt.amd64]
+url    = "https://github.com/autobrr/autobrr/releases/download/v1.92.0/autobrr_1.92.0_linux_x86_64.tar.gz"
+sha256 = "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420"
+
+[version.prebuilt.arm64]
+url    = "https://github.com/autobrr/autobrr/releases/download/v1.92.0/autobrr_1.92.0_linux_arm64.tar.gz"
+sha256 = "fed99e4d4c6d6f9c8f20efa25c6249c666fa7a9567e06366f15e2f3d47d3a481"
