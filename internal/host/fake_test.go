@@ -1,0 +1,104 @@
+package host
+
+import (
+	"context"
+	"testing"
+
+	"github.com/autobrr/bale/pkg/errors"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFake_Run(t *testing.T) {
+	enable := Command{Name: "systemctl", Args: []string{"enable", "bale-autobrr.service"}}
+	isActive := Command{Name: "systemctl", Args: []string{"is-active", "bale-autobrr.service"}}
+
+	f := NewFake()
+
+	// Without a handler every command succeeds with no output.
+	got, err := f.Run(t.Context(), enable)
+	require.NoError(t, err)
+	assert.Equal(t, Result{}, got)
+
+	f.OnRun(func(cmd Command) (Result, error) {
+		if cmd.String() == isActive.String() {
+			return Result{Stdout: "inactive\n", ExitCode: 3}, nil
+		}
+
+		return Result{}, errors.New("unexpected command: %s", cmd)
+	})
+
+	got, err = f.Run(t.Context(), isActive)
+	assert.Equal(t, Result{Stdout: "inactive\n", ExitCode: 3}, got)
+
+	exitErr, ok := errors.AsType[*ExitError](err)
+	require.True(t, ok)
+	assert.Equal(t, got, exitErr.Result)
+
+	_, err = f.Run(t.Context(), enable)
+	assert.ErrorContains(t, err, "unexpected command: systemctl enable bale-autobrr.service")
+
+	assert.Equal(t, []Command{enable, isActive, enable}, f.Commands())
+}
+
+func TestFake_Run_Canceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	f := NewFake()
+
+	_, err := f.Run(ctx, Command{Name: "true"})
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestFake_LookupUser(t *testing.T) {
+	want := User{Name: "ze0s", UID: 1000, GID: 1000, Home: "/home/ze0s"}
+
+	f := NewFake()
+	f.AddUser(want)
+
+	got, err := f.LookupUser("ze0s")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	_, err = f.LookupUser("nobody")
+	assert.ErrorIs(t, err, ErrUserNotFound)
+}
+
+func TestFake_RelativePath(t *testing.T) {
+	f := NewFake()
+
+	assert.ErrorIs(t, f.WriteFile("config.toml", nil, 0o644), errRelative)
+	assert.ErrorIs(t, f.MkdirAll("a/b", 0o755), errRelative)
+
+	_, err := f.Stat("config.toml")
+	assert.ErrorIs(t, err, errRelative)
+}
+
+func TestFake_Root(t *testing.T) {
+	f := NewFake()
+
+	info, err := f.Stat("/")
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+
+	assert.Error(t, f.Remove("/"))
+	assert.Error(t, f.RemoveAll("/"))
+	assert.Error(t, f.WriteFile("/", nil, 0o644))
+	assert.NoError(t, f.MkdirAll("/", 0o755))
+}
+
+func TestFake_OwnedByRoot(t *testing.T) {
+	f := NewFake()
+
+	require.NoError(t, f.Mkdir("/etc", 0o755))
+	require.NoError(t, f.WriteFile("/etc/file", []byte("x"), 0o644))
+
+	for _, name := range []string{"/etc", "/etc/file"} {
+		info, err := f.Stat(name)
+		require.NoError(t, err)
+		assert.Zero(t, info.UID, name)
+		assert.Zero(t, info.GID, name)
+	}
+}

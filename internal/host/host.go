@@ -1,0 +1,92 @@
+// Package host is the machine bale acts on. Local is the real one, and Fake is
+// an in-memory stand-in with the same behavior for tests.
+//
+// Engine code reaches the machine through one of them and never through os,
+// os/exec or os/user, so every resource can be tested without a machine.
+//
+// A missing path fails with an error that matches fs.ErrNotExist, and an
+// existing one in the way with an error that matches fs.ErrExist.
+package host
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// ErrUserNotFound reports a user name the host does not know.
+var ErrUserNotFound = errors.Sentinel("user not found")
+
+var errRelative = errors.Sentinel("path is not absolute")
+
+// FileInfo describes a file, a directory or a symlink.
+type FileInfo struct {
+	// Mode holds the type bits and the permission bits.
+	Mode fs.FileMode
+	Size int64
+	UID  int
+	GID  int
+}
+
+func (i FileInfo) IsDir() bool {
+	return i.Mode.IsDir()
+}
+
+func (i FileInfo) IsSymlink() bool {
+	return i.Mode&fs.ModeSymlink != 0
+}
+
+type User struct {
+	Name string
+	UID  int
+	GID  int
+	Home string
+}
+
+type Command struct {
+	Name string
+	Args []string
+	// Env holds extra variables as KEY=value, added to bale's own environment.
+	Env []string
+	// Dir is the working directory. Empty means bale's own.
+	Dir string
+}
+
+func (c Command) String() string {
+	return strings.Join(append([]string{c.Name}, c.Args...), " ")
+}
+
+// Result is what a command left behind.
+type Result struct {
+	Stdout   string
+	Stderr   string
+	ExitCode int
+}
+
+// ExitError reports a command that ran and exited non-zero. Run returns it
+// together with the Result, so a caller can treat an exit code as an answer.
+type ExitError struct {
+	Command Command
+	Result  Result
+}
+
+func (e *ExitError) Error() string {
+	return fmt.Sprintf("command '%s' exited %d: %s", e.Command, e.Result.ExitCode, strings.TrimSpace(e.Result.Stderr))
+}
+
+// cause drops the operation and path that os errors carry, because every
+// wrap in this package names both already.
+func cause(err error) error {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return pathErr.Err
+	}
+
+	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
+		return linkErr.Err
+	}
+
+	return err
+}

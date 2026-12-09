@@ -1,0 +1,526 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// maxSymlinks is how many symlinks one lookup follows before it gives up, as
+// the kernel does.
+const maxSymlinks = 40
+
+// Fake is an in-memory host for tests. Its file tree starts as an empty root
+// directory, everything it creates is owned by root, and it runs no real
+// commands: Run records the command and answers through the OnRun handler.
+//
+// The conformance tests in this package hold it to the behavior of Local, with
+// one deliberate difference. Local resolves a relative path against bale's
+// working directory, which no engine code may rely on, so Fake refuses one.
+type Fake struct {
+	m sync.Mutex
+
+	root     *node
+	users    map[string]User
+	commands []Command
+	onRun    func(cmd Command) (Result, error)
+}
+
+type node struct {
+	mode     fs.FileMode
+	uid      int
+	gid      int
+	data     []byte
+	target   string
+	children map[string]*node
+}
+
+func (n *node) isDir() bool {
+	return n.mode.IsDir()
+}
+
+func (n *node) isSymlink() bool {
+	return n.mode&fs.ModeSymlink != 0
+}
+
+func (n *node) info() FileInfo {
+	size := len(n.data)
+	if n.isSymlink() {
+		size = len(n.target)
+	}
+
+	return FileInfo{
+		Mode: n.mode,
+		Size: int64(size),
+		UID:  n.uid,
+		GID:  n.gid,
+	}
+}
+
+func NewFake() *Fake {
+	return &Fake{
+		root:  newDir(0o755),
+		users: make(map[string]User),
+	}
+}
+
+func newDir(perm fs.FileMode) *node {
+	return &node{
+		mode:     fs.ModeDir | perm.Perm(),
+		children: make(map[string]*node),
+	}
+}
+
+// AddUser makes LookupUser know a user.
+func (f *Fake) AddUser(u User) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.users[u.Name] = u
+}
+
+// OnRun sets the handler that answers Run. A Result with a non-zero ExitCode
+// and a nil error comes back from Run as an *ExitError, as it does on Local.
+func (f *Fake) OnRun(fn func(cmd Command) (Result, error)) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.onRun = fn
+}
+
+// Commands returns every command Run was given, in order.
+func (f *Fake) Commands() []Command {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return slices.Clone(f.commands)
+}
+
+// found is where a lookup ended: the directory holding the last element, the
+// element's name, and its node, which is nil when nothing is there.
+type found struct {
+	dir  *node
+	base string
+	node *node
+}
+
+// lookup walks name from the root. Symlinks on the way are always followed,
+// and one in the last position only when follow is set.
+func (f *Fake) lookup(name string, follow bool) (found, error) {
+	if !path.IsAbs(name) {
+		return found{}, errRelative
+	}
+
+	parts := split(name)
+	hops := 0
+
+	cur := f.root
+	for i := 0; i < len(parts); i++ {
+		if !cur.isDir() {
+			return found{}, syscall.ENOTDIR
+		}
+
+		last := i == len(parts)-1
+
+		child := cur.children[parts[i]]
+		if child == nil {
+			if last {
+				return found{dir: cur, base: parts[i]}, nil
+			}
+
+			return found{}, syscall.ENOENT
+		}
+
+		if child.isSymlink() && (!last || follow) {
+			hops++
+			if hops > maxSymlinks {
+				return found{}, syscall.ELOOP
+			}
+
+			parts = followLink(parts, i, child.target)
+			cur = f.root
+			i = -1
+
+			continue
+		}
+
+		if last {
+			return found{dir: cur, base: parts[i], node: child}, nil
+		}
+
+		cur = child
+	}
+
+	return found{node: f.root}, nil
+}
+
+// followLink returns the parts to walk once the symlink at parts[i] is
+// replaced by its target. Every part before the link is a real directory by
+// then, so a relative target can be resolved by text.
+func followLink(parts []string, i int, target string) []string {
+	if !path.IsAbs(target) {
+		target = path.Join("/", path.Join(parts[:i]...), target)
+	}
+
+	return append(split(target), parts[i+1:]...)
+}
+
+func split(name string) []string {
+	return strings.FieldsFunc(path.Clean(name), func(r rune) bool { return r == '/' })
+}
+
+// existing is lookup for calls that need something to be there.
+func (f *Fake) existing(name string, follow bool) (found, error) {
+	at, err := f.lookup(name, follow)
+	if err != nil {
+		return found{}, err
+	}
+
+	if at.node == nil {
+		return found{}, syscall.ENOENT
+	}
+
+	return at, nil
+}
+
+func (f *Fake) Stat(name string) (FileInfo, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, true)
+	if err != nil {
+		return FileInfo{}, errors.Wrap(err, "could not stat: %s", name)
+	}
+
+	return at.node.info(), nil
+}
+
+func (f *Fake) Lstat(name string) (FileInfo, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, false)
+	if err != nil {
+		return FileInfo{}, errors.Wrap(err, "could not stat: %s", name)
+	}
+
+	return at.node.info(), nil
+}
+
+func (f *Fake) ReadFile(name string) ([]byte, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, true)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read file: %s", name)
+	}
+
+	if at.node.isDir() {
+		return nil, errors.Wrap(syscall.EISDIR, "could not read file: %s", name)
+	}
+
+	return bytes.Clone(at.node.data), nil
+}
+
+func (f *Fake) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	// Local renames a new file over name, so a symlink there is replaced.
+	at, err := f.lookup(name, false)
+	if err != nil {
+		return errors.Wrap(err, "could not write file: %s", name)
+	}
+
+	if at.dir == nil || (at.node != nil && at.node.isDir()) {
+		return errors.Wrap(syscall.EISDIR, "could not write file: %s", name)
+	}
+
+	at.dir.children[at.base] = &node{
+		mode: perm.Perm(),
+		data: bytes.Clone(data),
+	}
+
+	return nil
+}
+
+func (f *Fake) Mkdir(name string, perm fs.FileMode) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.lookup(name, false)
+	if err != nil {
+		return errors.Wrap(err, "could not create directory: %s", name)
+	}
+
+	if at.node != nil {
+		return errors.Wrap(syscall.EEXIST, "could not create directory: %s", name)
+	}
+
+	at.dir.children[at.base] = newDir(perm)
+
+	return nil
+}
+
+func (f *Fake) MkdirAll(name string, perm fs.FileMode) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if !path.IsAbs(name) {
+		return errors.Wrap(errRelative, "could not create directory: %s", name)
+	}
+
+	parts := split(name)
+	for i := range parts {
+		dir := "/" + path.Join(parts[:i+1]...)
+
+		at, err := f.lookup(dir, true)
+		if err != nil {
+			return errors.Wrap(err, "could not create directory: %s", name)
+		}
+
+		if at.node != nil {
+			if !at.node.isDir() {
+				return errors.Wrap(syscall.ENOTDIR, "could not create directory: %s", name)
+			}
+
+			continue
+		}
+
+		// Nothing is there once symlinks are followed, yet something is in
+		// the way: a dangling symlink.
+		if self, _ := f.lookup(dir, false); self.node != nil {
+			return errors.Wrap(syscall.EEXIST, "could not create directory: %s", name)
+		}
+
+		at.dir.children[at.base] = newDir(perm)
+	}
+
+	return nil
+}
+
+func (f *Fake) Chmod(name string, perm fs.FileMode) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, true)
+	if err != nil {
+		return errors.Wrap(err, "could not change mode: %s", name)
+	}
+
+	at.node.mode = at.node.mode.Type() | perm.Perm()
+
+	return nil
+}
+
+func (f *Fake) Chown(name string, uid, gid int) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, false)
+	if err != nil {
+		return errors.Wrap(err, "could not change owner: %s", name)
+	}
+
+	at.node.uid = uid
+	at.node.gid = gid
+
+	return nil
+}
+
+func (f *Fake) Remove(name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, false)
+	if err != nil {
+		return errors.Wrap(err, "could not remove: %s", name)
+	}
+
+	if at.dir == nil {
+		return errors.Wrap(syscall.EBUSY, "could not remove: %s", name)
+	}
+
+	if len(at.node.children) > 0 {
+		return errors.Wrap(syscall.ENOTEMPTY, "could not remove: %s", name)
+	}
+
+	delete(at.dir.children, at.base)
+
+	return nil
+}
+
+func (f *Fake) RemoveAll(name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.lookup(name, false)
+	if err != nil {
+		// A parent that is missing means there is nothing to remove.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+
+		return errors.Wrap(err, "could not remove: %s", name)
+	}
+
+	if at.dir == nil {
+		return errors.Wrap(syscall.EBUSY, "could not remove: %s", name)
+	}
+
+	delete(at.dir.children, at.base)
+
+	return nil
+}
+
+func (f *Fake) Rename(oldname, newname string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := f.rename(oldname, newname); err != nil {
+		return errors.Wrap(err, "could not rename: %s to: %s", oldname, newname)
+	}
+
+	return nil
+}
+
+func (f *Fake) rename(oldname, newname string) error {
+	from, err := f.existing(oldname, false)
+	if err != nil {
+		return err
+	}
+
+	to, err := f.lookup(newname, false)
+	if err != nil {
+		return err
+	}
+
+	if from.dir == nil || to.dir == nil {
+		return syscall.EBUSY
+	}
+
+	if to.node == from.node {
+		return nil
+	}
+
+	if to.node != nil {
+		// Go's os.Rename refuses any existing directory, before the kernel is asked.
+		if to.node.isDir() {
+			return syscall.EEXIST
+		}
+
+		if from.node.isDir() {
+			return syscall.ENOTDIR
+		}
+	}
+
+	// A directory cannot move into itself.
+	if from.node.isDir() && strings.HasPrefix(path.Clean(newname)+"/", path.Clean(oldname)+"/") {
+		return syscall.EINVAL
+	}
+
+	delete(from.dir.children, from.base)
+	to.dir.children[to.base] = from.node
+
+	return nil
+}
+
+func (f *Fake) Symlink(target, name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.lookup(name, false)
+	if err != nil {
+		return errors.Wrap(err, "could not create symlink: %s", name)
+	}
+
+	if at.node != nil {
+		return errors.Wrap(syscall.EEXIST, "could not create symlink: %s", name)
+	}
+
+	at.dir.children[at.base] = &node{
+		mode:   fs.ModeSymlink | 0o777,
+		target: target,
+	}
+
+	return nil
+}
+
+func (f *Fake) Readlink(name string) (string, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, false)
+	if err != nil {
+		return "", errors.Wrap(err, "could not read symlink: %s", name)
+	}
+
+	if !at.node.isSymlink() {
+		return "", errors.Wrap(syscall.EINVAL, "could not read symlink: %s", name)
+	}
+
+	return at.node.target, nil
+}
+
+func (f *Fake) ReadDir(name string) ([]string, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, true)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read directory: %s", name)
+	}
+
+	if !at.node.isDir() {
+		return nil, errors.Wrap(syscall.ENOTDIR, "could not read directory: %s", name)
+	}
+
+	return slices.Sorted(maps.Keys(at.node.children)), nil
+}
+
+func (f *Fake) Run(ctx context.Context, cmd Command) (Result, error) {
+	f.m.Lock()
+	f.commands = append(f.commands, cmd)
+	onRun := f.onRun
+	f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return Result{}, errors.Wrap(err, "could not run command: %s", cmd.Name)
+	}
+
+	if onRun == nil {
+		return Result{}, nil
+	}
+
+	res, err := onRun(cmd)
+	if err != nil {
+		return res, errors.Wrap(err, "could not run command: %s", cmd.Name)
+	}
+
+	if res.ExitCode != 0 {
+		return res, &ExitError{Command: cmd, Result: res}
+	}
+
+	return res, nil
+}
+
+func (f *Fake) LookupUser(name string) (User, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	u, ok := f.users[name]
+	if !ok {
+		return User{}, errors.Wrap(ErrUserNotFound, "could not look up user: %s", name)
+	}
+
+	return u, nil
+}
