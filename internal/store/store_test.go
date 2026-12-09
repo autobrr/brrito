@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
+	"time"
 
 	"github.com/autobrr/bale/internal/buildinfo"
 	"github.com/autobrr/bale/internal/host"
@@ -119,6 +121,13 @@ type fakeHTTP struct {
 	bodyErr error
 	// err fails the request before any answer.
 	err error
+	// silent never answers, as a server does that took the connection and
+	// then went away.
+	silent bool
+	// pace is the wait before each piece of the body.
+	pace time.Duration
+	// hang sends the body and then nothing, not even its end.
+	hang bool
 
 	requests []*http.Request
 }
@@ -126,13 +135,21 @@ type fakeHTTP struct {
 func (f *fakeHTTP) Do(req *http.Request) (*http.Response, error) {
 	f.requests = append(f.requests, req)
 
+	if f.silent {
+		<-req.Context().Done()
+	}
+
 	if err := cmp.Or(req.Context().Err(), f.err); err != nil {
 		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: err}
 	}
 
 	var body io.Reader = bytes.NewReader(f.body)
-	if f.bodyErr != nil {
+
+	switch {
+	case f.bodyErr != nil:
 		body = io.MultiReader(body, iotest.ErrReader(f.bodyErr))
+	case f.pace > 0 || f.hang:
+		body = &paced{req: req, data: bytes.NewReader(f.body), pace: f.pace, hang: f.hang}
 	}
 
 	status := cmp.Or(f.status, http.StatusOK)
@@ -142,6 +159,30 @@ func (f *fakeHTTP) Do(req *http.Request) (*http.Response, error) {
 		Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
 		Body:       io.NopCloser(body),
 	}, nil
+}
+
+// paced is a body that arrives in small pieces with a wait before each. Like
+// the body of a real answer, it fails once its request is canceled.
+type paced struct {
+	req  *http.Request
+	data *bytes.Reader
+	pace time.Duration
+	hang bool
+}
+
+func (p *paced) Read(b []byte) (int, error) {
+	wait := time.After(p.pace)
+	if p.hang && p.data.Len() == 0 {
+		wait = nil
+	}
+
+	select {
+	case <-p.req.Context().Done():
+		return 0, p.req.Context().Err()
+	case <-wait:
+	}
+
+	return p.data.Read(b[:min(len(b), 64)])
 }
 
 type walker interface {
@@ -247,6 +288,13 @@ func TestStore_Add(t *testing.T) {
 		file("./docs/guide.md", "guide", 0o640),
 		link("./docs/latest.md", "guide.md"),
 		link("./docs/license", "../LICENSE"),
+		// Read as text the second target leaves the archive. Followed through
+		// the first link it does not.
+		link("./manual", "docs/pages"),
+		link("./notice", "manual/../../LICENSE"),
+		dir("./docs/pages/", 0o755),
+		// No entry for the extras directory either.
+		link("./extras/license", "../LICENSE"),
 		// No entry for the tools directory, and no executable bit either.
 		file("./tools/autobrrctl", "autobrrctl program", 0o644),
 		file("./tools/setuid", "setuid program", 0o4755),
@@ -275,6 +323,11 @@ func TestStore_Add(t *testing.T) {
 		"files/docs/guide.md":    "file 0644 guide",
 		"files/docs/latest.md":   "link guide.md",
 		"files/docs/license":     "link ../LICENSE",
+		"files/docs/pages":       "dir 0755",
+		"files/extras":           "dir 0755",
+		"files/extras/license":   "link ../LICENSE",
+		"files/manual":           "link docs/pages",
+		"files/notice":           "link manual/../../LICENSE",
 		"files/tools":            "dir 0755",
 		"files/tools/autobrrctl": "file 0755 autobrrctl program",
 		"files/tools/setuid":     "file 0755 setuid program",
@@ -302,16 +355,107 @@ func TestStore_Add_AlreadyStored(t *testing.T) {
 	client := &fakeHTTP{body: data}
 	s := NewStore(f, client, testDir, testCache)
 
-	first, err := s.Add(t.Context(), artifact(data))
+	a := artifact(data)
+
+	first, err := s.Add(t.Context(), a)
 	require.NoError(t, err)
 
 	// A stored artifact needs no network, so a dead server changes nothing.
 	client.err = io.ErrUnexpectedEOF
 
-	second, err := s.Add(t.Context(), artifact(data))
+	// A run that was killed right after it unpacked left its download.
+	require.NoError(t, f.WriteFile(filepath.Join(testDownloads, a.SHA256), data, 0o600))
+
+	second, err := s.Add(t.Context(), a)
 	require.NoError(t, err)
 	assert.Equal(t, first, second)
 	assert.Len(t, client.requests, 1)
+	assert.Empty(t, names(t, f, testDownloads))
+}
+
+// A file where a directory belongs is an error, and never a reason to go and
+// download.
+func TestStore_Add_InTheWay(t *testing.T) {
+	data := release(t)
+	a := artifact(data)
+
+	tests := []struct {
+		name    string
+		file    string
+		wantErr string
+	}{
+		{
+			// A name alone does not make a stored artifact.
+			name:    "artifact",
+			file:    testAppDir + "/" + a.ID(),
+			wantErr: "could not add artifact: autobrr 1.92.0: " + testAppDir + "/" + a.ID() + " is not a directory",
+		},
+		{
+			name:    "app",
+			file:    testAppDir,
+			wantErr: "could not add artifact: autobrr 1.92.0: could not stat",
+		},
+		{
+			name:    "downloads",
+			file:    testDownloads,
+			wantErr: "could not download: " + testURL + ": could not stat",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := host.NewFake()
+			client := &fakeHTTP{body: data}
+			s := NewStore(f, client, testDir, testCache)
+
+			require.NoError(t, f.MkdirAll(filepath.Dir(tt.file), 0o755))
+			require.NoError(t, f.WriteFile(tt.file, []byte("in the way"), 0o644))
+
+			_, err := s.Add(t.Context(), a)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Empty(t, client.requests)
+		})
+	}
+}
+
+// recorder keeps the calls that decide whether an artifact survives a power
+// cut, in the order they came.
+type recorder struct {
+	*host.Fake
+
+	calls []string
+}
+
+func (r *recorder) Sync(name string) error {
+	r.calls = append(r.calls, "sync "+name)
+
+	return r.Fake.Sync(name)
+}
+
+func (r *recorder) Rename(oldname, newname string) error {
+	r.calls = append(r.calls, "rename "+oldname+" "+newname)
+
+	return r.Fake.Rename(oldname, newname)
+}
+
+func TestStore_Add_FlushedBeforeNamed(t *testing.T) {
+	data := release(t)
+	a := artifact(data)
+
+	f := &recorder{Fake: host.NewFake()}
+	s := NewStore(f, &fakeHTTP{body: data}, testDir, testCache)
+
+	dir, err := s.Add(t.Context(), a)
+	require.NoError(t, err)
+
+	// The directory gets its name once its content is on disk. The other way
+	// round, a power cut leaves the name on a directory of empty files.
+	download := testDownloads + "/" + a.SHA256
+
+	assert.Equal(t, []string{
+		"rename " + download + ".partial " + download,
+		"sync " + dir + ".partial",
+		"rename " + dir + ".partial " + dir,
+	}, f.calls)
 }
 
 func TestStore_Add_SideBySide(t *testing.T) {
@@ -383,18 +527,36 @@ func TestStore_Add_LeftoverDownload(t *testing.T) {
 		assert.Empty(t, names(t, f, testDownloads))
 	})
 
-	t.Run("damaged", func(t *testing.T) {
+	// The name promises the right content, and the content is checked anyway.
+	// A power cut leaves such a file, and the server still has the right one.
+	for name, leftover := range map[string][]byte{"damaged": data[:len(data)/2], "empty": nil} {
+		t.Run(name, func(t *testing.T) {
+			f := host.NewFake()
+			client := &fakeHTTP{body: data}
+			s := NewStore(f, client, testDir, testCache)
+
+			require.NoError(t, f.MkdirAll(testDownloads, 0o755))
+			require.NoError(t, f.WriteFile(filepath.Join(testDownloads, a.SHA256), leftover, 0o600))
+
+			_, err := s.Add(t.Context(), a)
+			require.NoError(t, err)
+			assert.Len(t, client.requests, 1)
+			assert.Empty(t, names(t, f, testDownloads))
+		})
+	}
+
+	t.Run("damaged_and_wrong_on_server", func(t *testing.T) {
 		f := host.NewFake()
-		client := &fakeHTTP{body: data}
+		client := &fakeHTTP{body: []byte("something else")}
 		s := NewStore(f, client, testDir, testCache)
 
 		require.NoError(t, f.MkdirAll(testDownloads, 0o755))
 		require.NoError(t, f.WriteFile(filepath.Join(testDownloads, a.SHA256), data[:len(data)/2], 0o600))
 
-		// The name promises the right content, and the content is checked anyway.
 		_, err := s.Add(t.Context(), a)
 		require.ErrorIs(t, err, ErrChecksum)
-		assert.Empty(t, client.requests)
+		assert.ErrorContains(t, err, "sha256 is "+sum(client.body))
+		assert.Len(t, client.requests, 1)
 		assert.Empty(t, names(t, f, testDownloads))
 	})
 
@@ -494,14 +656,79 @@ func TestStore_Add_DownloadErrors(t *testing.T) {
 
 func TestStore_Add_Canceled(t *testing.T) {
 	data := release(t)
+	a := artifact(data)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	s := NewStore(host.NewFake(), &fakeHTTP{body: data}, testDir, testCache)
+	t.Run("before_download", func(t *testing.T) {
+		s := NewStore(host.NewFake(), &fakeHTTP{body: data}, testDir, testCache)
 
-	_, err := s.Add(ctx, artifact(data))
-	assert.ErrorIs(t, err, context.Canceled)
+		_, err := s.Add(ctx, a)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	// With the download at hand nothing asks the network, which is where a
+	// cancel would otherwise show.
+	t.Run("before_unpack", func(t *testing.T) {
+		f := host.NewFake()
+		client := &fakeHTTP{body: data}
+		s := NewStore(f, client, testDir, testCache)
+
+		require.NoError(t, f.MkdirAll(testDownloads, 0o755))
+		require.NoError(t, f.WriteFile(filepath.Join(testDownloads, a.SHA256), data, 0o600))
+
+		_, err := s.Add(ctx, a)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, client.requests)
+		assert.Empty(t, names(t, f, testAppDir))
+	})
+}
+
+func TestStore_Add_Stall(t *testing.T) {
+	data := release(t)
+
+	tests := []struct {
+		name   string
+		client *fakeHTTP
+	}{
+		{name: "no_answer", client: &fakeHTTP{silent: true}},
+		{name: "silent_body", client: &fakeHTTP{body: data[:len(data)/2], hang: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := host.NewFake()
+				s := NewStore(f, tt.client, testDir, testCache)
+
+				start := time.Now()
+
+				_, err := s.Add(t.Context(), artifact(data))
+				require.ErrorContains(t, err, "could not download: "+testURL+": the server sent nothing for 2m0s")
+				// Nobody stopped the run, and the error must not say so.
+				require.NotErrorIs(t, err, context.Canceled)
+				assert.Equal(t, stallTimeout, time.Since(start))
+
+				if _, err := f.Stat(testDownloads); err == nil {
+					assert.Empty(t, names(t, f, testDownloads))
+				}
+			})
+		})
+	}
+
+	// A download may take as long as it needs while something keeps arriving.
+	t.Run("slow_body", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client := &fakeHTTP{body: data, pace: stallTimeout - time.Second}
+			s := NewStore(host.NewFake(), client, testDir, testCache)
+
+			start := time.Now()
+
+			_, err := s.Add(t.Context(), artifact(data))
+			require.NoError(t, err)
+			assert.Greater(t, time.Since(start), 2*stallTimeout)
+		})
+	})
 }
 
 func TestStore_Add_UnsafeArchive(t *testing.T) {
@@ -545,6 +772,29 @@ func TestStore_Add_UnsafeArchive(t *testing.T) {
 			name:    "symlink_through_symlink",
 			entries: []entry{link("d", "."), link("d/up", "..")},
 			wantErr: "entry 'd/up': the path goes through the symlink 'd'",
+		},
+		{
+			// Each target stays inside when it is read as text. Followed,
+			// `up` is the directory above the archive.
+			name:    "symlink_chain",
+			entries: []entry{link("here", "."), link("up", "here/..")},
+			wantErr: "entry 'up': the symlink points out of the archive, at 'here/..'",
+		},
+		{
+			// The link that makes `up` lead out comes after it.
+			name:    "symlink_chain_backwards",
+			entries: []entry{link("up", "here/.."), link("here", ".")},
+			wantErr: "entry 'up': the symlink points out of the archive, at 'here/..'",
+		},
+		{
+			name:    "symlink_chain_deep",
+			entries: []entry{dir("docs/", 0o755), link("docs/here", "."), link("docs/up", "here/.."), link("docs/out", "up/..")},
+			wantErr: "entry 'docs/out': the symlink points out of the archive, at 'up/..'",
+		},
+		{
+			name:    "symlink_loop",
+			entries: []entry{link("a", "b"), link("b", "a")},
+			wantErr: "entry 'a': the symlink goes through more than 40 symlinks",
 		},
 		{
 			name:    "file_through_symlink",
@@ -638,8 +888,10 @@ func TestStore_Add_BrokenArchive(t *testing.T) {
 func TestStore_Add_Bins(t *testing.T) {
 	data := archive(t,
 		file("autobrr", "autobrr program", 0o755),
+		file("notes", "notes", 0o644),
 		dir("docs/", 0o755),
 		link("launcher", "autobrr"),
+		link("reader", "notes"),
 	)
 
 	tests := []struct {
@@ -651,6 +903,9 @@ func TestStore_Add_Bins(t *testing.T) {
 		{name: "through_symlink", bins: []string{"launcher"}},
 		{name: "missing", bins: []string{"autobrrctl"}, wantErr: "the download has no file 'autobrrctl'"},
 		{name: "directory", bins: []string{"docs"}, wantErr: "bin 'docs' is a directory in the download"},
+		// A file named as a bin is made executable. One behind a link is not.
+		{name: "made_executable", bins: []string{"notes"}},
+		{name: "not_executable", bins: []string{"reader"}, wantErr: "bin 'reader' leads to a file that is not executable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -694,6 +949,8 @@ func TestStore_Add_InvalidArtifact(t *testing.T) {
 		{name: "bin_parent", change: func(a *Artifact) { a.Bins = []string{"../sh"} }, wantErr: "bin '../sh' must be a plain path"},
 		{name: "bin_absolute", change: func(a *Artifact) { a.Bins = []string{"/bin/sh"} }, wantErr: "bin '/bin/sh' must be a plain path"},
 		{name: "bin_unclean", change: func(a *Artifact) { a.Bins = []string{"./autobrr"} }, wantErr: "bin './autobrr' must be a plain path"},
+		{name: "bin_root", change: func(a *Artifact) { a.Bins = []string{"."} }, wantErr: "bin '.' must be a plain path"},
+		{name: "bin_line_break", change: func(a *Artifact) { a.Bins = []string{"auto\nbrr"} }, wantErr: "must be a plain path"},
 		{name: "bin_same_name", change: func(a *Artifact) { a.Bins = []string{"autobrr", "tools/autobrr"} }, wantErr: "two bins are named 'autobrr'"},
 	}
 	for _, tt := range tests {
@@ -782,4 +1039,25 @@ func TestStore_Add_Local(t *testing.T) {
 	again, err := s.Add(t.Context(), a)
 	require.NoError(t, err)
 	assert.Equal(t, got, again)
+}
+
+// A server may mark a .tar.gz as gzip content. The client must not unpack it
+// on the way, as the sha256 is of the file.
+func TestStore_Add_Local_ContentEncoding(t *testing.T) {
+	data := release(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	s := NewStore(host.NewLocal(), server.Client(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+
+	a := artifact(data)
+	a.URL = server.URL + "/autobrr_1.92.0_linux_x86_64.tar.gz"
+
+	_, err := s.Add(t.Context(), a)
+	assert.NoError(t, err)
 }

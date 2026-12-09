@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/autobrr/bale/internal/buildinfo"
 	"github.com/autobrr/bale/internal/host"
@@ -26,7 +28,14 @@ import (
 // ErrChecksum reports a download whose content is not what its sha256 pins.
 var ErrChecksum = errors.Sentinel("checksum mismatch")
 
+var errStalled = errors.Sentinel("download stalled")
+
 const (
+	// stallTimeout is how long a server may send nothing. A download may take
+	// as long as it needs, but the apply lock is held all the while, and a
+	// connection that went quiet would hold it for good.
+	stallTimeout = 2 * time.Minute
+
 	downloadsDir = "downloads"
 	// The download unpacks into files, and bin links to its executables.
 	filesDir = "files"
@@ -79,6 +88,7 @@ type Artifact struct {
 // one stay untouched.
 func (a Artifact) ID() string {
 	// The order a recipe lists its bins in changes nothing in the directory.
+	// A line break keeps them apart, which validate refuses inside a bin.
 	bins := slices.Sorted(slices.Values(a.Bins))
 	sum := sha256.Sum256([]byte(a.SHA256 + "\n" + strings.Join(bins, "\n")))
 
@@ -107,8 +117,10 @@ func (a Artifact) validate() error {
 	names := make(map[string]struct{}, len(a.Bins))
 
 	for _, bin := range a.Bins {
-		if path.Clean(bin) != bin || !filepath.IsLocal(bin) {
-			return errors.New("bin '%s' must be a plain path relative to the download", bin)
+		// The download's own root passes for a clean local path.
+		plain := bin != "." && path.Clean(bin) == bin && filepath.IsLocal(bin)
+		if !plain || strings.ContainsFunc(bin, unicode.IsControl) {
+			return errors.New("bin '%s' must be a plain path to a file in the download", bin)
 		}
 
 		// Every bin is linked into one directory under its own name.
@@ -170,26 +182,28 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 	}
 
 	dir := s.Dir(a)
+	archive := filepath.Join(s.cacheDir, downloadsDir, a.SHA256)
 
-	_, err := s.files.Stat(dir)
-	if err == nil {
-		return dir, nil
-	}
+	info, err := s.files.Stat(dir)
 
-	if !errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if err := s.fetch(ctx, a, archive); err != nil {
+			return "", err
+		}
+
+		if err := s.unpack(ctx, a, archive, dir); err != nil {
+			return "", err
+		}
+	case err != nil:
 		return "", errors.Wrap(err, "could not add artifact: %s %s", a.App, a.Version)
+	case !info.IsDir():
+		return "", errors.New("could not add artifact: %s %s: %s is not a directory", a.App, a.Version, dir)
 	}
 
-	archive, err := s.fetch(ctx, a)
-	if err != nil {
-		return "", err
-	}
-
-	if err := s.unpack(a, archive, dir); err != nil {
-		return "", err
-	}
-
-	// The archive has no use once it is unpacked, and it can be large.
+	// The archive has no use once it is unpacked, and it can be large. A
+	// stored artifact comes through here as well: a run that was killed right
+	// after it unpacked left its download behind.
 	if err := s.files.RemoveAll(archive); err != nil {
 		return "", errors.Wrap(err, "could not remove download: %s", a.URL)
 	}
@@ -197,37 +211,67 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 	return dir, nil
 }
 
-// fetch returns the path of the artifact's download, verified. It skips the
+// fetch leaves the artifact's download at name, verified. It skips the
 // network when an earlier run got as far as the download and no further.
-func (s *Store) fetch(ctx context.Context, a Artifact) (string, error) {
-	name := filepath.Join(s.cacheDir, downloadsDir, a.SHA256)
+func (s *Store) fetch(ctx context.Context, a Artifact, name string) error {
+	_, err := s.files.Stat(name)
 
-	if _, err := s.files.Stat(name); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", errors.Wrap(err, "could not download: %s", a.URL)
+	switch {
+	case err == nil:
+		// A file from an earlier run is checked like a fresh one. Its name
+		// says what it should hold, and only its content says what it does:
+		// nothing flushes a download to disk, so a power cut leaves the name
+		// on a file that is short or empty.
+		err := s.verify(name, a)
+		if err == nil {
+			return nil
 		}
 
-		if err := s.download(ctx, a.URL, name); err != nil {
-			return "", err
+		// verify removed the file, and the server still has the right one.
+		if !errors.Is(err, ErrChecksum) {
+			return err
 		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return errors.Wrap(err, "could not download: %s", a.URL)
 	}
 
-	// A file from an earlier run is checked like a fresh one. Its name says
-	// what it should hold, and only its content says what it does.
-	if err := s.verify(name, a); err != nil {
-		return "", err
+	if err := s.download(ctx, a.URL, name); err != nil {
+		return err
 	}
 
-	return name, nil
+	return s.verify(name, a)
 }
 
 func (s *Store) download(ctx context.Context, rawURL, name string) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	// The timer runs from the request on and starts over each time the
+	// server sends something.
+	stall := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	defer stall.Stop()
+
+	err := s.transfer(ctx, rawURL, name, stall)
+	// A stall ends the request through its context, and reported as it comes
+	// that reads as if someone had stopped the run.
+	if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+		return errors.New("could not download: %s: the server sent nothing for %s", rawURL, stallTimeout)
+	}
+
+	return err
+}
+
+func (s *Store) transfer(ctx context.Context, rawURL, name string, stall *time.Timer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return errors.Wrap(err, "could not download: %s", rawURL)
 	}
 
 	req.Header.Set("User-Agent", "bale/"+buildinfo.Version)
+	// The sha256 pins the bytes of the file. Left to itself the client asks
+	// for gzip and unpacks an answer marked as gzip, which is how some
+	// servers mark a .tar.gz, and then the hash is of other bytes.
+	req.Header.Set("Accept-Encoding", "identity")
 
 	resp, err := s.http.Do(req)
 	if err != nil {
@@ -257,7 +301,9 @@ func (s *Store) download(ctx context.Context, rawURL, name string) error {
 		return errors.Wrap(err, "could not download: %s", rawURL)
 	}
 
-	if err := s.files.CreateFile(partial, resp.Body, downloadMode); err != nil {
+	body := io.TeeReader(resp.Body, progress{stall: stall})
+
+	if err := s.files.CreateFile(partial, body, downloadMode); err != nil {
 		return errors.Wrap(err, "could not download: %s", rawURL)
 	}
 
@@ -266,6 +312,18 @@ func (s *Store) download(ctx context.Context, rawURL, name string) error {
 	}
 
 	return nil
+}
+
+// progress takes a copy of what a download reads and starts the stall timer
+// over each time something arrives.
+type progress struct {
+	stall *time.Timer
+}
+
+func (p progress) Write(b []byte) (int, error) {
+	p.stall.Reset(stallTimeout)
+
+	return len(b), nil
 }
 
 func (s *Store) verify(name string, a Artifact) error {
@@ -286,8 +344,7 @@ func (s *Store) verify(name string, a Artifact) error {
 		return nil
 	}
 
-	// Best effort. A file that stays is checked again by the next run, and
-	// one that goes lets that run download afresh.
+	// Best effort. The next download replaces a file that stays.
 	_ = s.files.RemoveAll(name)
 
 	return errors.Wrap(ErrChecksum, "could not verify download: %s: sha256 is %s, expected %s", a.URL, got, a.SHA256)
