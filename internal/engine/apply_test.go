@@ -297,6 +297,37 @@ func TestInstall_Change(t *testing.T) {
 	}
 }
 
+// A seeded file is written once, so an input that only it holds never reaches
+// an app that is already installed. The service's environment is rewritten
+// with the unit, and carries the change.
+func TestInstall_Change_Environment(t *testing.T) {
+	e, f, _ := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+	assert.Contains(t, f.Unit(demoUnit).Started, "Environment=\"DEMO_HOST=127.0.0.1\"\n")
+
+	events := listen(e)
+
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"host": "0.0.0.0"}})
+	require.NoError(t, err)
+
+	require.Greater(t, len(*events), 2)
+	assert.Equal(t, []string{
+		"step update unit " + demoUnit,
+		"step_done update unit " + demoUnit,
+	}, (*events)[:len(*events)-2])
+
+	config, err := f.ReadFile(demoConfig + "/config.toml")
+	require.NoError(t, err)
+	assert.Equal(t, "host = \"127.0.0.1\"\nport = 7474\n", string(config))
+
+	unit := f.Unit(demoUnit)
+	assert.Equal(t, 2, unit.Starts)
+	assert.Contains(t, unit.Started, "Environment=\"DEMO_HOST=0.0.0.0\"\n")
+}
+
 func TestInstall_Upgrade(t *testing.T) {
 	e, f, repo := newEngine(t)
 	healthy(f)
