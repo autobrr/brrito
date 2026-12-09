@@ -1,0 +1,201 @@
+package catalog
+
+import (
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/recipes"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Every recipe bale ships has to load. This is the test that catches a broken
+// recipe before a release does.
+func TestNewCatalog_Shipped(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	list := c.List()
+	require.NotEmpty(t, list)
+
+	for _, r := range list {
+		assert.NotEmpty(t, r.Lock.Latest().Prebuilt["amd64"].URL, r.Name)
+		assert.NotEmpty(t, r.Lock.Latest().Prebuilt["arm64"].URL, r.Name)
+	}
+}
+
+func TestCatalog_Autobrr(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("autobrr")
+	require.NoError(t, err)
+
+	values := map[string]string{
+		recipe.VarBin:       "/var/lib/bale/instances/ze0s/autobrr/current/bin",
+		recipe.VarConfigDir: "/home/ze0s/.config/autobrr",
+		recipe.VarOwner:     "ze0s",
+		recipe.VarInstance:  "autobrr2",
+		"inputs.host":       "0.0.0.0",
+		"inputs.port":       "7475",
+	}
+
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/autobrr/current/bin/autobrr --config=/home/ze0s/.config/autobrr", exec)
+
+	// Host and port reach autobrr through the service, which bale rewrites
+	// on every apply. The seeded config is written once, so it must not hold
+	// them: a later change to an input would leave it behind.
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{"AUTOBRR__HOST": "0.0.0.0", "AUTOBRR__PORT": "7475"}, env)
+
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+
+	config, err := recipe.Render(r.Templates[r.Files[0].Template], values)
+	require.NoError(t, err)
+	assert.Contains(t, config, "bale install autobrr --owner ze0s --name autobrr2 --set port=7475\n")
+
+	assert.NotRegexp(t, `(?m)^\s*(host|port)\s*=`, config)
+}
+
+func TestCatalog_FindByName_NotFound(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("no-such-app")
+	assert.Nil(t, r)
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+const (
+	testRecipe = `schema      = 1
+name        = "tool"
+description = "A program"
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["tool"]
+`
+	testLock = `schema = 1
+
+[[version]]
+version = "1.0.0"
+
+[version.prebuilt.amd64]
+url    = "https://example.com/tool.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+`
+)
+
+// sortedNames has more names than fit in a map's first group of eight. A
+// smaller map is walked in the order its entries went in, from a random
+// start, and a catalog that forgot to sort would pass now and then.
+var sortedNames = []string{
+	"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+	"juliett", "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo",
+}
+
+// newTestRecipes returns a tree with one valid recipe per name.
+func newTestRecipes(names ...string) fstest.MapFS {
+	fsys := make(fstest.MapFS, 2*len(names))
+
+	for _, name := range names {
+		fsys[name+"/recipe.toml"] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(testRecipe, "tool", name))}
+		fsys[name+"/versions.lock"] = &fstest.MapFile{Data: []byte(testLock)}
+	}
+
+	return fsys
+}
+
+func TestNewCatalog(t *testing.T) {
+	tests := []struct {
+		name    string
+		fsys    fstest.MapFS
+		want    []string
+		wantErr string
+	}{
+		{
+			name: "files_at_the_root_skipped",
+			fsys: fstest.MapFS{
+				"embed.go":           {Data: []byte("package recipes\n")},
+				"tool/recipe.toml":   {Data: []byte(testRecipe)},
+				"tool/versions.lock": {Data: []byte(testLock)},
+			},
+			want: []string{"tool"},
+		},
+		{
+			name: "sorted",
+			fsys: newTestRecipes(sortedNames...),
+			want: sortedNames,
+		},
+		{
+			// The shipped tree is embedded whole, with whatever else is in it.
+			name: "dot_and_underscore_directories_skipped",
+			fsys: fstest.MapFS{
+				".idea/workspace.xml":   {Data: []byte("<project/>\n")},
+				"_shared/notes.md":      {Data: []byte("notes\n")},
+				"_draft/recipe.toml":    {Data: []byte("schema = 1\n")},
+				"tool/recipe.toml":      {Data: []byte(testRecipe)},
+				"tool/versions.lock":    {Data: []byte(testLock)},
+				"tool/templates/.env":   {Data: []byte("PORT=1\n")},
+				"tool/templates/_extra": {Data: []byte("extra\n")},
+			},
+			want: []string{"tool"},
+		},
+		{
+			name: "empty",
+			fsys: fstest.MapFS{},
+		},
+		{
+			name: "name_differs_from_directory",
+			fsys: fstest.MapFS{
+				"other/recipe.toml":   {Data: []byte(testRecipe)},
+				"other/versions.lock": {Data: []byte(testLock)},
+			},
+			wantErr: "could not load recipe other: its name is 'tool', which must match the directory",
+		},
+		{
+			name: "broken_recipe_fails_the_catalog",
+			fsys: fstest.MapFS{
+				"tool/recipe.toml":     {Data: []byte(testRecipe)},
+				"tool/versions.lock":   {Data: []byte(testLock)},
+				"broken/recipe.toml":   {Data: []byte("schema = 1\n")},
+				"broken/versions.lock": {Data: []byte(testLock)},
+			},
+			wantErr: "could not load recipe: broken",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := NewCatalog(tt.fsys)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				assert.Nil(t, c)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			var names []string
+			for _, r := range c.List() {
+				names = append(names, r.Name)
+			}
+
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}

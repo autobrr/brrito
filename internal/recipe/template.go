@@ -1,0 +1,81 @@
+package recipe
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// Variables every recipe can use. A recipe never spells out a path: it builds
+// each one from these, so the engine decides where an instance lives.
+const (
+	// VarInstance is the instance's name.
+	VarInstance = "instance"
+	// VarOwner is the user the instance runs as, and VarHome that user's home.
+	VarOwner = "owner"
+	VarHome  = "home"
+	// VarConfigDir is where the instance keeps its config and its own data.
+	VarConfigDir = "config_dir"
+	// VarBin is the directory holding the executables of the installed version.
+	VarBin = "bin"
+	// VarVersion is the installed version.
+	VarVersion = "version"
+)
+
+// Prefixes of the variables a recipe declares itself.
+const prefixInput = "inputs."
+
+var engineVariables = []string{VarInstance, VarOwner, VarHome, VarConfigDir, VarBin, VarVersion}
+
+var (
+	rxpExpression = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
+	rxpVariable   = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$`)
+)
+
+// Variables returns the names text refers to as {{name}}, each once, in
+// order of first use. Anything else between double braces is an error, since
+// templates substitute values and do nothing more.
+func Variables(text string) ([]string, error) {
+	var names []string
+
+	for _, match := range rxpExpression.FindAllStringSubmatch(text, -1) {
+		name := strings.TrimSpace(match[1])
+		if !rxpVariable.MatchString(name) {
+			return nil, errors.New("unsupported template expression '%s': only {{variable}} is supported", match[0])
+		}
+
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+
+	// What is left after the valid expressions is an opening that never
+	// closed. A space stands in for each expression, so that a brace before
+	// one and a brace after it do not meet and read as an opening.
+	if rest := rxpExpression.ReplaceAllString(text, " "); strings.Contains(rest, "{{") {
+		return nil, errors.New("unclosed template expression: '{{' without a matching '}}'")
+	}
+
+	return names, nil
+}
+
+// Render replaces every {{name}} in text with its value. A name without a
+// value is an error, so a typo never ends up in a config file.
+func Render(text string, values map[string]string) (string, error) {
+	names, err := Variables(text)
+	if err != nil {
+		return "", err
+	}
+
+	for _, name := range names {
+		if _, ok := values[name]; !ok {
+			return "", errors.New("unknown template variable '%s'", name)
+		}
+	}
+
+	return rxpExpression.ReplaceAllStringFunc(text, func(expression string) string {
+		return values[strings.TrimSpace(expression[2:len(expression)-2])]
+	}), nil
+}

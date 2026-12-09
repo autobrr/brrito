@@ -1,0 +1,45 @@
+schema      = 1
+name        = "autobrr"
+description = "Download automation for torrents and usenet"
+homepage    = "https://autobrr.com"
+
+[inputs.host]
+type        = "string"
+description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+default     = "127.0.0.1"
+
+[inputs.port]
+type        = "port"
+description = "Port the web UI listens on"
+default     = 7474
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["autobrr", "autobrrctl"]
+
+# The database in here holds API keys and tracker credentials.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+[[file]]
+path     = "{{config_dir}}/config.toml"
+template = "templates/config.toml"
+mode     = "seed"
+perm     = "0600"
+
+[service]
+exec = "{{bin}}/autobrr --config={{config_dir}}"
+
+# autobrr takes these over what config.toml says. The config is seeded, so
+# bale never writes it again, and a change to an input reaches an installed
+# instance through here.
+[service.env]
+AUTOBRR__HOST = "{{inputs.host}}"
+AUTOBRR__PORT = "{{inputs.port}}"
+
+[health]
+http = "/api/healthz/liveness"
+port = "{{inputs.port}}"

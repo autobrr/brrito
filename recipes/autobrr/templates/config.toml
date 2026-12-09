@@ -1,0 +1,9 @@
+# Written by bale when this instance was installed. bale does not touch the
+# file again, so it is yours and autobrr's from here.
+#
+# Host and port are not in here. bale sets them on the service, and they win
+# over this file. To change one:
+#
+#   bale install autobrr --owner {{owner}} --name {{instance}} --set port=7475
+#
+# Every option: https://autobrr.com/configuration/autobrr
