@@ -1,0 +1,276 @@
+package resource
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"io/fs"
+
+	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+const KindFile = "file"
+
+// Mode says who a file belongs to once it is written.
+type Mode string
+
+const (
+	// ModeSeed writes the file when it is missing and never again. From
+	// then on it is the app's and the user's to change.
+	ModeSeed Mode = "seed"
+	// ModeManaged keeps the file as bale wrote it. A change is drift, which
+	// Diff reports and Apply undoes.
+	ModeManaged Mode = "managed"
+)
+
+func (m Mode) String() string {
+	return string(m)
+}
+
+type fileFiles interface {
+	parentFiles
+
+	Lstat(name string) (host.FileInfo, error)
+	ReadFile(name string) ([]byte, error)
+	WriteFile(name string, data []byte, perm fs.FileMode) error
+}
+
+// File is a file bale writes for an app, such as its config.
+type File struct {
+	Path  string `json:"-"`
+	Mode  Mode   `json:"mode"`
+	Perm  Perm   `json:"perm"`
+	Owner Owner  `json:"owner"`
+	// SHA256 is the hash of the content bale writes.
+	SHA256 string `json:"sha256"`
+
+	content []byte
+	// recorded marks a file built from state, which keeps the hash and not
+	// the content. It can be deleted and restored, and not written.
+	recorded bool
+	files    fileFiles
+}
+
+func NewFile(files fileFiles, path string, content []byte, mode Mode, perm Perm, owner Owner) *File {
+	sum := sha256.Sum256(content)
+
+	return &File{
+		Path:    path,
+		Mode:    mode,
+		Perm:    perm,
+		Owner:   owner,
+		SHA256:  hex.EncodeToString(sum[:]),
+		content: content,
+		files:   files,
+	}
+}
+
+// LoadFile builds a file from what state keeps of it.
+func LoadFile(files fileFiles, id string, attrs jsontext.Value) (*File, error) {
+	f := &File{Path: id, recorded: true, files: files}
+
+	if err := json.Unmarshal(attrs, f); err != nil {
+		return nil, errors.Wrap(err, "could not read file from state: %s", id)
+	}
+
+	return f, nil
+}
+
+func (f *File) Kind() string {
+	return KindFile
+}
+
+func (f *File) ID() string {
+	return f.Path
+}
+
+func (f *File) Attrs() (jsontext.Value, error) {
+	attrs, err := json.Marshal(f)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not encode file: %s", f.Path)
+	}
+
+	return attrs, nil
+}
+
+func (f *File) Diff(_ context.Context) (Change, error) {
+	info, err := f.files.Lstat(f.Path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return Change{Action: ActionCreate}, nil
+		}
+
+		return Change{}, errors.Wrap(err, "could not check file: %s", f.Path)
+	}
+
+	if info.IsDir() {
+		return Change{}, errors.New("could not use %s as a file: a directory is in the way", f.Path)
+	}
+
+	// Whatever is there by now is the app's and the user's.
+	if f.Mode == ModeSeed {
+		return Change{Action: ActionNone}, nil
+	}
+
+	// Writing would replace the link with a file, and whoever made the link
+	// did not ask for that.
+	if info.IsSymlink() {
+		return Change{}, errors.New("could not use %s as a file: a symlink is in the way", f.Path)
+	}
+
+	data, err := f.files.ReadFile(f.Path)
+	if err != nil {
+		return Change{}, errors.Wrap(err, "could not check file: %s", f.Path)
+	}
+
+	var differences []Difference
+
+	sum := sha256.Sum256(data)
+	if have := hex.EncodeToString(sum[:]); have != f.SHA256 {
+		differences = append(differences, Difference{Field: "sha256", Have: have, Want: f.SHA256})
+	}
+
+	if have := Perm(info.Mode.Perm()); have != f.Perm {
+		differences = append(differences, Difference{Field: "perm", Have: have.String(), Want: f.Perm.String()})
+	}
+
+	if have := (Owner{UID: info.UID, GID: info.GID}); have != f.Owner {
+		differences = append(differences, Difference{Field: "owner", Have: have.String(), Want: f.Owner.String()})
+	}
+
+	return update(differences), nil
+}
+
+func (f *File) Apply(ctx context.Context) error {
+	if f.recorded {
+		return errors.New("could not write file %s: state keeps its hash and not its content", f.Path)
+	}
+
+	change, err := f.Diff(ctx)
+	if err != nil {
+		return err
+	}
+
+	if change.Action == ActionNone {
+		return nil
+	}
+
+	if err := createParents(f.files, f.Path, f.Owner); err != nil {
+		return err
+	}
+
+	if err := f.files.WriteFile(f.Path, f.content, fs.FileMode(f.Perm)); err != nil {
+		return errors.Wrap(err, "could not write file: %s", f.Path)
+	}
+
+	if err := f.files.Chown(f.Path, f.Owner.UID, f.Owner.GID); err != nil {
+		return errors.Wrap(err, "could not set owner of file: %s", f.Path)
+	}
+
+	return nil
+}
+
+// Delete removes a managed file. A seeded one holds what the user made of
+// it, so it goes only on a purge.
+func (f *File) Delete(_ context.Context, purge bool) error {
+	if f.Mode == ModeSeed && !purge {
+		return nil
+	}
+
+	if err := f.files.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "could not remove file: %s", f.Path)
+	}
+
+	return nil
+}
+
+type fileSnapshot struct {
+	Exists bool `json:"exists"`
+	// Kept marks a file Apply leaves alone, so Restore does too.
+	Kept    bool   `json:"kept,omitzero"`
+	Content []byte `json:"content,omitempty"`
+	Perm    Perm   `json:"perm,omitzero"`
+	Owner   Owner  `json:"owner,omitzero"`
+	// Missing are the directories above it that Apply has to create.
+	Missing []string `json:"missing,omitempty"`
+}
+
+func (f *File) Snapshot(_ context.Context) (jsontext.Value, error) {
+	snapshot, err := f.snapshot()
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not encode snapshot of file: %s", f.Path)
+	}
+
+	return data, nil
+}
+
+func (f *File) snapshot() (fileSnapshot, error) {
+	info, err := f.files.Lstat(f.Path)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fileSnapshot{}, errors.Wrap(err, "could not check file: %s", f.Path)
+		}
+
+		missing, err := missingParents(f.files, f.Path)
+		if err != nil {
+			return fileSnapshot{}, err
+		}
+
+		return fileSnapshot{Missing: missing}, nil
+	}
+
+	// Apply writes over a managed file and nothing else.
+	if f.Mode != ModeManaged || !info.Mode.IsRegular() {
+		return fileSnapshot{Exists: true, Kept: true}, nil
+	}
+
+	content, err := f.files.ReadFile(f.Path)
+	if err != nil {
+		return fileSnapshot{}, errors.Wrap(err, "could not keep a copy of file: %s", f.Path)
+	}
+
+	return fileSnapshot{
+		Exists:  true,
+		Content: content,
+		Perm:    Perm(info.Mode.Perm()),
+		Owner:   Owner{UID: info.UID, GID: info.GID},
+	}, nil
+}
+
+// Restore puts the file back as Snapshot found it.
+func (f *File) Restore(_ context.Context, data jsontext.Value) error {
+	var snapshot fileSnapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return errors.Wrap(err, "could not read snapshot of file: %s", f.Path)
+	}
+
+	if !snapshot.Exists {
+		if err := f.files.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Wrap(err, "could not remove file: %s", f.Path)
+		}
+
+		return removeParents(f.files, snapshot.Missing)
+	}
+
+	if snapshot.Kept {
+		return nil
+	}
+
+	if err := f.files.WriteFile(f.Path, snapshot.Content, fs.FileMode(snapshot.Perm)); err != nil {
+		return errors.Wrap(err, "could not restore file: %s", f.Path)
+	}
+
+	if err := f.files.Chown(f.Path, snapshot.Owner.UID, snapshot.Owner.GID); err != nil {
+		return errors.Wrap(err, "could not restore owner of file: %s", f.Path)
+	}
+
+	return nil
+}
