@@ -19,6 +19,7 @@ const (
 	ownerHome = "/home/" + owner
 
 	autobrrDir     = "/var/lib/bale/instances/" + owner + "/autobrr"
+	autobrrState   = autobrrDir + "/state.json"
 	autobrrJournal = autobrrDir + "/journal.json"
 	autobrrConfig  = ownerHome + "/.config/autobrr"
 	autobrr2Config = ownerHome + "/.config/autobrr2"
@@ -132,14 +133,15 @@ func TestAutobrr(t *testing.T) {
 	brokenLinks := sh(t, instance, "find /etc/systemd/system -xtype l | sort")
 
 	step(t, "killed_mid_install", func(t *testing.T) {
-		// The journal is there from the first step to the commit, so a bale
-		// that is killed while it exists dies in the middle of an apply.
+		// An apply opens its journal, puts the instance on record and closes
+		// the journal at the commit. So a bale that is killed once the record
+		// is there, and leaves its journal, died in the middle of an apply.
 		sh(t, instance, `
 bale install autobrr --owner `+owner+` >/dev/null 2>&1 &
 pid=$!
 
-until [ -e `+autobrrJournal+` ]; do
-	kill -0 "$pid" 2>/dev/null || { echo "bale ended before its journal showed up" >&2; exit 3; }
+until [ -e `+autobrrState+` ]; do
+	kill -0 "$pid" 2>/dev/null || { echo "bale ended before the instance was on record" >&2; exit 3; }
 	sleep 0.01
 done
 
