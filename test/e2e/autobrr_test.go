@@ -121,8 +121,8 @@ func step(t *testing.T, name string, fn func(t *testing.T)) {
 }
 
 // TestAutobrr takes one machine through the life of an install: a first try
-// that is killed, the install itself, a second instance, drift and its
-// repair, and removal.
+// that is killed, the install itself, a second instance, a changed input,
+// drift and its repair, and removal.
 func TestAutobrr(t *testing.T) {
 	instance := launch(t)
 	online(t, instance)
@@ -187,6 +187,20 @@ wait "$pid"
 		// The second one got a port of its own without being given one.
 		assert.Equal(t, "7474", status(t, instance, "autobrr").Inputs["port"])
 		assert.Equal(t, "7475", status(t, instance, "autobrr2").Inputs["port"])
+	})
+
+	step(t, "changed_input", func(t *testing.T) {
+		// The config is seeded: bale wrote it once and leaves it alone. A new
+		// port reaches autobrr all the same, through its service, and the
+		// health check asks on the port that is on record.
+		bale(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2", "--set", "port=7480")
+
+		assertUp(t, instance, "autobrr2")
+		assert.Equal(t, "7480", status(t, instance, "autobrr2").Inputs["port"])
+		assert.Contains(t, sh(t, instance, "systemctl show bale-autobrr2.service --property=Environment --value"), "AUTOBRR__PORT=7480")
+
+		// The first instance is where it was.
+		assertUp(t, instance, "autobrr")
 	})
 
 	step(t, "doctor_and_repair", func(t *testing.T) {
