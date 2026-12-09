@@ -2,11 +2,14 @@ package host
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +23,10 @@ type machine interface {
 	Stat(name string) (FileInfo, error)
 	Lstat(name string) (FileInfo, error)
 	ReadFile(name string) ([]byte, error)
+	Open(name string) (io.ReadCloser, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
+	CreateFile(name string, r io.Reader, perm fs.FileMode) error
+	Sync(name string) error
 	Mkdir(name string, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
 	Chmod(name string, perm fs.FileMode) error
@@ -142,6 +148,90 @@ func TestConformance_ReadFile_Errors(t *testing.T) {
 
 		_, err = h.ReadFile(filepath.Join(file, "below"))
 		assert.ErrorIs(t, err, syscall.ENOTDIR)
+	})
+}
+
+func TestConformance_Open(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, root string) {
+		name := filepath.Join(root, "archive")
+		require.NoError(t, h.WriteFile(name, []byte("first"), 0o644))
+
+		stream, err := h.Open(name)
+		require.NoError(t, err)
+
+		// The stream keeps the file it opened, whatever replaces the name later.
+		require.NoError(t, h.WriteFile(name, []byte("second"), 0o644))
+
+		data, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		assert.Equal(t, "first", string(data))
+		assert.NoError(t, stream.Close())
+
+		_, err = h.Open(filepath.Join(root, "missing"))
+		assert.ErrorIs(t, err, fs.ErrNotExist)
+
+		_, err = h.Open(root)
+		assert.ErrorIs(t, err, syscall.EISDIR)
+	})
+}
+
+func TestConformance_CreateFile(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, root string) {
+		name := filepath.Join(root, "autobrr")
+
+		// 0777 would lose bits to a umask if the mode were not set exactly.
+		require.NoError(t, h.CreateFile(name, strings.NewReader("binary"), 0o777))
+
+		data, err := h.ReadFile(name)
+		require.NoError(t, err)
+		assert.Equal(t, "binary", string(data))
+
+		info, err := h.Stat(name)
+		require.NoError(t, err)
+		assert.Equal(t, fs.FileMode(0o777), info.Mode)
+
+		// It never replaces what is there, not even a symlink that leads nowhere.
+		assert.ErrorIs(t, h.CreateFile(name, strings.NewReader("other"), 0o644), fs.ErrExist)
+
+		data, err = h.ReadFile(name)
+		require.NoError(t, err)
+		assert.Equal(t, "binary", string(data))
+
+		link := filepath.Join(root, "link")
+		require.NoError(t, h.Symlink(filepath.Join(root, "nowhere"), link))
+		assert.ErrorIs(t, h.CreateFile(link, strings.NewReader("other"), 0o644), fs.ErrExist)
+
+		err = h.CreateFile(filepath.Join(root, "missing", "file"), strings.NewReader("x"), 0o644)
+		assert.ErrorIs(t, err, fs.ErrNotExist)
+	})
+}
+
+func TestConformance_CreateFile_FailingReader(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, root string) {
+		// The reader hands over some data before it fails, as a dropped download does.
+		r := io.MultiReader(strings.NewReader("half"), iotest.ErrReader(io.ErrUnexpectedEOF))
+
+		err := h.CreateFile(filepath.Join(root, "download"), r, 0o644)
+		assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+
+		// Half a file is worse than none.
+		names, err := h.ReadDir(root)
+		require.NoError(t, err)
+		assert.Empty(t, names)
+
+		// Something in the way is reported before the reader is touched.
+		existing := filepath.Join(root, "existing")
+		require.NoError(t, h.WriteFile(existing, nil, 0o644))
+		assert.ErrorIs(t, h.CreateFile(existing, iotest.ErrReader(io.ErrUnexpectedEOF), 0o644), fs.ErrExist)
+	})
+}
+
+func TestConformance_Sync(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, root string) {
+		require.NoError(t, h.WriteFile(filepath.Join(root, "file"), []byte("x"), 0o644))
+
+		assert.NoError(t, h.Sync(root))
+		assert.ErrorIs(t, h.Sync(filepath.Join(root, "missing")), fs.ErrNotExist)
 	})
 }
 

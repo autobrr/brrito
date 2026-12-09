@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 	"syscall"
 
 	"github.com/autobrr/bale/pkg/errors"
+
+	"golang.org/x/sys/unix"
 )
 
 // Local acts on the machine bale runs on.
@@ -50,6 +53,29 @@ func (l *Local) ReadFile(name string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// Open returns the content of a file as a stream, for a file too large to
+// hold in memory. The caller closes it.
+func (l *Local) Open(name string) (io.ReadCloser, error) {
+	file, err := os.Open(name)
+	if err != nil {
+		return nil, errors.Wrap(cause(err), "could not open file: %s", name)
+	}
+
+	// os.Open accepts a directory, and only the first read would fail.
+	info, err := file.Stat()
+	if err == nil && info.IsDir() {
+		err = syscall.EISDIR
+	}
+
+	if err != nil {
+		_ = file.Close()
+
+		return nil, errors.Wrap(cause(err), "could not open file: %s", name)
+	}
+
+	return file, nil
 }
 
 // WriteFile replaces name with a file holding data, with exactly perm.
@@ -121,6 +147,65 @@ func syncDir(dir string) error {
 
 	if err := d.Close(); err != nil {
 		return errors.Wrap(cause(err), "could not close directory: %s", dir)
+	}
+
+	return nil
+}
+
+// CreateFile creates the file name from what r holds, with exactly perm. It
+// does not replace anything, and it leaves nothing behind when r fails.
+//
+// Unlike WriteFile it streams, it is not atomic and it does not wait for the
+// disk. It is for filling a directory that nothing reads yet, which one Sync
+// then makes durable.
+func (l *Local) CreateFile(name string, r io.Reader, perm fs.FileMode) (err error) {
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm.Perm())
+	if err != nil {
+		return errors.Wrap(cause(err), "could not create file: %s", name)
+	}
+
+	defer func() {
+		if err != nil {
+			// Best effort. The write already failed, and that is the error to report.
+			_ = file.Close()
+			_ = os.Remove(name)
+		}
+	}()
+
+	// OpenFile applied the umask, so set the mode asked for.
+	if err = file.Chmod(perm.Perm()); err != nil {
+		return errors.Wrap(cause(err), "could not set mode of file: %s", name)
+	}
+
+	// An error from r arrives here as well, and cause passes it on as it is.
+	if _, err = io.Copy(file, r); err != nil {
+		return errors.Wrap(cause(err), "could not create file: %s", name)
+	}
+
+	if err = file.Close(); err != nil {
+		return errors.Wrap(cause(err), "could not close file: %s", name)
+	}
+
+	return nil
+}
+
+// Sync flushes the file system that holds name, so everything written there
+// before the call survives a power cut. One call covers a whole tree, where a
+// sync per file costs a disk seek each.
+func (l *Local) Sync(name string) error {
+	file, err := os.Open(name)
+	if err != nil {
+		return errors.Wrap(cause(err), "could not sync: %s", name)
+	}
+
+	if err := unix.Syncfs(int(file.Fd())); err != nil {
+		_ = file.Close()
+
+		return errors.Wrap(err, "could not sync: %s", name)
+	}
+
+	if err := file.Close(); err != nil {
+		return errors.Wrap(cause(err), "could not sync: %s", name)
 	}
 
 	return nil
