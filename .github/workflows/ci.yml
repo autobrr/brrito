@@ -131,10 +131,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: debian-12
+            image: images:debian/12
           - name: debian-13
             image: images:debian/13
+          - name: ubuntu-22.04
+            image: images:ubuntu/22.04
           - name: ubuntu-24.04
             image: images:ubuntu/24.04
+          - name: ubuntu-26.04
+            image: images:ubuntu/26.04
           - name: debian-13-vm
             image: images:debian/13
             vm: "1"
@@ -156,6 +162,15 @@ jobs:
           sudo apt-get install --yes incus $VM_PACKAGES
           sudo incus admin init --auto
           sudo usermod --append --groups incus-admin "$USER"
+      # Docker is on the runner and drops what it does not forward itself,
+      # which cuts instances off from the internet.
+      # https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker
+      - name: let instances out past docker
+        run: |
+          if sudo iptables --numeric --list DOCKER-USER >/dev/null 2>&1; then
+            sudo iptables --insert DOCKER-USER --in-interface incusbr0 --jump ACCEPT
+            sudo iptables --insert DOCKER-USER --out-interface incusbr0 --match conntrack --ctstate RELATED,ESTABLISHED --jump ACCEPT
+          fi
       - name: e2e
         env:
           E2E_IMAGES: ${{ matrix.image }}

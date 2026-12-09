@@ -1,0 +1,288 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/autobrr/bale/internal/incus"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	owner     = "seedbox"
+	ownerHome = "/home/" + owner
+
+	autobrrDir     = "/var/lib/bale/instances/" + owner + "/autobrr"
+	autobrrJournal = autobrrDir + "/journal.json"
+	autobrrConfig  = ownerHome + "/.config/autobrr"
+	autobrr2Config = ownerHome + "/.config/autobrr2"
+	autobrr2Unit   = "/etc/systemd/system/bale-autobrr2.service"
+)
+
+// instanceStatus is the part of `bale status` and `bale list` the tests read.
+type instanceStatus struct {
+	Name    string            `json:"name"`
+	Owner   string            `json:"owner"`
+	Version string            `json:"version"`
+	Inputs  map[string]string `json:"inputs"`
+	Unit    string            `json:"unit"`
+	Enabled bool              `json:"enabled"`
+	Active  string            `json:"active"`
+	Health  *struct {
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	} `json:"health"`
+}
+
+// doctorReport is the part of `bale doctor` the tests read.
+type doctorReport struct {
+	Name  string       `json:"name"`
+	OK    bool         `json:"ok"`
+	Steps []doctorStep `json:"steps"`
+}
+
+type doctorStep struct {
+	Action string `json:"action"`
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+}
+
+// sh runs a shell script in the instance that has to succeed, and returns
+// what it printed.
+func sh(t *testing.T, instance *incus.Instance, script string) string {
+	t.Helper()
+
+	res, err := instance.Exec(t.Context(), "bash", "-c", script)
+	require.NoError(t, err, "stdout: %s", res.Stdout)
+
+	return strings.TrimSpace(res.Stdout)
+}
+
+// bale runs a bale command in the instance that has to succeed, and returns
+// what it printed.
+func bale(t *testing.T, instance *incus.Instance, args ...string) string {
+	t.Helper()
+
+	res, err := instance.Exec(t.Context(), append([]string{"bale"}, args...)...)
+	require.NoError(t, err, "stdout: %s", res.Stdout)
+
+	return res.Stdout
+}
+
+func status(t *testing.T, instance *incus.Instance, name string) instanceStatus {
+	t.Helper()
+
+	var got instanceStatus
+	require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", name, "--output=json")), &got))
+
+	return got
+}
+
+// assertUp checks that an instance runs under systemd and answers.
+func assertUp(t *testing.T, instance *incus.Instance, name string) {
+	t.Helper()
+
+	got := status(t, instance, name)
+
+	assert.Equal(t, "active", got.Active, "unit of %s", name)
+	assert.True(t, got.Enabled, "unit of %s starts at boot", name)
+
+	if assert.NotNil(t, got.Health, "health of %s", name) {
+		assert.True(t, got.Health.OK, "health of %s: %s", name, got.Health.Detail)
+	}
+}
+
+// files lists every path where an install may leave something behind.
+func files(t *testing.T, instance *incus.Instance) []string {
+	t.Helper()
+
+	// A directory that is missing makes find fail, and what it found is
+	// still the answer.
+	out := sh(t, instance, "find /etc /home /opt /root /srv /usr/local /var/lib/bale -xdev 2>/dev/null | sort; true")
+
+	return strings.Split(out, "\n")
+}
+
+// step runs one part of a test that the parts after it build on, and ends
+// the test when it fails.
+func step(t *testing.T, name string, fn func(t *testing.T)) {
+	t.Helper()
+
+	if !t.Run(name, fn) {
+		t.FailNow()
+	}
+}
+
+// TestAutobrr takes one machine through the life of an install: a first try
+// that is killed, the install itself, a second instance, drift and its
+// repair, and removal.
+func TestAutobrr(t *testing.T) {
+	instance := launch(t)
+	online(t, instance)
+
+	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+
+	before := files(t, instance)
+	brokenLinks := sh(t, instance, "find /etc/systemd/system -xtype l | sort")
+
+	step(t, "killed_mid_install", func(t *testing.T) {
+		// The journal is there from the first step to the commit, so a bale
+		// that is killed while it exists dies in the middle of an apply.
+		sh(t, instance, `
+bale install autobrr --owner `+owner+` >/dev/null 2>&1 &
+pid=$!
+
+until [ -e `+autobrrJournal+` ]; do
+	kill -0 "$pid" 2>/dev/null || { echo "bale ended before its journal showed up" >&2; exit 3; }
+	sleep 0.01
+done
+
+kill -KILL "$pid" || { echo "bale ended before it could be killed" >&2; exit 4; }
+wait "$pid"
+[ "$?" -eq 137 ] || { echo "bale was not killed" >&2; exit 5; }
+
+[ -e `+autobrrJournal+` ] || { echo "bale committed before it was killed" >&2; exit 6; }
+`)
+
+		// The half of an install is on record, so it shows and can be removed.
+		var list []instanceStatus
+		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "list", "--output=json")), &list))
+		require.Len(t, list, 1)
+		assert.Equal(t, "autobrr", list[0].Name)
+	})
+
+	step(t, "install_converges", func(t *testing.T) {
+		bale(t, instance, "install", "autobrr", "--owner", owner)
+
+		assertUp(t, instance, "autobrr")
+
+		sh(t, instance, "! test -e "+autobrrJournal)
+
+		// The app runs as its owner, and only the owner reads its config.
+		assert.Equal(t, owner, sh(t, instance, "systemctl show bale-autobrr.service --property=User --value"))
+		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+autobrrConfig))
+		assert.Equal(t, owner+" 600", sh(t, instance, "stat --format='%U %a' "+autobrrConfig+"/config.toml"))
+		assert.Equal(t, owner, sh(t, instance, `ps -o user= -p "$(systemctl show bale-autobrr.service --property=MainPID --value)"`))
+
+		// A second run finds nothing to do.
+		assert.Contains(t, bale(t, instance, "install", "autobrr", "--owner", owner), "is up to date")
+
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "second_instance", func(t *testing.T) {
+		bale(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2")
+
+		assertUp(t, instance, "autobrr")
+		assertUp(t, instance, "autobrr2")
+
+		// The second one got a port of its own without being given one.
+		assert.Equal(t, "7474", status(t, instance, "autobrr").Inputs["port"])
+		assert.Equal(t, "7475", status(t, instance, "autobrr2").Inputs["port"])
+	})
+
+	step(t, "doctor_and_repair", func(t *testing.T) {
+		sh(t, instance, "rm "+autobrr2Unit)
+
+		res, err := instance.Exec(t.Context(), "bale", "doctor", "--output=json")
+		require.Error(t, err)
+		assert.Equal(t, 1, res.ExitCode)
+
+		var reports []doctorReport
+		require.NoError(t, json.Unmarshal([]byte(res.Stdout), &reports))
+		require.Len(t, reports, 2)
+
+		assert.Equal(t, "autobrr", reports[0].Name)
+		assert.True(t, reports[0].OK)
+
+		assert.Equal(t, "autobrr2", reports[1].Name)
+		assert.False(t, reports[1].OK)
+
+		// The unit is what doctor finds missing, and nothing else is wrong.
+		var problems []doctorStep
+
+		for _, step := range reports[1].Steps {
+			if step.Action != "none" {
+				problems = append(problems, step)
+			}
+		}
+
+		assert.Equal(t, []doctorStep{{Action: "create", Kind: "unit", ID: "bale-autobrr2.service"}}, problems)
+
+		bale(t, instance, "repair", "autobrr2")
+
+		sh(t, instance, "test -e "+autobrr2Unit)
+		assertUp(t, instance, "autobrr2")
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "remove", func(t *testing.T) {
+		// Without a purge the config stays for a later install.
+		bale(t, instance, "remove", "autobrr2")
+		sh(t, instance, "test -e "+autobrr2Config+"/config.toml")
+
+		bale(t, instance, "remove", "autobrr", "--purge")
+		sh(t, instance, "! test -e "+autobrrConfig)
+
+		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
+
+		// systemd knows of no unit of bale's any more, loaded or on disk,
+		// and no link to one is left dangling.
+		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'bale-*'"))
+		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'bale-*'"))
+		assert.Equal(t, brokenLinks, sh(t, instance, "find /etc/systemd/system -xtype l | sort"))
+
+		// What bale keeps for itself: the lock, the place for instances,
+		// and downloads and artifacts for the next install.
+		assert.Equal(t, "cache\ninstances\nlock", sh(t, instance, "ls -A /var/lib/bale"))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/instances"))
+
+		assertNoStrays(t, before, files(t, instance))
+	})
+}
+
+// assertNoStrays compares the machine after the removes with the machine
+// before the first install.
+func assertNoStrays(t *testing.T, before, after []string) {
+	t.Helper()
+
+	under := func(name, dir string) bool {
+		return name == dir || strings.HasPrefix(name, dir+"/")
+	}
+
+	kept := func(name string) bool {
+		// bale's own directories are checked on their own.
+		return under(name, "/opt/bale") || under(name, "/var/lib/bale") ||
+			// The directory above an app's config is the owner's, and bale
+			// leaves it once it made it.
+			name == ownerHome+"/.config" ||
+			// The remove without a purge kept this one on purpose.
+			under(name, autobrr2Config)
+	}
+
+	var strays []string
+
+	for _, name := range after {
+		if !slices.Contains(before, name) && !kept(name) {
+			strays = append(strays, name)
+		}
+	}
+
+	assert.Empty(t, strays, "paths an install left behind")
+
+	var gone []string
+
+	for _, name := range before {
+		if !slices.Contains(after, name) {
+			gone = append(gone, name)
+		}
+	}
+
+	assert.Empty(t, gone, "paths that were there before the install")
+}
