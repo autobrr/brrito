@@ -90,8 +90,9 @@ func (l *Local) EnableUnit(ctx context.Context, name string) error {
 
 // DisableUnit stops the unit from starting at boot. It does not stop it now.
 //
-// It works on a unit whose file is gone, since the links that start a unit
-// at boot are files of their own. With no file and no link it fails.
+// The links that start a unit at boot are files of their own, and stay when
+// its unit file is deleted. What a disable then does depends on the systemd:
+// 252 and 262 take the links away, and 255 fails and leaves them.
 func (l *Local) DisableUnit(ctx context.Context, name string) error {
 	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"disable", name}}); err != nil {
 		return errors.Wrap(err, "could not disable unit: %s", name)

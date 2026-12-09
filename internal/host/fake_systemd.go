@@ -186,17 +186,14 @@ func (f *Fake) DisableUnit(ctx context.Context, name string) error {
 		return errors.Wrap(err, "could not disable unit: %s", name)
 	}
 
-	u := f.units[name]
-
-	// Without the unit file systemctl takes away the links it finds, and
-	// fails when it finds none.
-	if _, ok := f.unitFile(name); !ok && (u == nil || !u.enabled) {
+	// systemctl finds the links of a unit by its file. Without one some
+	// systemd take them away all the same, and the fake is the kind that
+	// refuses.
+	if _, ok := f.unitFile(name); !ok {
 		return errors.Wrap(ErrUnitNotFound, "could not disable unit: %s", name)
 	}
 
-	if u != nil {
-		u.enabled = false
-	}
+	f.unit(name).enabled = false
 
 	return nil
 }

@@ -22,6 +22,10 @@ const (
 	unitDir = "/etc/systemd/system"
 
 	unitMode fs.FileMode = 0o644
+
+	// unitStandIn is the unit file a remove writes when the unit has none.
+	// It must not be empty, which systemd reads as a masked unit.
+	unitStandIn = "# Written by bale for the moment it takes to remove this unit.\n[Unit]\n"
 )
 
 type unitFiles interface {
@@ -292,19 +296,28 @@ func (u *Unit) rest(ctx context.Context, msg string) error {
 // disable takes the unit out of the boot, whatever systemd says of it. Once
 // a unit file is deleted systemd reports the unit as not enabled, and the
 // link that starts it at boot is still there.
+//
+// systemctl finds that link by the unit file. Without one systemd 252 and
+// 262 take the link away all the same, and 255 refuses and leaves it. With a
+// stand-in for the file every systemd does the same.
 func (u *Unit) disable(ctx context.Context) error {
-	err := u.systemd.DisableUnit(ctx, u.Name)
-	if err == nil {
-		return nil
+	_, err := u.files.ReadFile(u.Path())
+
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		if err := u.files.WriteFile(u.Path(), []byte(unitStandIn), unitMode); err != nil {
+			return errors.Wrap(err, "could not remove unit: %s", u.Name)
+		}
+	default:
+		return errors.Wrap(err, "could not remove unit: %s", u.Name)
 	}
 
-	// Without the unit file systemctl fails when it finds no link to take
-	// away, and then nothing was left to do.
-	if _, readErr := u.files.ReadFile(u.Path()); errors.Is(readErr, fs.ErrNotExist) {
-		return nil
+	if err := u.systemd.DisableUnit(ctx, u.Name); err != nil {
+		return errors.Wrap(err, "could not remove unit: %s", u.Name)
 	}
 
-	return errors.Wrap(err, "could not remove unit: %s", u.Name)
+	return nil
 }
 
 type unitSnapshot struct {

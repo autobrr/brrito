@@ -255,8 +255,9 @@ func TestUnit_Delete(t *testing.T) {
 	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
 	assert.False(t, f.Unit(testUnit).Enabled)
 
-	// Nothing there is nothing to do.
+	// Nothing there is nothing to do, and nothing is left of the try.
 	require.NoError(t, u.Delete(t.Context(), false))
+	assertMissing(t, f, testUnitPath)
 }
 
 func TestUnit_Delete_FileDeleted(t *testing.T) {
@@ -287,6 +288,8 @@ func TestUnit_Delete_FileDeleted(t *testing.T) {
 			// The link that started the unit at boot went too. It would
 			// lead nowhere, and start the unit of a later install.
 			assert.False(t, f.Unit(testUnit).Enabled)
+			// The file that stood in for the unit file is gone again.
+			assertMissing(t, f, testUnitPath)
 		})
 	}
 }
@@ -305,6 +308,20 @@ func TestUnit_Delete_Failed(t *testing.T) {
 	// Without a reset systemd lists the unit as failed after its file is gone.
 	assertMissing(t, f, testUnitPath)
 	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
+}
+
+func TestUnit_Delete_UnreadableFile(t *testing.T) {
+	f := running(t)
+
+	// What is at the unit's path is no file, and a remove does not write
+	// over what it cannot read.
+	require.NoError(t, f.Remove(testUnitPath))
+	require.NoError(t, f.Mkdir(testUnitPath, 0o755))
+
+	err := NewUnit(f, f, testUnit, []byte(testUnitV1)).Delete(t.Context(), false)
+	require.ErrorContains(t, err, "could not remove unit: "+testUnit)
+
+	assert.True(t, f.Unit(testUnit).Enabled)
 }
 
 var errSystemd = errors.Sentinel("systemd is not answering")

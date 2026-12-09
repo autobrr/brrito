@@ -275,15 +275,20 @@ func TestFake_Units_FileDeleted(t *testing.T) {
 	assert.Equal(t, UnitState{Active: UnitActive}, fakeUnitState(t, f))
 
 	// The link that starts the unit at boot is a file of its own. systemd
-	// no longer reports it, and a disable still takes it away.
+	// no longer reports it, and a disable without the unit file leaves it.
 	assert.True(t, f.Unit(testUnit).Enabled)
-	require.NoError(t, f.DisableUnit(ctx, testUnit))
-	assert.False(t, f.Unit(testUnit).Enabled)
 	require.ErrorIs(t, f.DisableUnit(ctx, testUnit), ErrUnitNotFound)
+	assert.True(t, f.Unit(testUnit).Enabled)
 
 	require.NoError(t, f.StopUnit(ctx, testUnit))
 	require.ErrorIs(t, f.StartUnit(ctx, testUnit), ErrUnitNotFound)
 	require.ErrorIs(t, f.StopUnit(ctx, testUnit), ErrUnitNotFound)
+
+	// With a file in its place again, whatever it says, the link goes.
+	require.NoError(t, f.WriteFile(fakeUnitDir+"/"+testUnit, []byte("[Unit]\n"), 0o644))
+	assert.True(t, fakeUnitState(t, f).Enabled)
+	require.NoError(t, f.DisableUnit(ctx, testUnit))
+	assert.False(t, f.Unit(testUnit).Enabled)
 }
 
 func TestFake_Units_Failing(t *testing.T) {
