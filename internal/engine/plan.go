@@ -134,14 +134,15 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 			Version: i.version,
 			URL:     i.artifact.URL,
 			SHA256:  i.artifact.SHA256,
-			Bins:    i.recipe.Source.Prebuilt.Bins,
+			Bins:    i.bins,
 		}),
 	}
 
 	owner := resource.Owner{UID: i.owner.UID, GID: i.owner.GID}
+	paths := make(map[string]string, len(i.recipe.Dirs)+len(i.recipe.Files))
 
 	for _, dir := range i.recipe.Dirs {
-		path, err := i.path(dir.Path)
+		path, err := i.path(dir.Path, paths)
 		if err != nil {
 			return nil, err
 		}
@@ -152,7 +153,7 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 	}
 
 	for _, file := range i.recipe.Files {
-		r, err := e.file(i, file, owner)
+		r, err := e.file(i, file, owner, paths)
 		if err != nil {
 			return nil, err
 		}
@@ -172,8 +173,8 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 	return desired, nil
 }
 
-func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner) (*resource.File, error) {
-	path, err := i.path(file.Path)
+func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner, paths map[string]string) (*resource.File, error) {
+	path, err := i.path(file.Path, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +198,11 @@ func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner) (*res
 // instance's config directory. A recipe's path starts there by the schema,
 // and an input with `..` in it could still lead out. bale writes as root, so
 // that would let an input pick any place on the machine.
-func (i *instance) path(text string) (string, error) {
+//
+// It also refuses a path that another one of the recipe's already rendered
+// to, which paths records. Two resources on one path would each undo the
+// other, and no apply would settle.
+func (i *instance) path(text string, paths map[string]string) (string, error) {
 	rendered, err := recipe.Render(text, i.values)
 	if err != nil {
 		return "", errors.Wrap(err, "could not render path '%s' of recipe: %s", text, i.recipe.Name)
@@ -209,6 +214,12 @@ func (i *instance) path(text string) (string, error) {
 	if path != dir && !strings.HasPrefix(path, dir+string(filepath.Separator)) {
 		return "", errors.New("path '%s' of recipe %s leads out of the config directory: %s", text, i.recipe.Name, path)
 	}
+
+	if other, ok := paths[path]; ok {
+		return "", errors.New("paths '%s' and '%s' of recipe %s both lead to %s", other, text, i.recipe.Name, path)
+	}
+
+	paths[path] = text
 
 	return path, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 )
@@ -51,7 +52,10 @@ type instance struct {
 	owner    host.User
 	version  string
 	artifact recipe.Artifact
-	inputs   map[string]string
+	// bins are the executables in the artifact, from the recipe or, for a
+	// version its lock no longer lists, from what state recorded.
+	bins   []string
+	inputs map[string]string
 	// values are the template variables.
 	values map[string]string
 	// recorded is the instance as state has it, nil for a new one.
@@ -83,6 +87,13 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		return nil, errors.Wrap(err, "could not find owner of instance: %s", key)
 	}
 
+	// The config directory is made from the home, and bale works as root. A
+	// home that is not a path of its own would put the app's files into the
+	// directory bale runs in, or at the top of the file system.
+	if !filepath.IsAbs(owner.Home) || filepath.Clean(owner.Home) == "/" {
+		return nil, errors.New("owner %s has the home directory '%s', and an instance needs one of its own", key.Owner, owner.Home)
+	}
+
 	i := &instance{
 		key:      key,
 		recipe:   r,
@@ -90,7 +101,7 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		recorded: recorded,
 	}
 
-	if err := i.resolveVersion(req.Version, e.arch); err != nil {
+	if err := e.resolveVersion(i, req.Version); err != nil {
 		return nil, err
 	}
 
@@ -147,7 +158,7 @@ func (i *instance) unitName() string {
 	return "bale-" + i.key.Name + ".service"
 }
 
-func (i *instance) resolveVersion(asked, arch string) error {
+func (e *Engine) resolveVersion(i *instance, asked string) error {
 	i.version = asked
 
 	if i.version == "" && i.recorded != nil {
@@ -158,17 +169,62 @@ func (i *instance) resolveVersion(asked, arch string) error {
 		i.version = i.recipe.Lock.Latest().Version
 	}
 
-	version, ok := i.recipe.Lock.Find(i.version)
-	if !ok {
+	version, listed := i.recipe.Lock.Find(i.version)
+	artifact, built := version.Prebuilt[e.arch]
+
+	if listed && built {
+		i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
+
+		return nil
+	}
+
+	// The lock lists what can be installed, and a later bale may no longer
+	// list the version an instance runs. State keeps where that came from,
+	// so the instance can still be changed, repaired and checked on it.
+	if i.recorded != nil && i.version == i.recorded.Version {
+		running, err := e.recordedArtifact(i.recorded)
+		if err != nil {
+			return err
+		}
+
+		if running != nil {
+			i.artifact = recipe.Artifact{URL: running.URL, SHA256: running.SHA256}
+			i.bins = running.Bins
+
+			return nil
+		}
+
+		if !listed {
+			return errors.New("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, i.recipe.Lock.Latest().Version)
+		}
+	}
+
+	if !listed {
 		return errors.New("recipe %s has no version %s", i.recipe.Name, i.version)
 	}
 
-	i.artifact, ok = version.Prebuilt[arch]
-	if !ok {
-		return errors.New("recipe %s has no %s build of version %s", i.recipe.Name, arch, i.version)
+	return errors.New("recipe %s has no %s build of version %s", i.recipe.Name, e.arch, i.version)
+}
+
+// recordedArtifact returns the artifact of the version state says the
+// instance runs, or nil when state holds none.
+func (e *Engine) recordedArtifact(recorded *state.Instance) (*resource.Artifact, error) {
+	for _, r := range recorded.Resources {
+		if r.Kind != resource.KindArtifact {
+			continue
+		}
+
+		loaded, err := e.load(r)
+		if err != nil {
+			return nil, err
+		}
+
+		if artifact, ok := loaded.(*resource.Artifact); ok && artifact.Version == recorded.Version {
+			return artifact, nil
+		}
 	}
 
-	return nil
+	return nil, nil //nolint:nilnil // No artifact on record is an answer, not an error.
 }
 
 func (e *Engine) resolveInputs(ctx context.Context, i *instance, asked map[string]string) (map[string]string, error) {
@@ -181,6 +237,15 @@ func (e *Engine) resolveInputs(ctx context.Context, i *instance, asked map[strin
 	taken, err := e.takenPorts(i.key)
 	if err != nil {
 		return nil, err
+	}
+
+	// A port the instance keeps is its own whether the app listens on it now
+	// or not, and a probe would miss it while the app is stopped. No other
+	// input of the instance may take it.
+	for name, input := range i.recipe.Inputs {
+		if port, ok := keptPort(i.recorded, name, input, asked); ok {
+			taken[port] = struct{}{}
+		}
 	}
 
 	inputs := make(map[string]string, len(i.recipe.Inputs))
@@ -236,6 +301,25 @@ func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, inp
 	}
 
 	return value, nil
+}
+
+// keptPort returns the port a port input keeps from state: the request
+// leaves the input alone or names the port it already has.
+func keptPort(recorded *state.Instance, name string, input recipe.Input, asked map[string]string) (string, bool) {
+	if recorded == nil || input.Type != recipe.InputTypePort {
+		return "", false
+	}
+
+	port, ok := recorded.Inputs[name]
+	if !ok {
+		return "", false
+	}
+
+	if value, isAsked := asked[name]; isAsked && value != port {
+		return "", false
+	}
+
+	return port, true
 }
 
 // askedPort checks a port the user named. It is taken or it is not: bale

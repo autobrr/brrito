@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/pkg/errors"
@@ -31,11 +34,14 @@ RestartSec=5
 WantedBy=multi-user.target
 `
 
+// rxpExpression matches what recipe.Render replaces.
+var rxpExpression = regexp.MustCompile(`\{\{[^{}]*\}\}`)
+
 // unitText renders the instance's unit file.
 func (i *instance) unitText() (string, error) {
-	command, err := recipe.Render(i.recipe.Service.Exec, i.values)
+	command, err := i.execLine()
 	if err != nil {
-		return "", errors.Wrap(err, "could not render service of recipe: %s", i.recipe.Name)
+		return "", err
 	}
 
 	environment, err := i.unitEnvironment()
@@ -48,13 +54,88 @@ func (i *instance) unitText() (string, error) {
 		"instance":    unitValue(i.key.Name),
 		"owner":       unitValue(i.key.Owner),
 		"environment": environment,
-		"exec":        unitValue(command),
+		"exec":        command,
 	})
 	if err != nil {
 		return "", errors.Wrap(err, "could not render unit of instance: %s", i.key)
 	}
 
 	return text, nil
+}
+
+// execLine renders the service's command line. The recipe writes it in
+// systemd's syntax, and every value that goes in is escaped to stay one
+// literal piece of the word it lands in. Tried on systemd 262.
+//
+// systemd splits the line at spaces and quotes, reads C escapes and %
+// specifiers, and expands $VAR and ${VAR} in the arguments. It leaves a $ in
+// the program's path as it is, so the program's word is escaped without that.
+func (i *instance) execLine() (string, error) {
+	exec := strings.ReplaceAll(i.recipe.Service.Exec, "%", "%%")
+
+	// The program's word ends at the first space outside an expression.
+	masked := rxpExpression.ReplaceAllStringFunc(exec, func(expression string) string {
+		return strings.Repeat("x", len(expression))
+	})
+
+	end := strings.IndexFunc(masked, unicode.IsSpace)
+	if end < 0 {
+		end = len(exec)
+	}
+
+	program, err := recipe.Render(exec[:end], escaped(i.values, execProgram))
+	if err != nil {
+		return "", errors.Wrap(err, "could not render service of recipe: %s", i.recipe.Name)
+	}
+
+	args, err := recipe.Render(exec[end:], escaped(i.values, execArgument))
+	if err != nil {
+		return "", errors.Wrap(err, "could not render service of recipe: %s", i.recipe.Name)
+	}
+
+	return program + args, nil
+}
+
+func escaped(values map[string]string, escape func(string) string) map[string]string {
+	out := make(map[string]string, len(values))
+	for name, value := range values {
+		out[name] = escape(value)
+	}
+
+	return out
+}
+
+// execArgument escapes a value for an argument of the command line. On top
+// of what the program's path needs, a $ is doubled, and a ; goes in as a hex
+// escape, since a ; that makes up a word ends the command.
+func execArgument(value string) string {
+	return strings.NewReplacer("$", "$$", ";", `\x3b`).Replace(execProgram(value))
+}
+
+// execProgram escapes a value for the program's path.
+func execProgram(value string) string {
+	var b strings.Builder
+
+	for _, r := range value {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\'':
+			b.WriteString(`\'`)
+		case r == ' ':
+			b.WriteString(`\s`)
+		case r == '%':
+			b.WriteString("%%")
+		case r < ' ' || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+
+	return b.String()
 }
 
 // unitEnvironment renders the service's environment as one Environment= line

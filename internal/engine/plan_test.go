@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"testing"
+	"testing/fstest"
 
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
@@ -383,6 +385,13 @@ func TestPlan_Errors(t *testing.T) {
 			wantErr: "leads out of the config directory: /etc/cron.d/config.toml",
 		},
 		{
+			// The config directory of another instance starts with the same
+			// text, and is still not this one's.
+			name:    "path_into_a_sibling",
+			request: Request{Recipe: "required", Owner: "ze0s", Inputs: map[string]string{"token": "../required-two"}},
+			wantErr: "leads out of the config directory: /home/ze0s/.config/required-two/config.toml",
+		},
+		{
 			name: "other_recipe_has_the_name",
 			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
 				require.NoError(t, repo.Store(recordedDemo()))
@@ -409,6 +418,72 @@ func TestPlan_Errors(t *testing.T) {
 			request: demoRequest,
 			wantErr: "could not plan instance: ze0s/demo: could not use /home/ze0s/.config/demo as a directory: a file is in the way",
 		},
+		{
+			// bale works as root, so it would write into the directory it
+			// runs in.
+			name: "owner_without_home",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				f.AddUser(host.User{Name: "nohome", UID: 1001, GID: 1001})
+			},
+			request: Request{Recipe: "demo", Owner: "nohome"},
+			wantErr: "owner nohome has the home directory '', and an instance needs one of its own",
+		},
+		{
+			name: "owner_with_a_relative_home",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				f.AddUser(host.User{Name: "relative", UID: 1001, GID: 1001, Home: "home/relative"})
+			},
+			request: Request{Recipe: "demo", Owner: "relative"},
+			wantErr: "owner relative has the home directory 'home/relative'",
+		},
+		{
+			name: "owner_home_is_the_root_directory",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				f.AddUser(host.User{Name: "daemon", UID: 1, GID: 1, Home: "/"})
+			},
+			request: Request{Recipe: "demo", Owner: "daemon"},
+			wantErr: "owner daemon has the home directory '/'",
+		},
+		{
+			// Only the version the instance runs comes from state.
+			name: "unlisted_version_asked",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				require.NoError(t, repo.Store(runningUnlisted()))
+			},
+			request: Request{Recipe: "demo", Owner: "ze0s", Version: "0.8.0"},
+			wantErr: "recipe demo has no version 0.8.0",
+		},
+		{
+			name: "running_version_unlisted_and_not_on_record",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				recorded := runningUnlisted()
+				recorded.Resources = nil
+				require.NoError(t, repo.Store(recorded))
+			},
+			request: demoRequest,
+			wantErr: "instance ze0s/demo runs demo 0.9.0, which the recipe no longer lists: install a version it lists, such as 2.0.0",
+		},
+		{
+			// An artifact of another version on record says nothing about
+			// where this one came from.
+			name: "running_version_unlisted_and_another_on_record",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				recorded := runningUnlisted()
+				recorded.Version = "0.9.1"
+				require.NoError(t, repo.Store(recorded))
+			},
+			request: demoRequest,
+			wantErr: "instance ze0s/demo runs demo 0.9.1, which the recipe no longer lists",
+		},
+		{
+			name: "running_build_missing_and_not_on_record",
+			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
+				e.arch = "arm64"
+				require.NoError(t, repo.Store(recordedDemo()))
+			},
+			request: demoRequest,
+			wantErr: "recipe demo has no arm64 build of version 1.0.0",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -426,6 +501,256 @@ func TestPlan_Errors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// runningUnlisted is a demo instance on a version its lock no longer lists,
+// with the artifact as an earlier apply recorded it.
+func runningUnlisted() *state.Instance {
+	recorded := recordedDemo()
+	recorded.Version = "0.9.0"
+	recorded.Resources = []state.Resource{{
+		Kind: "artifact",
+		ID:   "/var/lib/bale/instances/ze0s/demo/current",
+		Attrs: jsontext.Value(`{"app":"demo","version":"0.9.0","url":"https://example.com/demo_0.9.0.tar.gz",` +
+			`"sha256":"` + testSHA256 + `","bins":["demo","democtl"],"dir":"/opt/bale/store/demo/0.9.0"}`),
+	}}
+
+	return recorded
+}
+
+// A later bale may no longer list the version an instance runs. The
+// instance can still be changed, repaired and checked on it, from what state
+// keeps of where it came from.
+func TestPlan_VersionLeftTheLock(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		arch    string
+	}{
+		{name: "not_asked"},
+		{name: "asked_as_it_runs", version: "0.9.0"},
+		{name: "on_another_arch", arch: "arm64"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _, repo := newEngine(t)
+			e.arch = cmp.Or(tt.arch, e.arch)
+			require.NoError(t, repo.Store(runningUnlisted()))
+
+			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: tt.version, Inputs: map[string]string{"host": "127.0.0.1"}})
+			require.NoError(t, err)
+			assert.Equal(t, "0.9.0", plan.Instance.Version)
+			assert.Equal(t, "127.0.0.1", plan.Instance.Inputs["host"])
+
+			artifact, ok := plan.Steps[0].resource.(*resource.Artifact)
+			require.True(t, ok)
+			assert.Equal(t, "https://example.com/demo_0.9.0.tar.gz", artifact.URL)
+			assert.Equal(t, testSHA256, artifact.SHA256)
+			assert.Equal(t, []string{"demo", "democtl"}, artifact.Bins)
+		})
+	}
+}
+
+// An instance whose recipe left the catalog keeps its state, and nothing
+// says which of its inputs are ports. It does not stop other installs.
+func TestPlan_OtherRecipeGone(t *testing.T) {
+	e, _, repo := newEngine(t)
+
+	gone := recordedDemo()
+	gone.Name = "gone"
+	gone.Recipe = "gone"
+	require.NoError(t, repo.Store(gone))
+
+	_, err := e.Plan(t.Context(), demoRequest)
+	require.NoError(t, err)
+}
+
+// Only another instance's port inputs hold ports, whatever its other inputs
+// look like.
+func TestPlan_OtherInstanceStringInput(t *testing.T) {
+	e, _, repo := newEngine(t)
+
+	first := recordedDemo()
+	first.Inputs = map[string]string{"host": "7475", "port": "7474", "peer_port": "10000"}
+	require.NoError(t, repo.Store(first))
+
+	plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Name: "demo-two"})
+	require.NoError(t, err)
+	assert.Equal(t, "7475", plan.Instance.Inputs["port"])
+}
+
+func TestPlan_Changes(t *testing.T) {
+	assert.False(t, (&Plan{}).Changes())
+	assert.False(t, (&Plan{Steps: []Step{{Action: ActionNone}, {Action: ActionNone}}}).Changes())
+	assert.True(t, (&Plan{Steps: []Step{{Action: ActionNone}, {Action: ActionDelete}}}).Changes())
+}
+
+// A port an instance keeps is its own while the app is stopped too, when no
+// probe can see it.
+func TestPlan_KeptPorts(t *testing.T) {
+	tests := []struct {
+		name     string
+		recorded map[string]string
+		inputs   map[string]string
+		want     map[string]string
+		wantErr  string
+	}{
+		{
+			name:    "other_input_asks_for_it",
+			inputs:  map[string]string{"peer_port": "7474"},
+			wantErr: "input 'peer_port' is port 7474, which is in use",
+		},
+		{
+			name:    "other_input_asks_for_it_and_it_is_asked_as_it_is",
+			inputs:  map[string]string{"peer_port": "7474", "port": "7474"},
+			wantErr: "input 'peer_port' is port 7474, which is in use",
+		},
+		{
+			// Both move, so neither keeps a port.
+			name:   "swap",
+			inputs: map[string]string{"port": "51413", "peer_port": "7474"},
+			want:   map[string]string{"port": "51413", "peer_port": "7474"},
+		},
+		{
+			// A newer recipe brought peer_port, whose search starts where
+			// port already is.
+			name:     "new_input_searches_past_it",
+			recorded: map[string]string{"host": "0.0.0.0", "port": "10000"},
+			want:     map[string]string{"port": "10000", "peer_port": "10001"},
+		},
+		{
+			// host is no port, whatever its value looks like.
+			name:     "string_input_keeps_no_port",
+			recorded: map[string]string{"host": "10001", "port": "10000"},
+			want:     map[string]string{"host": "10001", "port": "10000", "peer_port": "10001"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _, repo := newEngine(t)
+
+			recorded := recordedDemo()
+			if tt.recorded != nil {
+				recorded.Inputs = tt.recorded
+			}
+
+			require.NoError(t, repo.Store(recorded))
+
+			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: tt.inputs})
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			if _, ok := tt.want["host"]; !ok {
+				tt.want["host"] = "0.0.0.0"
+			}
+
+			assert.Equal(t, tt.want, plan.Instance.Inputs)
+		})
+	}
+}
+
+// Two of a recipe's paths can render to one when an input is in them. Each
+// resource would undo the other on every apply.
+func TestPlan_PathsMeet(t *testing.T) {
+	const paths = `
+schema      = 1
+name        = "paths"
+description = "An app with an input in its paths"
+
+[inputs.sub]
+type = "string"
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["paths"]
+
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+[[dir]]
+path = "{{config_dir}}/{{inputs.sub}}"
+
+[[file]]
+path     = "{{config_dir}}/settings.conf"
+template = "templates/settings.conf"
+mode     = "managed"
+`
+
+	tests := []struct {
+		name    string
+		sub     string
+		wantErr string
+	}{
+		{name: "apart", sub: "data"},
+		{name: "dir_on_dir", sub: "", wantErr: "paths '{{config_dir}}' and '{{config_dir}}/{{inputs.sub}}' of recipe paths both lead to /home/ze0s/.config/paths"},
+		{name: "dir_on_dir_by_dots", sub: "data/..", wantErr: "both lead to /home/ze0s/.config/paths"},
+		{name: "file_on_dir", sub: "settings.conf", wantErr: "paths '{{config_dir}}/{{inputs.sub}}' and '{{config_dir}}/settings.conf' of recipe paths both lead to /home/ze0s/.config/paths/settings.conf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _, _ := newEngine(t)
+
+			c, err := catalog.NewCatalog(fstest.MapFS{
+				"paths/recipe.toml":             {Data: []byte(paths)},
+				"paths/versions.lock":           {Data: []byte(demoLock)},
+				"paths/templates/settings.conf": {Data: []byte("x\n")},
+			})
+			require.NoError(t, err)
+
+			e.recipes = c
+
+			_, err = e.Plan(t.Context(), Request{Recipe: "paths", Owner: "ze0s", Inputs: map[string]string{"sub": tt.sub}})
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// Every value goes into the command line as itself, whatever it holds. The
+// arguments of this line were run on systemd 262, and the program got the
+// home as it is written here, tab included, and --port=7474.
+func TestPlan_UnitText_ExecValues(t *testing.T) {
+	e, f, _ := newEngine(t)
+	f.AddUser(host.User{Name: "odd$", UID: 1001, GID: 1001, Home: "/home/odd dir/$HOME 100% \"q\" 'a';b\\c\t"})
+
+	i, err := e.resolve(t.Context(), Request{Recipe: "demo", Owner: "odd$"})
+	require.NoError(t, err)
+
+	text, err := i.unitText()
+	require.NoError(t, err)
+
+	// The program's path keeps its $, which systemd does not expand there.
+	assert.Contains(t, text, "\nExecStart=/var/lib/bale/instances/odd$/demo/current/bin/demo"+
+		` --config=/home/odd\sdir/$$HOME\s100%%\s\"q\"\s\'a\'\x3bb\\c\x09/.config/demo --port=7474`+"\n")
+}
+
+// The recipe writes the command line in systemd's syntax, so its own % is
+// doubled, and a space inside an expression does not end the program's word.
+func TestPlan_UnitText_ExecTemplate(t *testing.T) {
+	e, f, _ := newEngine(t)
+	f.AddUser(host.User{Name: "odd$", UID: 1001, GID: 1001, Home: "/home/odd"})
+
+	i, err := e.resolve(t.Context(), Request{Recipe: "demo", Owner: "odd$"})
+	require.NoError(t, err)
+
+	i.recipe.Service.Exec = "{{ bin }}/demo --log-format=100%s {{ inputs.port }}"
+
+	text, err := i.unitText()
+	require.NoError(t, err)
+	assert.Contains(t, text, "\nExecStart=/var/lib/bale/instances/odd$/demo/current/bin/demo --log-format=100%%s 7474\n")
 }
 
 // TestPlan_ShippedRecipes plans a first install of every recipe bale ships,
