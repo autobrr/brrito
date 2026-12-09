@@ -18,10 +18,24 @@ You need the Go version named in `go.mod`, and `make`. bale is pure Go and build
 | `make fmt` | Format with gofmt and gci |
 | `make precommit` | fmt, lint and test. Run it before you push |
 | `make snapshot` | Build the release binaries for both archs with goreleaser |
+| `make e2e` | Run the e2e suite in Incus instances |
 
 `make tools` installs the golangci-lint version CI pins. A different local version can disagree with CI.
 
 [pre-commit](https://pre-commit.com) hooks are optional. `pre-commit install` sets them up.
+
+## End-to-end tests
+
+The e2e suite in `test/e2e` runs bale on real machines. Each test launches a throwaway [Incus](https://linuxcontainers.org/incus/) instance, pushes the binary into it and runs it there. You need Incus [installed and initialized](https://linuxcontainers.org/incus/docs/main/installing/), and your user in the `incus-admin` group.
+
+| Command | What it does |
+|---|---|
+| `make e2e` | Run the suite on Debian 13 and Ubuntu 24.04 system containers |
+| `make e2e E2E_IMAGES=images:debian/12` | Run it on another image |
+| `make e2e E2E_VM=1` | Run it in virtual machines, which needs QEMU on the host |
+| `make e2e-clean` | Delete instances an interrupted run left behind |
+
+Set `BALE_E2E_KEEP=1` to keep the instance of a failed test. Its name is in the test log, and `incus exec <name> -- bash` opens a shell in it.
 
 ## Submitting a change
 
