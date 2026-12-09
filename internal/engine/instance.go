@@ -1,0 +1,336 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
+
+	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+const (
+	sourcePrebuilt = "prebuilt"
+
+	// currentLink is the instance's pointer at the artifact it runs.
+	currentLink = "current"
+
+	// lowestPort is the first port an app can bind without being root.
+	lowestPort  = 1024
+	highestPort = 65535
+	// firstFreePort is where the search starts for a port input that names
+	// no port of its own. It sits below the range the kernel hands out for
+	// outgoing connections, so a restart finds the port free again.
+	firstFreePort = 10000
+)
+
+// Request is what a user asks for: an app, for whom, and how it differs from
+// the recipe's defaults.
+type Request struct {
+	Recipe string
+	Owner  string
+	// Name defaults to the recipe's name. A second instance of an app needs
+	// one of its own.
+	Name string
+	// Version defaults to what the instance runs, or to the newest.
+	Version string
+	// Inputs override the recipe's defaults, by input name.
+	Inputs map[string]string
+}
+
+// instance is a request resolved against the recipe, the machine and what
+// state holds of an earlier apply.
+type instance struct {
+	key      state.Key
+	recipe   *recipe.Recipe
+	owner    host.User
+	version  string
+	artifact recipe.Artifact
+	inputs   map[string]string
+	// values are the template variables.
+	values map[string]string
+	// recorded is the instance as state has it, nil for a new one.
+	recorded *state.Instance
+}
+
+func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
+	r, err := e.recipes.FindByName(req.Recipe)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not find recipe: %s", req.Recipe)
+	}
+
+	if r.Source.Prebuilt == nil {
+		return nil, errors.New("recipe %s has no prebuilt source, the only kind supported", r.Name)
+	}
+
+	key := state.Key{Owner: req.Owner, Name: cmp.Or(req.Name, r.Name)}
+	if err := key.Validate(); err != nil {
+		return nil, errors.Wrap(err, "could not use instance name")
+	}
+
+	recorded, err := e.recorded(key, r)
+	if err != nil {
+		return nil, err
+	}
+
+	owner, err := e.host.LookupUser(key.Owner)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not find owner of instance: %s", key)
+	}
+
+	i := &instance{
+		key:      key,
+		recipe:   r,
+		owner:    owner,
+		recorded: recorded,
+	}
+
+	if err := i.resolveVersion(req.Version, e.arch); err != nil {
+		return nil, err
+	}
+
+	if i.inputs, err = e.resolveInputs(ctx, i, req.Inputs); err != nil {
+		return nil, err
+	}
+
+	i.values = map[string]string{
+		recipe.VarInstance:  key.Name,
+		recipe.VarOwner:     key.Owner,
+		recipe.VarHome:      owner.Home,
+		recipe.VarConfigDir: i.configDir(),
+		recipe.VarBin:       filepath.Join(e.link(key), "bin"),
+		recipe.VarVersion:   i.version,
+	}
+
+	for name, value := range i.inputs {
+		i.values[recipe.VarInput(name)] = value
+	}
+
+	return i, nil
+}
+
+// recorded returns what state holds of the instance, or nil for a new one.
+func (e *Engine) recorded(key state.Key, r *recipe.Recipe) (*state.Instance, error) {
+	recorded, err := e.state.FindByKey(key)
+	if err != nil {
+		if errors.Is(err, state.ErrNotFound) {
+			return nil, nil //nolint:nilnil // No state is the answer for a new instance.
+		}
+
+		return nil, errors.Wrap(err, "could not read instance: %s", key)
+	}
+
+	if recorded.Recipe != r.Name {
+		return nil, errors.New("instance %s is an install of %s and not of %s", key, recorded.Recipe, r.Name)
+	}
+
+	return recorded, nil
+}
+
+// link is the instance's `current` symlink. The unit runs through it, so
+// moving the link is all it takes to change the version.
+func (e *Engine) link(key state.Key) string {
+	return filepath.Join(e.state.InstanceDir(key), currentLink)
+}
+
+// configDir is where the app keeps its config and data.
+func (i *instance) configDir() string {
+	return filepath.Join(i.owner.Home, ".config", i.key.Name)
+}
+
+func (i *instance) unitName() string {
+	return "bale-" + i.key.Name + ".service"
+}
+
+func (i *instance) resolveVersion(asked, arch string) error {
+	i.version = asked
+
+	if i.version == "" && i.recorded != nil {
+		i.version = i.recorded.Version
+	}
+
+	if i.version == "" {
+		i.version = i.recipe.Lock.Latest().Version
+	}
+
+	version, ok := i.recipe.Lock.Find(i.version)
+	if !ok {
+		return errors.New("recipe %s has no version %s", i.recipe.Name, i.version)
+	}
+
+	i.artifact, ok = version.Prebuilt[arch]
+	if !ok {
+		return errors.New("recipe %s has no %s build of version %s", i.recipe.Name, arch, i.version)
+	}
+
+	return nil
+}
+
+func (e *Engine) resolveInputs(ctx context.Context, i *instance, asked map[string]string) (map[string]string, error) {
+	for name := range asked {
+		if _, ok := i.recipe.Inputs[name]; !ok {
+			return nil, errors.New("recipe %s has no input '%s'", i.recipe.Name, name)
+		}
+	}
+
+	taken, err := e.takenPorts(i.key)
+	if err != nil {
+		return nil, err
+	}
+
+	inputs := make(map[string]string, len(i.recipe.Inputs))
+
+	// In name order, so two port inputs get the same ports on every run.
+	for _, name := range slices.Sorted(maps.Keys(i.recipe.Inputs)) {
+		input := i.recipe.Inputs[name]
+
+		value, err := e.resolveInput(ctx, i, name, input, asked, taken)
+		if err != nil {
+			return nil, err
+		}
+
+		inputs[name] = value
+
+		if input.Type == recipe.InputTypePort {
+			taken[value] = struct{}{}
+		}
+	}
+
+	return inputs, nil
+}
+
+// resolveInput picks the value of one input: what the request sets, then
+// what state recorded, then the recipe's default.
+func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, input recipe.Input, asked map[string]string, taken map[string]struct{}) (string, error) {
+	recorded, isRecorded := "", false
+	if i.recorded != nil {
+		recorded, isRecorded = i.recorded.Inputs[name]
+	}
+
+	if value, ok := asked[name]; ok {
+		// The port an instance already has is its own, in use or not.
+		if input.Type != recipe.InputTypePort || (isRecorded && value == recorded) {
+			return value, nil
+		}
+
+		return e.askedPort(ctx, name, value, taken)
+	}
+
+	if isRecorded {
+		return recorded, nil
+	}
+
+	value, hasDefault := input.DefaultString()
+
+	if input.Type == recipe.InputTypePort {
+		return e.freePort(ctx, name, value, taken)
+	}
+
+	if !hasDefault {
+		return "", errors.New("input '%s' has no default and needs a value", name)
+	}
+
+	return value, nil
+}
+
+// askedPort checks a port the user named. It is taken or it is not: bale
+// never moves an instance to another port than the one asked for.
+func (e *Engine) askedPort(ctx context.Context, name, value string, taken map[string]struct{}) (string, error) {
+	port, err := strconv.Atoi(value)
+	if err != nil || port < lowestPort || port > highestPort {
+		return "", errors.New("input '%s' is '%s' and has to be a port from %d to %d: lower ports need root, and apps do not run as root", name, value, lowestPort, highestPort)
+	}
+
+	free, err := e.portFree(ctx, port, taken)
+	if err != nil {
+		return "", err
+	}
+
+	if !free {
+		return "", errors.New("input '%s' is port %d, which is in use", name, port)
+	}
+
+	return strconv.Itoa(port), nil
+}
+
+// freePort returns the preferred port, or the next one up that is free. A
+// second instance of an app then installs without the user picking a port.
+func (e *Engine) freePort(ctx context.Context, name, preferred string, taken map[string]struct{}) (string, error) {
+	first := firstFreePort
+
+	if preferred != "" {
+		port, err := strconv.Atoi(preferred)
+		if err != nil {
+			return "", errors.New("input '%s' has the default '%s', which is no port", name, preferred)
+		}
+
+		first = port
+	}
+
+	for port := max(first, lowestPort); port <= highestPort; port++ {
+		free, err := e.portFree(ctx, port, taken)
+		if err != nil {
+			return "", err
+		}
+
+		if free {
+			return strconv.Itoa(port), nil
+		}
+	}
+
+	return "", errors.New("input '%s' found no free port from %d up", name, first)
+}
+
+func (e *Engine) portFree(ctx context.Context, port int, taken map[string]struct{}) (bool, error) {
+	if _, ok := taken[strconv.Itoa(port)]; ok {
+		return false, nil
+	}
+
+	free, err := e.host.PortFree(ctx, port)
+	if err != nil {
+		return false, errors.Wrap(err, "could not find a free port")
+	}
+
+	return free, nil
+}
+
+// takenPorts returns the ports other instances recorded. An instance that is
+// stopped still owns its port, and no probe of the machine would show that.
+func (e *Engine) takenPorts(self state.Key) (map[string]struct{}, error) {
+	keys, err := e.state.List()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not list instances")
+	}
+
+	taken := make(map[string]struct{})
+
+	for _, key := range keys {
+		if key == self {
+			continue
+		}
+
+		other, err := e.state.FindByKey(key)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not read instance: %s", key)
+		}
+
+		r, err := e.recipes.FindByName(other.Recipe)
+		if err != nil {
+			// Its recipe left the catalog, so nothing says which inputs are ports.
+			continue
+		}
+
+		for name, input := range r.Inputs {
+			if value, ok := other.Inputs[name]; ok && input.Type == recipe.InputTypePort {
+				taken[value] = struct{}{}
+			}
+		}
+	}
+
+	return taken, nil
+}

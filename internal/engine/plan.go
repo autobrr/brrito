@@ -1,0 +1,286 @@
+package engine
+
+import (
+	"context"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/internal/resource"
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/internal/store"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// What a directory or a file gets when its recipe names no permission.
+const (
+	defaultDirPerm  fs.FileMode = 0o755
+	defaultFilePerm fs.FileMode = 0o644
+)
+
+type Action string
+
+const (
+	ActionNone   Action = "none"
+	ActionCreate Action = "create"
+	ActionUpdate Action = "update"
+	ActionDelete Action = "delete"
+)
+
+func (a Action) String() string {
+	return string(a)
+}
+
+// Step is one resource of an instance and what an apply does to it.
+type Step struct {
+	Action Action
+	Kind   string
+	ID     string
+	// Differences say why a resource that exists needs an update.
+	Differences []resource.Difference
+
+	resource managed
+}
+
+// Plan is everything an apply would do for one instance.
+type Plan struct {
+	// Instance is the instance as an apply records it. Its resources are
+	// filled in as they are applied.
+	Instance state.Instance
+	// Steps list every resource in the order an apply takes them, the ones
+	// that need nothing included.
+	Steps []Step
+	// Health is the URL that answers once the app is up, empty when the
+	// recipe names none.
+	Health string
+}
+
+// Changes reports whether an apply of the plan would change the machine.
+func (p *Plan) Changes() bool {
+	for _, step := range p.Steps {
+		if step.Action != ActionNone {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Plan resolves the request and compares the result with the machine. It
+// changes nothing, so it is also what a dry run and a health report show.
+func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
+	i, err := e.resolve(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	desired, err := e.desired(i)
+	if err != nil {
+		return nil, err
+	}
+
+	plan := &Plan{
+		Instance: state.Instance{
+			Key:     i.key,
+			Recipe:  i.recipe.Name,
+			Source:  sourcePrebuilt,
+			Version: i.version,
+			Inputs:  i.inputs,
+		},
+	}
+
+	if plan.Health, err = i.health(); err != nil {
+		return nil, err
+	}
+
+	wanted := make(map[string]struct{}, len(desired))
+
+	for _, r := range desired {
+		change, err := r.Diff(ctx)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not plan instance: %s", i.key)
+		}
+
+		wanted[r.Kind()+" "+r.ID()] = struct{}{}
+
+		plan.Steps = append(plan.Steps, Step{
+			Action:      Action(change.Action),
+			Kind:        r.Kind(),
+			ID:          r.ID(),
+			Differences: change.Differences,
+			resource:    r,
+		})
+	}
+
+	stale, err := e.stale(i, wanted)
+	if err != nil {
+		return nil, err
+	}
+
+	plan.Steps = append(plan.Steps, stale...)
+
+	return plan, nil
+}
+
+// desired builds the resources the instance needs, in the order they have to
+// exist: the program, then where it keeps its data, then its config, and
+// last the unit that starts it.
+func (e *Engine) desired(i *instance) ([]managed, error) {
+	desired := []managed{
+		resource.NewArtifact(e.host, e.store, e.link(i.key), store.Artifact{
+			App:     i.recipe.Name,
+			Version: i.version,
+			URL:     i.artifact.URL,
+			SHA256:  i.artifact.SHA256,
+			Bins:    i.recipe.Source.Prebuilt.Bins,
+		}),
+	}
+
+	owner := resource.Owner{UID: i.owner.UID, GID: i.owner.GID}
+
+	for _, dir := range i.recipe.Dirs {
+		path, err := i.path(dir.Path)
+		if err != nil {
+			return nil, err
+		}
+
+		perm := resource.Perm(dir.Perm.Or(defaultDirPerm))
+
+		desired = append(desired, resource.NewDir(e.host, path, perm, owner))
+	}
+
+	for _, file := range i.recipe.Files {
+		r, err := e.file(i, file, owner)
+		if err != nil {
+			return nil, err
+		}
+
+		desired = append(desired, r)
+	}
+
+	if i.recipe.Service != nil {
+		text, err := i.unitText()
+		if err != nil {
+			return nil, err
+		}
+
+		desired = append(desired, resource.NewUnit(e.host, e.host, i.unitName(), []byte(text)))
+	}
+
+	return desired, nil
+}
+
+func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner) (*resource.File, error) {
+	path, err := i.path(file.Path)
+	if err != nil {
+		return nil, err
+	}
+
+	content, err := recipe.Render(i.recipe.Templates[file.Template], i.values)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not render template %s of recipe: %s", file.Template, i.recipe.Name)
+	}
+
+	mode := resource.ModeManaged
+	if file.Mode == recipe.FileModeSeed {
+		mode = resource.ModeSeed
+	}
+
+	perm := resource.Perm(file.Perm.Or(defaultFilePerm))
+
+	return resource.NewFile(e.host, path, []byte(content), mode, perm, owner), nil
+}
+
+// path renders a path from the recipe and refuses one that leaves the
+// instance's config directory. A recipe's path starts there by the schema,
+// and an input with `..` in it could still lead out. bale writes as root, so
+// that would let an input pick any place on the machine.
+func (i *instance) path(text string) (string, error) {
+	rendered, err := recipe.Render(text, i.values)
+	if err != nil {
+		return "", errors.Wrap(err, "could not render path '%s' of recipe: %s", text, i.recipe.Name)
+	}
+
+	path := filepath.Clean(rendered)
+	dir := i.configDir()
+
+	if path != dir && !strings.HasPrefix(path, dir+string(filepath.Separator)) {
+		return "", errors.New("path '%s' of recipe %s leads out of the config directory: %s", text, i.recipe.Name, path)
+	}
+
+	return path, nil
+}
+
+// health returns the URL the app answers on once it is up.
+func (i *instance) health() (string, error) {
+	if i.recipe.Health == nil {
+		return "", nil
+	}
+
+	port, err := recipe.Render(i.recipe.Health.Port, i.values)
+	if err != nil {
+		return "", errors.Wrap(err, "could not render health port of recipe: %s", i.recipe.Name)
+	}
+
+	return "http://127.0.0.1:" + port + i.recipe.Health.HTTP, nil
+}
+
+// stale returns a delete step for every resource state recorded that the
+// instance no longer asks for, such as a file a newer recipe dropped. The
+// last one recorded goes first.
+func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) {
+	if i.recorded == nil {
+		return nil, nil
+	}
+
+	var steps []Step
+
+	for _, recorded := range slices.Backward(i.recorded.Resources) {
+		if _, ok := wanted[recorded.Kind+" "+recorded.ID]; ok {
+			continue
+		}
+
+		r, err := e.load(recorded)
+		if err != nil {
+			return nil, err
+		}
+
+		steps = append(steps, Step{
+			Action:   ActionDelete,
+			Kind:     recorded.Kind,
+			ID:       recorded.ID,
+			resource: r,
+		})
+	}
+
+	return steps, nil
+}
+
+// load builds a resource from what state recorded of it.
+func (e *Engine) load(recorded state.Resource) (managed, error) {
+	var (
+		r   managed
+		err error
+	)
+
+	switch recorded.Kind {
+	case resource.KindArtifact:
+		r, err = resource.LoadArtifact(e.host, e.store, recorded.ID, recorded.Attrs)
+	case resource.KindDir:
+		r, err = resource.LoadDir(e.host, recorded.ID, recorded.Attrs)
+	case resource.KindFile:
+		r, err = resource.LoadFile(e.host, recorded.ID, recorded.Attrs)
+	case resource.KindUnit:
+		r, err = resource.LoadUnit(e.host, e.host, recorded.ID, recorded.Attrs)
+	default:
+		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
+	}
+
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read state")
+	}
+
+	return r, nil
+}

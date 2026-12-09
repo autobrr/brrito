@@ -34,6 +34,7 @@ type Fake struct {
 	locks    map[*node]struct{}
 	users    map[string]User
 	units    map[string]*fakeUnit
+	ports    map[int]struct{}
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
 }
@@ -75,6 +76,7 @@ func NewFake() *Fake {
 		locks: make(map[*node]struct{}),
 		users: make(map[string]User),
 		units: make(map[string]*fakeUnit),
+		ports: make(map[int]struct{}),
 	}
 }
 
@@ -636,6 +638,27 @@ func (f *Fake) Lock(name string) (func() error, error) {
 
 		return nil
 	}, nil
+}
+
+// OccupyPort makes PortFree report the port as taken.
+func (f *Fake) OccupyPort(port int) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.ports[port] = struct{}{}
+}
+
+func (f *Fake) PortFree(ctx context.Context, port int) (bool, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return false, errors.Wrap(err, "could not check port: %d", port)
+	}
+
+	_, taken := f.ports[port]
+
+	return !taken, nil
 }
 
 func (f *Fake) LookupUser(name string) (User, error) {
