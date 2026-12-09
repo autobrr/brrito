@@ -120,3 +120,45 @@ jobs:
           distribution: goreleaser
           version: "~> v2"
           args: build --snapshot --clean
+
+  # Runs the binary on real machines. System containers cover the distros, and
+  # one VM job keeps that path working for tests that need a kernel of their own.
+  e2e:
+    name: e2e (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian-13
+            image: images:debian/13
+          - name: ubuntu-24.04
+            image: images:ubuntu/24.04
+          - name: debian-13-vm
+            image: images:debian/13
+            vm: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: install incus
+        env:
+          # Incus looks for QEMU once, when its daemon starts, so a VM job
+          # installs it in the same step.
+          VM_PACKAGES: ${{ matrix.vm && 'qemu-system-x86 qemu-utils ovmf' || '' }}
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # VM_PACKAGES is a list of words
+          sudo apt-get install --yes incus $VM_PACKAGES
+          sudo incus admin init --auto
+          sudo usermod --append --groups incus-admin "$USER"
+      - name: e2e
+        env:
+          E2E_IMAGES: ${{ matrix.image }}
+          E2E_VM: ${{ matrix.vm }}
+        # The new group only applies to a new login, and sg starts one.
+        run: sg incus-admin -c "make e2e"
