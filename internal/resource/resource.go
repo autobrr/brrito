@@ -1,5 +1,6 @@
 // Package resource holds the things the engine keeps on a machine the way a
-// recipe asks: directories, files and the link to an instance's artifact.
+// recipe asks: directories, files, the link to an instance's artifact and
+// the systemd unit it runs as.
 //
 // Every kind answers the same calls. Diff says how the machine differs, Apply
 // makes it match and Delete takes the resource away. Snapshot records what

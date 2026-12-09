@@ -22,6 +22,7 @@ const maxSymlinks = 40
 // Fake is an in-memory host for tests. Its file tree starts as an empty root
 // directory, everything it creates is owned by root, and it runs no real
 // commands: Run records the command and answers through the OnRun handler.
+// Its systemd knows the unit files in /etc/systemd/system of that tree.
 //
 // The conformance tests in this package hold it to the behavior of Local, with
 // one deliberate difference. Local resolves a relative path against bale's
@@ -32,6 +33,7 @@ type Fake struct {
 	root     *node
 	locks    map[*node]struct{}
 	users    map[string]User
+	units    map[string]*fakeUnit
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
 }
@@ -72,6 +74,7 @@ func NewFake() *Fake {
 		root:  newDir(0o755),
 		locks: make(map[*node]struct{}),
 		users: make(map[string]User),
+		units: make(map[string]*fakeUnit),
 	}
 }
 
