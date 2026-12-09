@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"syscall"
 	"testing"
 
 	"github.com/autobrr/bale/pkg/errors"
@@ -115,4 +116,21 @@ func TestFake_PortFree(t *testing.T) {
 	free, err = f.PortFree(t.Context(), 7474)
 	require.NoError(t, err)
 	assert.False(t, free)
+}
+
+func TestFake_HTTPStatus(t *testing.T) {
+	f := NewFake()
+
+	_, err := f.HTTPStatus(t.Context(), "http://127.0.0.1:7474/healthz")
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+
+	f.OnHTTP(func(url string) (int, error) {
+		assert.Equal(t, "http://127.0.0.1:7474/healthz", url)
+
+		return 200, nil
+	})
+
+	status, err := f.HTTPStatus(t.Context(), "http://127.0.0.1:7474/healthz")
+	require.NoError(t, err)
+	assert.Equal(t, 200, status)
 }

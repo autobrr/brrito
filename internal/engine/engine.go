@@ -2,12 +2,18 @@
 // resolves a recipe and its inputs into an instance, builds the resources
 // the instance needs, and compares them with the machine. The result is a
 // plan: every resource, and what has to happen to it.
+//
+// An apply takes the steps of a plan in order and then waits for the app to
+// answer. It keeps a journal of what each step found, and when a step fails
+// or the app never answers it puts all of that back.
 package engine
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"io/fs"
 	"runtime"
+	"time"
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/recipe"
@@ -18,12 +24,13 @@ import (
 
 // machine is the host as the engine uses it. The engine hands it to every
 // resource kind, so it lists what they all need next to the engine's own
-// two calls.
+// three calls.
 //
 //nolint:interfacebloat // It is the sum of what four resource kinds call.
 type machine interface {
 	LookupUser(name string) (host.User, error)
 	PortFree(ctx context.Context, port int) (bool, error)
+	HTTPStatus(ctx context.Context, url string) (int, error)
 
 	Stat(name string) (host.FileInfo, error)
 	Lstat(name string) (host.FileInfo, error)
@@ -57,6 +64,10 @@ type stateRepo interface {
 	InstanceDir(key state.Key) string
 	FindByKey(key state.Key) (*state.Instance, error)
 	List() ([]state.Key, error)
+
+	Lock() (func() error, error)
+	Store(instance *state.Instance) error
+	Delete(key state.Key) error
 }
 
 type artifactStore interface {
@@ -68,7 +79,12 @@ type artifactStore interface {
 type managed interface {
 	Kind() string
 	ID() string
+	Attrs() (jsontext.Value, error)
 	Diff(ctx context.Context) (resource.Change, error)
+	Apply(ctx context.Context) error
+	Delete(ctx context.Context, purge bool) error
+	Snapshot(ctx context.Context) (jsontext.Value, error)
+	Restore(ctx context.Context, snapshot jsontext.Value) error
 }
 
 type Engine struct {
@@ -79,6 +95,9 @@ type Engine struct {
 	// arch picks the artifact. bale runs on the machine it installs on, so
 	// it is the architecture bale itself was built for.
 	arch string
+	// healthTimeout is how long an app gets to answer after its unit started.
+	healthTimeout time.Duration
+	listener      func(Event)
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {
@@ -88,5 +107,8 @@ func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifa
 		state:   repo,
 		store:   artifacts,
 		arch:    runtime.GOARCH,
+
+		healthTimeout: defaultHealthTimeout,
+		listener:      func(Event) {},
 	}
 }

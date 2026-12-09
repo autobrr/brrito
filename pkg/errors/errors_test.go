@@ -72,6 +72,20 @@ func (e *testError) Error() string {
 	return e.msg
 }
 
+func TestJoin(t *testing.T) {
+	t.Parallel()
+
+	first := New("first")
+	second := Sentinel("second")
+
+	err := Join(first, nil, second)
+	assert.ErrorIs(t, err, first)
+	assert.ErrorIs(t, err, second)
+	assert.EqualError(t, err, "first\nsecond")
+
+	assert.NoError(t, Join(nil, nil))
+}
+
 func TestWrap(t *testing.T) {
 	t.Parallel()
 

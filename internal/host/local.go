@@ -6,6 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/autobrr/bale/pkg/errors"
 
@@ -476,6 +479,34 @@ func writeLockHolder(file *os.File) {
 	}
 
 	_, _ = file.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+}
+
+// An app that takes longer than this to answer is not up in any useful sense.
+var probe = &http.Client{Timeout: 5 * time.Second}
+
+// HTTPStatus asks an app on this machine for a URL and returns the status
+// it answers with. Any answer is a result, and no answer is the error.
+func (l *Local) HTTPStatus(ctx context.Context, rawURL string) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, errors.Wrap(err, "could not reach: %s", rawURL)
+	}
+
+	resp, err := probe.Do(req)
+	if err != nil {
+		// The client's error names the method and the URL, and so does the wrap.
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			err = urlErr.Err
+		}
+
+		return 0, errors.Wrap(err, "could not reach: %s", rawURL)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		return 0, errors.Wrap(err, "could not reach: %s", rawURL)
+	}
+
+	return resp.StatusCode, nil
 }
 
 // PortFree reports whether nothing listens on the TCP port, on any address

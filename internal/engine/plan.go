@@ -47,7 +47,7 @@ type Step struct {
 // Plan is everything an apply would do for one instance.
 type Plan struct {
 	// Instance is the instance as an apply records it. Its resources are
-	// filled in as they are applied.
+	// filled in once the plan is applied.
 	Instance state.Instance
 	// Steps list every resource in the order an apply takes them, the ones
 	// that need nothing included.
@@ -55,6 +55,10 @@ type Plan struct {
 	// Health is the URL that answers once the app is up, empty when the
 	// recipe names none.
 	Health string
+
+	// recorded is the instance as state held it when the plan was made, nil
+	// for a new one.
+	recorded *state.Instance
 }
 
 // Changes reports whether an apply of the plan would change the machine.
@@ -89,6 +93,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 			Version: i.version,
 			Inputs:  i.inputs,
 		},
+		recorded: i.recorded,
 	}
 
 	if plan.Health, err = i.health(); err != nil {
@@ -167,7 +172,7 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 			return nil, err
 		}
 
-		desired = append(desired, resource.NewUnit(e.host, e.host, i.unitName(), []byte(text)))
+		desired = append(desired, resource.NewUnit(e.host, e.host, unitName(i.key), []byte(text)))
 	}
 
 	return desired, nil
