@@ -34,7 +34,9 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 			return err
 		}
 
-		e.listener(Event{Type: EventStep, Instance: key, Action: ActionDelete, Kind: last.Kind, ID: last.ID})
+		action := dropAction(r, purge)
+
+		e.listener(Event{Type: EventStep, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
 
 		if err := r.Delete(ctx, purge); err != nil {
 			return errors.Wrap(err, "could not remove instance: %s", key)
@@ -45,7 +47,7 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 			return err
 		}
 
-		e.listener(Event{Type: EventStepDone, Instance: key, Action: ActionDelete, Kind: last.Kind, ID: last.ID})
+		e.listener(Event{Type: EventStepDone, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
 	}
 
 	// An apply that was killed may have left its journal, and with the

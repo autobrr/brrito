@@ -696,6 +696,44 @@ func TestInstall_StaleResource(t *testing.T) {
 		assert.Equal(t, 3, f.Unit(demoUnit).Starts)
 	})
 
+	t.Run("kept", func(t *testing.T) {
+		e, f, repo := newEngine(t)
+		healthy(f)
+
+		_, err := e.Install(t.Context(), demoRequest)
+		require.NoError(t, err)
+
+		// A recipe dropped a file that started as a seed. The user may
+		// have made it theirs since.
+		seeded := demoConfig + "/seeded.conf"
+
+		file := resource.NewFile(f, seeded, []byte("mine\n"), resource.ModeSeed, 0o644, resource.Owner{UID: 1000, GID: 1000})
+		require.NoError(t, file.Apply(t.Context()))
+
+		attrs, err := file.Attrs()
+		require.NoError(t, err)
+
+		instance, err := repo.FindByKey(demoKey)
+		require.NoError(t, err)
+
+		instance.Resources = append(instance.Resources, state.Resource{Kind: resource.KindFile, ID: seeded, Attrs: attrs})
+		require.NoError(t, repo.Store(instance))
+
+		plan, err := e.Install(t.Context(), demoRequest)
+		require.NoError(t, err)
+
+		steps := summary(plan)
+		assert.Equal(t, "keep file "+seeded, steps[len(steps)-1])
+
+		// bale forgot the file and left it, and nothing the app runs on
+		// changed, so the app was left running too.
+		data, err := f.ReadFile(seeded)
+		require.NoError(t, err)
+		assert.Equal(t, "mine\n", string(data))
+		assert.NotContains(t, recorded(t, repo), "file "+seeded)
+		assert.Equal(t, 1, f.Unit(demoUnit).Starts)
+	})
+
 	t.Run("put_back", func(t *testing.T) {
 		e, f, repo := install(t)
 		before := picture(t, f, testHome, testUnitDir, testStateDir)
@@ -968,6 +1006,8 @@ func TestRemove(t *testing.T) {
 		name  string
 		purge bool
 		want  map[string]string
+		// The app stops before what it runs on goes.
+		wantEvents []string
 	}{
 		{
 			// What the app and the user wrote stays. The file bale manages
@@ -981,6 +1021,20 @@ func TestRemove(t *testing.T) {
 				demoConfig + "/config.toml": "file 0600 1000:1000 host = \"127.0.0.1\"\nport = 7474\n",
 				demoConfig + "/demo.db":     "file 0600 1000:1000 data",
 			},
+			wantEvents: []string{
+				"step delete unit " + demoUnit,
+				"step_done delete unit " + demoUnit,
+				"step delete file " + demoConfig + "/managed.conf",
+				"step_done delete file " + demoConfig + "/managed.conf",
+				"step keep file " + demoConfig + "/config.toml",
+				"step_done keep file " + demoConfig + "/config.toml",
+				"step keep dir " + demoConfig + "/logs",
+				"step_done keep dir " + demoConfig + "/logs",
+				"step keep dir " + demoConfig,
+				"step_done keep dir " + demoConfig,
+				"step delete artifact " + demoLink,
+				"step_done delete artifact " + demoLink,
+			},
 		},
 		{
 			name:  "purge",
@@ -988,6 +1042,20 @@ func TestRemove(t *testing.T) {
 			want: map[string]string{
 				testHome:              "dir 0755 1000:1000",
 				testHome + "/.config": "dir 0755 1000:1000",
+			},
+			wantEvents: []string{
+				"step delete unit " + demoUnit,
+				"step_done delete unit " + demoUnit,
+				"step delete file " + demoConfig + "/managed.conf",
+				"step_done delete file " + demoConfig + "/managed.conf",
+				"step delete file " + demoConfig + "/config.toml",
+				"step_done delete file " + demoConfig + "/config.toml",
+				"step delete dir " + demoConfig + "/logs",
+				"step_done delete dir " + demoConfig + "/logs",
+				"step delete dir " + demoConfig,
+				"step_done delete dir " + demoConfig,
+				"step delete artifact " + demoLink,
+				"step_done delete artifact " + demoLink,
 			},
 		},
 	}
@@ -1019,21 +1087,7 @@ func TestRemove(t *testing.T) {
 			_, err = f.Stat(storeDir("2.0.0") + "/bin/demo")
 			require.NoError(t, err)
 
-			// The app stops before what it runs on goes.
-			assert.Equal(t, []string{
-				"step delete unit " + demoUnit,
-				"step_done delete unit " + demoUnit,
-				"step delete file " + demoConfig + "/managed.conf",
-				"step_done delete file " + demoConfig + "/managed.conf",
-				"step delete file " + demoConfig + "/config.toml",
-				"step_done delete file " + demoConfig + "/config.toml",
-				"step delete dir " + demoConfig + "/logs",
-				"step_done delete dir " + demoConfig + "/logs",
-				"step delete dir " + demoConfig,
-				"step_done delete dir " + demoConfig,
-				"step delete artifact " + demoLink,
-				"step_done delete artifact " + demoLink,
-			}, *events)
+			assert.Equal(t, tt.wantEvents, *events)
 		})
 	}
 }

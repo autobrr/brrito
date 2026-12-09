@@ -168,6 +168,12 @@ func (a *Artifact) point(target string) error {
 	return nil
 }
 
+// Stays is always false: the link is bale's own and holds nothing of the
+// user's.
+func (a *Artifact) Stays(_ bool) bool {
+	return false
+}
+
 // Delete removes the link. The artifact stays in the store, where another
 // instance may use it.
 func (a *Artifact) Delete(_ context.Context, _ bool) error {

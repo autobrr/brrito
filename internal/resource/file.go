@@ -198,10 +198,15 @@ func (f *File) Apply(ctx context.Context) error {
 	return nil
 }
 
-// Delete removes a managed file. A seeded one holds what the user made of
-// it, so it goes only on a purge.
+// Stays reports whether Delete leaves the file on the machine. A seeded file
+// holds what the user made of it, so it goes only on a purge.
+func (f *File) Stays(purge bool) bool {
+	return f.Mode == ModeSeed && !purge
+}
+
+// Delete removes the file, unless it stays.
 func (f *File) Delete(_ context.Context, purge bool) error {
-	if f.Mode == ModeSeed && !purge {
+	if f.Stays(purge) {
 		return nil
 	}
 

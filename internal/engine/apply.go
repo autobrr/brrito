@@ -187,7 +187,7 @@ func (e *Engine) step(ctx context.Context, step Step, instance *state.Instance, 
 
 	e.listener(Event{Type: EventStep, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
 
-	if step.Action == ActionDelete {
+	if step.Action == ActionDelete || step.Action == ActionKeep {
 		err = e.drop(ctx, step, instance, recorded)
 	} else {
 		err = e.put(ctx, step, instance, recorded)
@@ -217,9 +217,10 @@ func (e *Engine) put(ctx context.Context, step Step, instance *state.Instance, r
 	return nil
 }
 
-// drop deletes the resource of a step, one the instance no longer asks for.
+// drop takes the resource of a step out of the instance, which no longer
+// asks for it. As in a remove without a purge, what the user made stays on
+// the machine.
 func (e *Engine) drop(ctx context.Context, step Step, instance *state.Instance, recorded state.Resource) error {
-	// What the app or the user made of a file stays, as in a remove.
 	if err := step.resource.Delete(ctx, false); err != nil {
 		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
 	}
@@ -297,7 +298,7 @@ func (e *Engine) restart(ctx context.Context, plan *Plan, j *journal) error {
 
 	for n, step := range plan.Steps {
 		unit, ok := step.resource.(runner)
-		if !ok || step.Action == ActionDelete {
+		if !ok || step.Action == ActionDelete || step.Action == ActionKeep {
 			continue
 		}
 
@@ -332,12 +333,13 @@ func (e *Engine) restart(ctx context.Context, plan *Plan, j *journal) error {
 	return nil
 }
 
-// changed reports whether any of the steps changes what the app runs on.
+// changed reports whether any of the steps changes what the app runs on. A
+// resource that is kept changes in state alone.
 func changed(steps []Step) bool {
 	return slices.ContainsFunc(steps, func(step Step) bool {
 		_, runs := step.resource.(runner)
 
-		return !runs && step.Action != ActionNone
+		return !runs && step.Action != ActionNone && step.Action != ActionKeep
 	})
 }
 

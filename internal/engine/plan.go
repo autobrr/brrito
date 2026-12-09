@@ -27,6 +27,10 @@ const (
 	ActionCreate Action = "create"
 	ActionUpdate Action = "update"
 	ActionDelete Action = "delete"
+	// ActionKeep is a delete that leaves the resource on the machine. It
+	// holds what the user made, such as a config file that started as a
+	// seed, so bale forgets it and takes nothing away.
+	ActionKeep Action = "keep"
 )
 
 func (a Action) String() string {
@@ -243,9 +247,10 @@ func (i *instance) health() (string, error) {
 	return "http://127.0.0.1:" + port + i.recipe.Health.HTTP, nil
 }
 
-// stale returns a delete step for every resource state recorded that the
-// instance no longer asks for, such as a file a newer recipe dropped. The
-// last one recorded goes first.
+// stale returns a step for every resource state recorded that the instance
+// no longer asks for, such as a file a newer recipe dropped. The step deletes
+// the resource, or keeps it when it holds what the user made. The last one
+// recorded goes first.
 func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) {
 	if i.recorded == nil {
 		return nil, nil
@@ -264,7 +269,7 @@ func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) 
 		}
 
 		steps = append(steps, Step{
-			Action:   ActionDelete,
+			Action:   dropAction(r, false),
 			Kind:     recorded.Kind,
 			ID:       recorded.ID,
 			resource: r,
@@ -272,6 +277,15 @@ func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) 
 	}
 
 	return steps, nil
+}
+
+// dropAction is what taking a resource out of an instance does to it.
+func dropAction(r managed, purge bool) Action {
+	if r.Stays(purge) {
+		return ActionKeep
+	}
+
+	return ActionDelete
 }
 
 // load builds a resource from what state recorded of it.

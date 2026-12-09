@@ -3,7 +3,8 @@
 // the systemd unit it runs as.
 //
 // Every kind answers the same calls. Diff says how the machine differs, Apply
-// makes it match and Delete takes the resource away. Snapshot records what
+// makes it match and Delete takes the resource away, unless Stays says it
+// holds what the user made and is to be left. Snapshot records what
 // Apply is about to change and Restore puts that back, which is how a failed
 // apply is undone. Attrs is what state keeps, and each kind has a Load that
 // builds the resource from it again.

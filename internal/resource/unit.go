@@ -253,6 +253,12 @@ func (u *Unit) Stop(ctx context.Context) error {
 	return nil
 }
 
+// Stays is always false: the unit is bale's own and holds nothing of the
+// user's.
+func (u *Unit) Stays(_ bool) bool {
+	return false
+}
+
 // Delete stops the unit, takes it out of the boot and removes its file.
 func (u *Unit) Delete(ctx context.Context, _ bool) error {
 	return u.remove(ctx, true)
