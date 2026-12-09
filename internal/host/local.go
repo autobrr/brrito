@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -475,6 +476,28 @@ func writeLockHolder(file *os.File) {
 	}
 
 	_, _ = file.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+}
+
+// PortFree reports whether nothing listens on the TCP port, on any address
+// of the machine.
+func (l *Local) PortFree(ctx context.Context, port int) (bool, error) {
+	var config net.ListenConfig
+
+	// A wildcard listen fails when anything holds the port, on any address.
+	listener, err := config.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(port)))
+	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return false, nil
+		}
+
+		return false, errors.Wrap(err, "could not check port: %d", port)
+	}
+
+	if err := listener.Close(); err != nil {
+		return false, errors.Wrap(err, "could not check port: %d", port)
+	}
+
+	return true, nil
 }
 
 func (l *Local) LookupUser(name string) (User, error) {

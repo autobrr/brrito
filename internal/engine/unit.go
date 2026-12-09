@@ -1,0 +1,175 @@
+package engine
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// unitTemplate is the service every native instance runs as.
+//
+// Type=exec makes a start fail when the program cannot be run at all, where
+// the default would report success and fail a moment later. The app runs as
+// its owner and never as root.
+const unitTemplate = `# Written by bale. A change made here is undone by the next apply.
+[Unit]
+Description={{description}} ({{instance}})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User={{owner}}
+{{environment}}ExecStart={{exec}}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+`
+
+// rxpExpression matches what recipe.Render replaces.
+var rxpExpression = regexp.MustCompile(`\{\{[^{}]*\}\}`)
+
+// unitText renders the instance's unit file.
+func (i *instance) unitText() (string, error) {
+	command, err := i.execLine()
+	if err != nil {
+		return "", err
+	}
+
+	environment, err := i.unitEnvironment()
+	if err != nil {
+		return "", err
+	}
+
+	text, err := recipe.Render(unitTemplate, map[string]string{
+		"description": unitValue(i.recipe.Description),
+		"instance":    unitValue(i.key.Name),
+		"owner":       unitValue(i.key.Owner),
+		"environment": environment,
+		"exec":        command,
+	})
+	if err != nil {
+		return "", errors.Wrap(err, "could not render unit of instance: %s", i.key)
+	}
+
+	return text, nil
+}
+
+// execLine renders the service's command line. The recipe writes it in
+// systemd's syntax, and every value that goes in is escaped to stay one
+// literal piece of the word it lands in. Tried on systemd 262.
+//
+// systemd splits the line at spaces and quotes, reads C escapes and %
+// specifiers, and expands $VAR and ${VAR} in the arguments. It leaves a $ in
+// the program's path as it is, so the program's word is escaped without that.
+func (i *instance) execLine() (string, error) {
+	exec := strings.ReplaceAll(i.recipe.Service.Exec, "%", "%%")
+
+	// The program's word ends at the first space outside an expression.
+	masked := rxpExpression.ReplaceAllStringFunc(exec, func(expression string) string {
+		return strings.Repeat("x", len(expression))
+	})
+
+	end := strings.IndexFunc(masked, unicode.IsSpace)
+	if end < 0 {
+		end = len(exec)
+	}
+
+	program, err := recipe.Render(exec[:end], escaped(i.values, execProgram))
+	if err != nil {
+		return "", errors.Wrap(err, "could not render service of recipe: %s", i.recipe.Name)
+	}
+
+	args, err := recipe.Render(exec[end:], escaped(i.values, execArgument))
+	if err != nil {
+		return "", errors.Wrap(err, "could not render service of recipe: %s", i.recipe.Name)
+	}
+
+	return program + args, nil
+}
+
+func escaped(values map[string]string, escape func(string) string) map[string]string {
+	out := make(map[string]string, len(values))
+	for name, value := range values {
+		out[name] = escape(value)
+	}
+
+	return out
+}
+
+// execArgument escapes a value for an argument of the command line. On top
+// of what the program's path needs, a $ is doubled, and a ; goes in as a hex
+// escape, since a ; that makes up a word ends the command.
+func execArgument(value string) string {
+	return strings.NewReplacer("$", "$$", ";", `\x3b`).Replace(execProgram(value))
+}
+
+// execProgram escapes a value for the program's path.
+func execProgram(value string) string {
+	var b strings.Builder
+
+	for _, r := range value {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\'':
+			b.WriteString(`\'`)
+		case r == ' ':
+			b.WriteString(`\s`)
+		case r == '%':
+			b.WriteString("%%")
+		case r < ' ' || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+
+	return b.String()
+}
+
+// unitEnvironment renders the service's environment as one Environment= line
+// per variable. They go in name order, so the unit comes out the same on
+// every run and only a real change rewrites it.
+func (i *instance) unitEnvironment() (string, error) {
+	var lines strings.Builder
+
+	for _, name := range slices.Sorted(maps.Keys(i.recipe.Service.Env)) {
+		value, err := recipe.Render(i.recipe.Service.Env[name], i.values)
+		if err != nil {
+			return "", errors.Wrap(err, "could not render service env %s of recipe: %s", name, i.recipe.Name)
+		}
+
+		lines.WriteString("Environment=" + unitQuoted(name+"="+value) + "\n")
+	}
+
+	return lines.String(), nil
+}
+
+// unitQuoted puts a value in double quotes, which systemd needs around one
+// that holds a space. Inside them a backslash starts an escape and a quote
+// ends the value, so both are escaped.
+func unitQuoted(value string) string {
+	value = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)
+
+	return `"` + unitValue(value) + `"`
+}
+
+// unitValue makes a value safe to put in a unit file. systemd reads % as the
+// start of a specifier such as %h, and a line break would start a new
+// setting.
+func unitValue(value string) string {
+	value = strings.NewReplacer("\r", " ", "\n", " ").Replace(value)
+
+	return strings.ReplaceAll(value, "%", "%%")
+}

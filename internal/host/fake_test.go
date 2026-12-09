@@ -102,3 +102,17 @@ func TestFake_OwnedByRoot(t *testing.T) {
 		assert.Zero(t, info.GID, name)
 	}
 }
+
+func TestFake_PortFree(t *testing.T) {
+	f := NewFake()
+
+	free, err := f.PortFree(t.Context(), 7474)
+	require.NoError(t, err)
+	assert.True(t, free)
+
+	f.OccupyPort(7474)
+
+	free, err = f.PortFree(t.Context(), 7474)
+	require.NoError(t, err)
+	assert.False(t, free)
+}

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -143,4 +144,26 @@ func TestLocal_Lock_HolderUnknown(t *testing.T) {
 	_, err = NewLocal().Lock(name)
 	require.ErrorIs(t, err, ErrLocked)
 	assert.ErrorContains(t, err, "held by pid: unknown:")
+}
+
+func TestLocal_PortFree(t *testing.T) {
+	l := NewLocal()
+
+	var config net.ListenConfig
+
+	// Only loopback holds the port, and the check still has to see it.
+	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	port := listener.Addr().(*net.TCPAddr).Port
+
+	free, err := l.PortFree(t.Context(), port)
+	require.NoError(t, err)
+	assert.False(t, free)
+
+	require.NoError(t, listener.Close())
+
+	free, err = l.PortFree(t.Context(), port)
+	require.NoError(t, err)
+	assert.True(t, free)
 }

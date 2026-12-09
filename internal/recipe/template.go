@@ -34,6 +34,11 @@ var (
 	rxpVariable   = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$`)
 )
 
+// VarInput is the name of the variable that holds an input's value.
+func VarInput(name string) string {
+	return prefixInput + name
+}
+
 // Variables returns the names text refers to as {{name}}, each once, in
 // order of first use. Anything else between double braces is an error, since
 // templates substitute values and do nothing more.
