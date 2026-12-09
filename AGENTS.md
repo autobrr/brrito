@@ -21,9 +21,10 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working on bale
 
 ## Code style
 
-- The Go version is the `go` line in `go.mod`. Format with `go fmt ./...`.
-- Group imports as stdlib, internal, third-party, alphabetical within a group.
-- Wrap errors with `github.com/pkg/errors` and return them, with early returns. Panics belong in `main` only.
+- The Go version is the `go` line in `go.mod`. Targets are in the `Makefile`. Run `make precommit` before pushing: it formats, lints and tests.
+- Group imports as stdlib, bale's own packages, third-party. `make fmt` applies it.
+- Create and wrap errors with `pkg/errors`, whose `New` and `Wrap` take printf arguments: `errors.Wrap(err, "could not read recipe: %s", name)`. Return errors with early returns. Panics belong in `main` only.
+- `cmd/bale/main.go` only calls `cli.Execute()`. Each command is a `Command<Noun>()` constructor in `internal/cli`.
 - Log through the injected `zerolog.Logger`, with values in typed fields and a constant message.
 - A function that takes a `context.Context` takes it first and respects cancellation.
 - Interfaces belong to the consumer. Each package declares a small unexported interface listing the methods it calls, and constructors return concrete structs.
