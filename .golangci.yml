@@ -1,5 +1,10 @@
 version: "2"
 
+run:
+  # Without the tag the e2e suite in test/e2e is never type-checked or linted.
+  build-tags:
+    - e2e
+
 issues:
   # Report every finding. Both caps must be lifted, or a linter's output is
   # truncated at 50 and repeated runs disagree about what exists.

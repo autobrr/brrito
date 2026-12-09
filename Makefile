@@ -4,6 +4,11 @@ BINARY      := bale
 BIN_DIR     := bin
 PKG         := ./...
 
+# Incus images the e2e suite runs against, one `go test` run per image.
+E2E_IMAGES  ?= images:debian/13 images:ubuntu/24.04
+# Set to 1 to launch virtual machines in place of system containers.
+E2E_VM      ?=
+
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 DATE        ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -34,6 +39,20 @@ test:
 .PHONY: vet
 vet:
 	go vet $(PKG)
+
+## e2e: run the e2e suite in Incus instances, once per image in E2E_IMAGES
+.PHONY: e2e
+e2e: build
+	@for image in $(E2E_IMAGES); do \
+		echo "==> e2e on $$image"; \
+		BALE_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BALE_E2E_IMAGE="$$image" BALE_E2E_VM='$(E2E_VM)' \
+			go test -tags e2e -count=1 -timeout 30m -v ./test/e2e/... || exit 1; \
+	done
+
+## e2e-clean: delete instances an interrupted e2e run left behind
+.PHONY: e2e-clean
+e2e-clean:
+	incus list --format csv --columns n | grep '^bale-e2e-' | xargs --no-run-if-empty incus delete --force
 
 ## lint: run golangci-lint
 .PHONY: lint

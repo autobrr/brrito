@@ -1,0 +1,83 @@
+//go:build e2e
+
+// Package e2e runs bale on real machines. Each test launches a throwaway Incus
+// instance, pushes the binary under test into it and drives it there.
+//
+// `make e2e` fills in the environment the suite reads:
+//
+//	BALE_E2E_BINARY  path to the bale binary under test, required
+//	BALE_E2E_IMAGE   Incus image to launch, images:debian/13 when unset
+//	BALE_E2E_VM      1 launches a virtual machine in place of a system container
+//	BALE_E2E_KEEP    1 keeps the instance of a failed test for inspection
+package e2e
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/autobrr/bale/internal/incus"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	envBinary = "BALE_E2E_BINARY"
+	envImage  = "BALE_E2E_IMAGE"
+	envVM     = "BALE_E2E_VM"
+	envKeep   = "BALE_E2E_KEEP"
+
+	defaultImage = "images:debian/13"
+
+	// `make e2e-clean` finds leftover instances by this prefix.
+	instancePrefix = "bale-e2e-"
+
+	// Covers an image download and a VM boot on a CI runner without KVM to spare.
+	launchTimeout = 10 * time.Minute
+	deleteTimeout = time.Minute
+
+	balePath = "/usr/local/bin/bale"
+)
+
+// launch returns a booted instance with the binary under test installed as
+// bale. The instance is deleted when the test ends.
+func launch(t *testing.T) *incus.Instance {
+	t.Helper()
+
+	binary := os.Getenv(envBinary)
+	require.NotEmpty(t, binary, "%s must point at the bale binary under test", envBinary)
+
+	ctx, cancel := context.WithTimeout(t.Context(), launchTimeout)
+	defer cancel()
+
+	instance, err := incus.NewClient().Launch(ctx, incus.LaunchOptions{
+		Image: cmp.Or(os.Getenv(envImage), defaultImage),
+		Name:  instancePrefix + strings.ToLower(rand.Text()[:8]),
+		VM:    os.Getenv(envVM) == "1",
+	})
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		if t.Failed() && os.Getenv(envKeep) == "1" {
+			t.Logf("keeping instance %s", instance.Name)
+
+			return
+		}
+
+		// t.Context() is canceled before cleanups run.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), deleteTimeout)
+		defer cancel()
+
+		assert.NoError(t, instance.Delete(ctx))
+	})
+
+	require.NoError(t, instance.WaitReady(ctx))
+	require.NoError(t, instance.PushFile(ctx, binary, balePath, 0o755))
+
+	return instance
+}
