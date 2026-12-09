@@ -27,6 +27,7 @@ type resource interface {
 	Attrs() (jsontext.Value, error)
 	Diff(ctx context.Context) (Change, error)
 	Apply(ctx context.Context) error
+	Stays(purge bool) bool
 	Delete(ctx context.Context, purge bool) error
 	Snapshot(ctx context.Context) (jsontext.Value, error)
 	Restore(ctx context.Context, snapshot jsontext.Value) error

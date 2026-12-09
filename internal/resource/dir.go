@@ -145,11 +145,17 @@ func (d *Dir) Apply(ctx context.Context) error {
 	return nil
 }
 
-// Delete removes the directory and all in it, and only on a purge. What an
-// app wrote there is the user's data, and removing an instance is no reason
-// to lose it. Directories above it stay either way.
+// Stays reports whether Delete leaves the directory on the machine, which it
+// does unless it is a purge. What an app wrote there is the user's data, and
+// removing an instance is no reason to lose it.
+func (d *Dir) Stays(purge bool) bool {
+	return !purge
+}
+
+// Delete removes the directory and all in it, unless it stays. Directories
+// above it stay either way.
 func (d *Dir) Delete(_ context.Context, purge bool) error {
-	if !purge {
+	if d.Stays(purge) {
 		return nil
 	}
 

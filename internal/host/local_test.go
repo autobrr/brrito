@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -166,4 +168,29 @@ func TestLocal_PortFree(t *testing.T) {
 	free, err = l.PortFree(t.Context(), port)
 	require.NoError(t, err)
 	assert.True(t, free)
+}
+
+func TestLocal_HTTPStatus(t *testing.T) {
+	l := NewLocal()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+
+	status, err := l.HTTPStatus(t.Context(), server.URL+"/healthz")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, status)
+
+	// An app that answers with an error is still an app that answers.
+	status, err = l.HTTPStatus(t.Context(), server.URL+"/other")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+
+	server.Close()
+
+	_, err = l.HTTPStatus(t.Context(), server.URL+"/healthz")
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+	assert.ErrorContains(t, err, "could not reach: "+server.URL+"/healthz")
 }

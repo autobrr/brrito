@@ -245,6 +245,21 @@ func TestUnit_Restart(t *testing.T) {
 	assert.Equal(t, 2, f.Unit(testUnit).Starts)
 }
 
+func TestUnit_Stop(t *testing.T) {
+	f := running(t)
+	u := NewUnit(f, f, testUnit, []byte(testUnitV1))
+
+	require.NoError(t, u.Stop(t.Context()))
+
+	// The app is down and the unit is still there, to start at boot.
+	assert.Equal(t, host.UnitState{Exists: true, Enabled: true, Active: host.UnitInactive}, unitState(t, f))
+	assert.Equal(t, testUnitV1, readFile(t, f, testUnitPath))
+
+	// Stopping what does not run is fine, and so is a unit that never was.
+	require.NoError(t, u.Stop(t.Context()))
+	require.NoError(t, NewUnit(f, f, "bale-other.service", []byte(testUnitV1)).Stop(t.Context()))
+}
+
 func TestUnit_Delete(t *testing.T) {
 	f := running(t)
 	u := NewUnit(f, f, testUnit, []byte(testUnitV1))

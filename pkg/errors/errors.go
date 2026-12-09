@@ -19,6 +19,11 @@ var (
 	Unwrap = errors.Unwrap
 )
 
+// Join returns an error that wraps every non-nil error given, or nil when there is none.
+func Join(errs ...error) error {
+	return stderrors.Join(errs...)
+}
+
 // AsType reports whether any error in err's chain has type T and returns the first match.
 func AsType[T error](err error) (T, bool) {
 	return stderrors.AsType[T](err)

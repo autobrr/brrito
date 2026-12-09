@@ -154,8 +154,10 @@ func (i *instance) configDir() string {
 	return filepath.Join(i.owner.Home, ".config", i.key.Name)
 }
 
-func (i *instance) unitName() string {
-	return "bale-" + i.key.Name + ".service"
+// unitName is the systemd unit an instance runs as. The prefix keeps bale's
+// units apart from the ones other installers left on the machine.
+func unitName(key state.Key) string {
+	return "bale-" + key.Name + ".service"
 }
 
 func (e *Engine) resolveVersion(i *instance, asked string) error {

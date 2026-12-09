@@ -35,6 +35,7 @@ type Fake struct {
 	users    map[string]User
 	units    map[string]*fakeUnit
 	ports    map[int]struct{}
+	onHTTP   func(url string) (int, error)
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
 }
@@ -638,6 +639,36 @@ func (f *Fake) Lock(name string) (func() error, error) {
 
 		return nil
 	}, nil
+}
+
+// OnHTTP sets the handler that answers HTTPStatus. Without one nothing
+// listens anywhere, and every request is refused.
+func (f *Fake) OnHTTP(fn func(url string) (int, error)) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.onHTTP = fn
+}
+
+func (f *Fake) HTTPStatus(ctx context.Context, url string) (int, error) {
+	f.m.Lock()
+	onHTTP := f.onHTTP
+	f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return 0, errors.Wrap(err, "could not reach: %s", url)
+	}
+
+	if onHTTP == nil {
+		return 0, errors.Wrap(syscall.ECONNREFUSED, "could not reach: %s", url)
+	}
+
+	status, err := onHTTP(url)
+	if err != nil {
+		return 0, errors.Wrap(err, "could not reach: %s", url)
+	}
+
+	return status, nil
 }
 
 // OccupyPort makes PortFree report the port as taken.

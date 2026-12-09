@@ -1,0 +1,64 @@
+package engine
+
+import (
+	"context"
+	"io/fs"
+
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// Remove takes an instance off the machine. What the app wrote, its config
+// and its data, stays unless purge is set.
+func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
+	unlock, err := e.state.Lock()
+	if err != nil {
+		return errors.Wrap(err, "could not start remove")
+	}
+
+	// The kernel drops the lock with the process, so a failed unlock costs nothing.
+	defer func() { _ = unlock() }()
+
+	instance, err := e.state.FindByKey(key)
+	if err != nil {
+		return errors.Wrap(err, "could not remove instance: %s", key)
+	}
+
+	// The last resource created goes first, so the app stops before what it
+	// runs on is taken away.
+	for len(instance.Resources) > 0 {
+		last := instance.Resources[len(instance.Resources)-1]
+
+		r, err := e.load(last)
+		if err != nil {
+			return err
+		}
+
+		action := dropAction(r, purge)
+
+		e.listener(Event{Type: EventStep, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
+
+		if err := r.Delete(ctx, purge); err != nil {
+			return errors.Wrap(err, "could not remove instance: %s", key)
+		}
+
+		// State follows each step, so a remove that fails halfway can run again.
+		if err := e.forget(instance, last); err != nil {
+			return err
+		}
+
+		e.listener(Event{Type: EventStepDone, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
+	}
+
+	// An apply that was killed may have left its journal, and with the
+	// instance gone there is nothing for it to undo.
+	if err := e.host.Remove(e.journalPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "could not remove instance: %s", key)
+	}
+
+	if err := e.state.Delete(key); err != nil {
+		return errors.Wrap(err, "could not remove instance: %s", key)
+	}
+
+	return nil
+}

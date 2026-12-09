@@ -1,0 +1,496 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/jsontext"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+const (
+	defaultHealthTimeout = 60 * time.Second
+	healthInterval       = 500 * time.Millisecond
+
+	// rollbackTimeout bounds the undo of a failed apply. The undo runs even
+	// when the apply was canceled, so it needs a limit of its own.
+	rollbackTimeout = 2 * time.Minute
+)
+
+// runner is the resource that runs the app. The engine stops and starts it
+// around changes to what the app runs on.
+type runner interface {
+	Restart(ctx context.Context) error
+	Stop(ctx context.Context) error
+}
+
+// Install makes the machine hold the instance a request describes. For a new
+// instance that is an install. For one state already holds, it applies what
+// the request changes and puts back what drifted.
+//
+// One apply runs on a machine at a time. An apply that fails puts back all
+// it changed.
+func (e *Engine) Install(ctx context.Context, req Request) (*Plan, error) {
+	unlock, err := e.state.Lock()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not start apply")
+	}
+
+	// The kernel drops the lock with the process, so a failed unlock costs nothing.
+	defer func() { _ = unlock() }()
+
+	return e.install(ctx, req)
+}
+
+// Repair applies an instance again as state holds it, which puts back what
+// was deleted or changed on the machine since.
+func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
+	unlock, err := e.state.Lock()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not start apply")
+	}
+
+	defer func() { _ = unlock() }()
+
+	// State is read under the lock. Read before it, a remove that ran in
+	// between would go unseen, and the repair would install the instance
+	// again on the recipe's defaults.
+	req, err := e.request(key)
+	if err != nil {
+		return nil, err
+	}
+
+	return e.install(ctx, req)
+}
+
+// install plans a request and applies the plan. The caller holds the lock.
+func (e *Engine) install(ctx context.Context, req Request) (*Plan, error) {
+	plan, err := e.Plan(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := e.apply(ctx, plan); err != nil {
+		return nil, err
+	}
+
+	return plan, nil
+}
+
+// Doctor plans an instance as state holds it and applies nothing. Every step
+// of the plan that is not a no-op is something wrong on the machine.
+func (e *Engine) Doctor(ctx context.Context, key state.Key) (*Plan, error) {
+	req, err := e.request(key)
+	if err != nil {
+		return nil, err
+	}
+
+	return e.Plan(ctx, req)
+}
+
+// request is the request that leads to an instance exactly as state has it.
+func (e *Engine) request(key state.Key) (Request, error) {
+	recorded, err := e.state.FindByKey(key)
+	if err != nil {
+		return Request{}, errors.Wrap(err, "could not read instance: %s", key)
+	}
+
+	return Request{
+		Recipe: recorded.Recipe,
+		Owner:  key.Owner,
+		Name:   key.Name,
+	}, nil
+}
+
+func (e *Engine) journalPath(key state.Key) string {
+	return filepath.Join(e.state.InstanceDir(key), journalFile)
+}
+
+func (e *Engine) apply(ctx context.Context, plan *Plan) error {
+	key := plan.Instance.Key
+
+	j, err := openJournal(e.host, e.journalPath(key), plan.recorded)
+	if err != nil {
+		return err
+	}
+
+	err = e.run(ctx, plan, j)
+	if err == nil {
+		return j.close()
+	}
+
+	e.listener(Event{Type: EventRollback, Instance: key, Err: err})
+
+	// A canceled apply still has to put back what it changed.
+	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+
+	if undoErr := e.rollback(undo, j, key); undoErr != nil {
+		return errors.Join(err, errors.Wrap(undoErr, "could not undo the failed apply of instance: %s", key))
+	}
+
+	return err
+}
+
+// run takes the steps of a plan in order, waits for the app to answer and
+// records the instance.
+func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	instance := plan.Instance
+	if plan.recorded != nil {
+		instance.Resources = slices.Clone(plan.recorded.Resources)
+	}
+
+	// State holds the instance from the first moment, so a half-applied one
+	// shows up in a list and can be removed.
+	if err := e.state.Store(&instance); err != nil {
+		return errors.Wrap(err, "could not record instance: %s", key)
+	}
+
+	for _, step := range plan.Steps {
+		if err := e.step(ctx, step, &instance, j); err != nil {
+			return err
+		}
+	}
+
+	if err := e.restart(ctx, plan, j); err != nil {
+		return err
+	}
+
+	if err := e.waitHealthy(ctx, plan); err != nil {
+		return err
+	}
+
+	// A remove takes resources in reverse, so they are kept in the order
+	// the plan built them: the unit last, and so the first to go.
+	instance.Resources = ordered(plan, instance.Resources)
+
+	if err := e.state.Store(&instance); err != nil {
+		return errors.Wrap(err, "could not record instance: %s", key)
+	}
+
+	plan.Instance = instance
+
+	return nil
+}
+
+func (e *Engine) step(ctx context.Context, step Step, instance *state.Instance, j *journal) error {
+	key := instance.Key
+
+	attrs, err := step.resource.Attrs()
+	if err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	recorded := state.Resource{Kind: step.Kind, ID: step.ID, Attrs: attrs}
+
+	// A resource that needs nothing is recorded all the same. It may have
+	// been there before bale, and a remove has to know of it.
+	if step.Action == ActionNone {
+		return e.record(instance, recorded)
+	}
+
+	if err := keep(ctx, j, step.resource, attrs); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	e.listener(Event{Type: EventStep, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
+
+	if step.Action == ActionDelete || step.Action == ActionKeep {
+		err = e.drop(ctx, step, instance, recorded)
+	} else {
+		err = e.put(ctx, step, instance, recorded)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	e.listener(Event{Type: EventStepDone, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
+
+	return nil
+}
+
+// put creates or updates the resource of a step.
+func (e *Engine) put(ctx context.Context, step Step, instance *state.Instance, recorded state.Resource) error {
+	// State lists a resource before it exists. A bale that is killed between
+	// the two leaves nothing on the machine that state does not know of.
+	if err := e.record(instance, recorded); err != nil {
+		return err
+	}
+
+	if err := step.resource.Apply(ctx); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+	}
+
+	return nil
+}
+
+// drop takes the resource of a step out of the instance, which no longer
+// asks for it. As in a remove without a purge, what the user made stays on
+// the machine.
+func (e *Engine) drop(ctx context.Context, step Step, instance *state.Instance, recorded state.Resource) error {
+	if err := step.resource.Delete(ctx, false); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+	}
+
+	return e.forget(instance, recorded)
+}
+
+// keep writes what a resource is now into the journal, before a step
+// changes it.
+func keep(ctx context.Context, j *journal, r managed, attrs jsontext.Value) error {
+	snapshot, err := r.Snapshot(ctx)
+	if err != nil {
+		return errors.Wrap(err, "could not keep %s for an undo: %s", r.Kind(), r.ID())
+	}
+
+	return j.record(r.Kind(), r.ID(), attrs, snapshot)
+}
+
+// record puts a resource into the instance's state, and writes state when
+// that changed it.
+func (e *Engine) record(instance *state.Instance, r state.Resource) error {
+	n := slices.IndexFunc(instance.Resources, func(have state.Resource) bool {
+		return have.Kind == r.Kind && have.ID == r.ID
+	})
+
+	switch {
+	case n < 0:
+		instance.Resources = append(instance.Resources, r)
+	case bytes.Equal(instance.Resources[n].Attrs, r.Attrs):
+		return nil
+	default:
+		instance.Resources[n] = r
+	}
+
+	if err := e.state.Store(instance); err != nil {
+		return errors.Wrap(err, "could not record instance: %s", instance.Key)
+	}
+
+	return nil
+}
+
+// forget takes a resource out of the instance's state.
+func (e *Engine) forget(instance *state.Instance, r state.Resource) error {
+	instance.Resources = slices.DeleteFunc(instance.Resources, func(have state.Resource) bool {
+		return have.Kind == r.Kind && have.ID == r.ID
+	})
+
+	if err := e.state.Store(instance); err != nil {
+		return errors.Wrap(err, "could not record instance: %s", instance.Key)
+	}
+
+	return nil
+}
+
+// ordered returns the recorded resources in the order of the plan's steps.
+func ordered(plan *Plan, recorded []state.Resource) []state.Resource {
+	resources := make([]state.Resource, 0, len(recorded))
+
+	for _, step := range plan.Steps {
+		n := slices.IndexFunc(recorded, func(have state.Resource) bool {
+			return have.Kind == step.Kind && have.ID == step.ID
+		})
+		if n >= 0 {
+			resources = append(resources, recorded[n])
+		}
+	}
+
+	return resources
+}
+
+// restart makes a running app pick up what changed around it, such as its
+// config or the artifact it runs.
+func (e *Engine) restart(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	for n, step := range plan.Steps {
+		unit, ok := step.resource.(runner)
+		if !ok || step.Action == ActionDelete || step.Action == ActionKeep {
+			continue
+		}
+
+		// A unit that was applied started after every step before it.
+		since := plan.Steps
+		if step.Action != ActionNone {
+			since = plan.Steps[n+1:]
+		}
+
+		if !step.restart && !changed(since) {
+			continue
+		}
+
+		attrs, err := step.resource.Attrs()
+		if err != nil {
+			return errors.Wrap(err, "could not restart instance: %s", key)
+		}
+
+		// The journal holds the unit from here on, which is what tells an
+		// undo that the app started over on what this apply wrote.
+		if err := keep(ctx, j, step.resource, attrs); err != nil {
+			return errors.Wrap(err, "could not restart instance: %s", key)
+		}
+
+		e.listener(Event{Type: EventRestart, Instance: key, Kind: step.Kind, ID: step.ID})
+
+		if err := unit.Restart(ctx); err != nil {
+			return errors.Wrap(err, "could not restart instance: %s", key)
+		}
+	}
+
+	return nil
+}
+
+// changed reports whether any of the steps changes what the app runs on. A
+// resource that is kept changes in state alone.
+func changed(steps []Step) bool {
+	return slices.ContainsFunc(steps, func(step Step) bool {
+		_, runs := step.resource.(runner)
+
+		return !runs && step.Action != ActionNone && step.Action != ActionKeep
+	})
+}
+
+// waitHealthy waits until the app answers its health URL with a 2xx. A unit
+// that started says little: the app may still be reading its config, or be
+// about to give up on it.
+func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
+	if plan.Health == "" {
+		return nil
+	}
+
+	key := plan.Instance.Key
+
+	e.listener(Event{Type: EventHealthWait, Instance: key, URL: plan.Health})
+
+	wait, cancel := context.WithTimeout(ctx, e.healthTimeout)
+	defer cancel()
+
+	ticker := time.NewTicker(healthInterval)
+	defer ticker.Stop()
+
+	last := "it was never asked"
+
+	for {
+		status, err := e.host.HTTPStatus(wait, plan.Health)
+		if err == nil && status >= 200 && status < 300 {
+			e.listener(Event{Type: EventHealthy, Instance: key, URL: plan.Health})
+
+			return nil
+		}
+
+		// A check the deadline cut off says nothing about the app.
+		if wait.Err() == nil {
+			last = healthResult(plan.Health, status, err)
+		}
+
+		select {
+		case <-wait.Done():
+			// The caller gave up, which is another thing than an app
+			// that never answered.
+			if cause := ctx.Err(); cause != nil {
+				return errors.Wrap(cause, "could not wait for instance to become healthy: %s", key)
+			}
+
+			return errors.New("instance %s did not become healthy within %s: %s", key, e.healthTimeout, last)
+
+		case <-ticker.C:
+		}
+	}
+}
+
+// healthResult says what a health check got.
+func healthResult(url string, status int, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+
+	return url + " answered " + strconv.Itoa(status)
+}
+
+// rollback puts back what a failed apply changed, and then the instance's
+// state.
+func (e *Engine) rollback(ctx context.Context, j *journal, key state.Key) error {
+	// The journal and state stay when the undo is not complete. They are the
+	// account of what is on the machine, for the next apply or a remove.
+	if err := errors.Join(e.undo(ctx, j)...); err != nil {
+		return err
+	}
+
+	// State goes back before the journal goes. A bale that is killed in
+	// between leaves state as it was and the journal for the next apply,
+	// which then carries on from there. In the other order state would keep
+	// what the failed apply asked for, and a repair would ask for it again.
+	if j.Before != nil {
+		if err := e.state.Store(j.Before); err != nil {
+			return errors.Wrap(err, "could not restore state of instance: %s", key)
+		}
+
+		return j.close()
+	}
+
+	// Forgetting the instance removes its directory, and the journal with it.
+	if err := e.state.Delete(key); err != nil && !errors.Is(err, state.ErrNotFound) {
+		return errors.Wrap(err, "could not forget instance: %s", key)
+	}
+
+	return j.close()
+}
+
+type undoStep struct {
+	resource managed
+	snapshot jsontext.Value
+}
+
+// undo restores every resource in the journal and returns what went wrong.
+//
+// The app stops first and its unit comes back last. The app then never runs
+// while what it runs on moves under it, and it starts once, on what was put
+// back. All else goes in reverse, the last step first.
+func (e *Engine) undo(ctx context.Context, j *journal) []error {
+	var (
+		failures []error
+		steps    []undoStep
+		units    []undoStep
+	)
+
+	for _, recorded := range slices.Backward(j.Steps) {
+		r, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
+		if err != nil {
+			failures = append(failures, err)
+
+			continue
+		}
+
+		step := undoStep{resource: r, snapshot: recorded.Snapshot}
+
+		unit, ok := r.(runner)
+		if !ok {
+			steps = append(steps, step)
+
+			continue
+		}
+
+		units = append(units, step)
+
+		if err := unit.Stop(ctx); err != nil {
+			failures = append(failures, err)
+		}
+	}
+
+	// One step that cannot be undone is no reason to leave the others.
+	for _, step := range slices.Concat(steps, units) {
+		if err := step.resource.Restore(ctx, step.snapshot); err != nil {
+			failures = append(failures, err)
+		}
+	}
+
+	return failures
+}

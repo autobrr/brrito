@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+	"fmt"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 
@@ -8,6 +11,7 @@ import (
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
+	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/stretchr/testify/require"
 )
@@ -146,10 +150,103 @@ func newEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo) {
 	require.NoError(t, f.Chown(testHome, 1000, 1000))
 	require.NoError(t, f.MkdirAll("/etc/systemd/system", 0o755))
 
+	return withEngine(t, f)
+}
+
+// withEngine returns a new engine on a machine as it is, the way the next
+// run of bale finds it.
+func withEngine(t *testing.T, f *host.Fake) (*Engine, *host.Fake, *state.Repo) {
+	t.Helper()
+
 	repo := state.NewRepo(f, testStateDir)
 
-	e := NewEngine(f, testCatalog(t), repo, store.NewStore(f, nil, testStoreDir, testStateDir+"/cache"))
+	artifacts := &fakeStore{
+		Store: store.NewStore(f, nil, testStoreDir, testStateDir+"/cache"),
+		files: f,
+	}
+
+	e := NewEngine(f, testCatalog(t), repo, artifacts)
 	e.arch = "amd64"
 
 	return e, f, repo
+}
+
+// fakeStore is the real store for where an artifact goes, and puts one
+// there without a download.
+type fakeStore struct {
+	*store.Store
+
+	files *host.Fake
+	// err makes Add fail, as a download that breaks off does.
+	err error
+}
+
+func (s *fakeStore) Add(_ context.Context, a store.Artifact) (string, error) {
+	if s.err != nil {
+		return "", s.err
+	}
+
+	dir := s.Dir(a)
+
+	if err := s.files.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		return "", errors.Wrap(err, "could not fake artifact: %s", dir)
+	}
+
+	for _, bin := range a.Bins {
+		if err := s.files.WriteFile(filepath.Join(dir, "bin", filepath.Base(bin)), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			return "", errors.Wrap(err, "could not fake artifact: %s", dir)
+		}
+	}
+
+	return dir, nil
+}
+
+// picture lists everything at and below the roots: every path with its
+// type, mode, owner and content. A root that is missing adds nothing. Two
+// pictures that are equal show the same files.
+func picture(t *testing.T, f *host.Fake, roots ...string) map[string]string {
+	t.Helper()
+
+	out := make(map[string]string)
+
+	var walk func(name string)
+
+	walk = func(name string) {
+		info, err := f.Lstat(name)
+		require.NoError(t, err)
+
+		owner := fmt.Sprintf("%d:%d", info.UID, info.GID)
+
+		switch {
+		case info.IsSymlink():
+			target, err := f.Readlink(name)
+			require.NoError(t, err)
+
+			out[name] = "link " + target
+
+		case info.IsDir():
+			out[name] = fmt.Sprintf("dir %04o %s", info.Mode.Perm(), owner)
+
+			names, err := f.ReadDir(name)
+			require.NoError(t, err)
+
+			for _, child := range names {
+				walk(filepath.Join(name, child))
+			}
+
+		default:
+			data, err := f.ReadFile(name)
+			require.NoError(t, err)
+
+			out[name] = fmt.Sprintf("file %04o %s %s", info.Mode.Perm(), owner, data)
+		}
+	}
+
+	for _, root := range roots {
+		if _, err := f.Lstat(root); err == nil {
+			walk(root)
+		}
+	}
+
+	return out
 }

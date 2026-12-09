@@ -27,6 +27,10 @@ const (
 	ActionCreate Action = "create"
 	ActionUpdate Action = "update"
 	ActionDelete Action = "delete"
+	// ActionKeep is a delete that leaves the resource on the machine. It
+	// holds what the user made, such as a config file that started as a
+	// seed, so bale forgets it and takes nothing away.
+	ActionKeep Action = "keep"
 )
 
 func (a Action) String() string {
@@ -42,12 +46,15 @@ type Step struct {
 	Differences []resource.Difference
 
 	resource managed
+	// restart is set on the step of a unit whose app has to start over, even
+	// when the unit itself is as it should be.
+	restart bool
 }
 
 // Plan is everything an apply would do for one instance.
 type Plan struct {
 	// Instance is the instance as an apply records it. Its resources are
-	// filled in as they are applied.
+	// filled in once the plan is applied.
 	Instance state.Instance
 	// Steps list every resource in the order an apply takes them, the ones
 	// that need nothing included.
@@ -55,6 +62,10 @@ type Plan struct {
 	// Health is the URL that answers once the app is up, empty when the
 	// recipe names none.
 	Health string
+
+	// recorded is the instance as state held it when the plan was made, nil
+	// for a new one.
+	recorded *state.Instance
 }
 
 // Changes reports whether an apply of the plan would change the machine.
@@ -89,6 +100,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 			Version: i.version,
 			Inputs:  i.inputs,
 		},
+		recorded: i.recorded,
 	}
 
 	if plan.Health, err = i.health(); err != nil {
@@ -121,7 +133,47 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	plan.Steps = append(plan.Steps, stale...)
 
+	if err := e.resume(plan); err != nil {
+		return nil, err
+	}
+
 	return plan, nil
+}
+
+// resume marks the app for a restart when an apply of the instance was cut
+// off and left its journal.
+//
+// The kill can come after a step wrote what the app reads and before the
+// restart that would have made it read it. Every resource then looks right,
+// and the app runs on what was there before. The journal is the one thing
+// that knows, so a unit that needs nothing restarts all the same.
+func (e *Engine) resume(plan *Plan) error {
+	key := plan.Instance.Key
+
+	_, err := e.host.Stat(e.journalPath(key))
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return errors.Wrap(err, "could not plan instance: %s", key)
+	}
+
+	for n, step := range plan.Steps {
+		if _, runs := step.resource.(runner); !runs || step.Action != ActionNone {
+			continue
+		}
+
+		plan.Steps[n].Action = ActionUpdate
+		plan.Steps[n].restart = true
+		plan.Steps[n].Differences = append(plan.Steps[n].Differences, resource.Difference{
+			Field: "process",
+			Have:  "started before an apply that did not finish",
+			Want:  "restarted",
+		})
+	}
+
+	return nil
 }
 
 // desired builds the resources the instance needs, in the order they have to
@@ -167,7 +219,7 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 			return nil, err
 		}
 
-		desired = append(desired, resource.NewUnit(e.host, e.host, i.unitName(), []byte(text)))
+		desired = append(desired, resource.NewUnit(e.host, e.host, unitName(i.key), []byte(text)))
 	}
 
 	return desired, nil
@@ -238,9 +290,10 @@ func (i *instance) health() (string, error) {
 	return "http://127.0.0.1:" + port + i.recipe.Health.HTTP, nil
 }
 
-// stale returns a delete step for every resource state recorded that the
-// instance no longer asks for, such as a file a newer recipe dropped. The
-// last one recorded goes first.
+// stale returns a step for every resource state recorded that the instance
+// no longer asks for, such as a file a newer recipe dropped. The step deletes
+// the resource, or keeps it when it holds what the user made. The last one
+// recorded goes first.
 func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) {
 	if i.recorded == nil {
 		return nil, nil
@@ -259,7 +312,7 @@ func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) 
 		}
 
 		steps = append(steps, Step{
-			Action:   ActionDelete,
+			Action:   dropAction(r, false),
 			Kind:     recorded.Kind,
 			ID:       recorded.ID,
 			resource: r,
@@ -267,6 +320,15 @@ func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) 
 	}
 
 	return steps, nil
+}
+
+// dropAction is what taking a resource out of an instance does to it.
+func dropAction(r managed, purge bool) Action {
+	if r.Stays(purge) {
+		return ActionKeep
+	}
+
+	return ActionDelete
 }
 
 // load builds a resource from what state recorded of it.
