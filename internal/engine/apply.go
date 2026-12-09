@@ -44,6 +44,32 @@ func (e *Engine) Install(ctx context.Context, req Request) (*Plan, error) {
 	// The kernel drops the lock with the process, so a failed unlock costs nothing.
 	defer func() { _ = unlock() }()
 
+	return e.install(ctx, req)
+}
+
+// Repair applies an instance again as state holds it, which puts back what
+// was deleted or changed on the machine since.
+func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
+	unlock, err := e.state.Lock()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not start apply")
+	}
+
+	defer func() { _ = unlock() }()
+
+	// State is read under the lock. Read before it, a remove that ran in
+	// between would go unseen, and the repair would install the instance
+	// again on the recipe's defaults.
+	req, err := e.request(key)
+	if err != nil {
+		return nil, err
+	}
+
+	return e.install(ctx, req)
+}
+
+// install plans a request and applies the plan. The caller holds the lock.
+func (e *Engine) install(ctx context.Context, req Request) (*Plan, error) {
 	plan, err := e.Plan(ctx, req)
 	if err != nil {
 		return nil, err
@@ -54,17 +80,6 @@ func (e *Engine) Install(ctx context.Context, req Request) (*Plan, error) {
 	}
 
 	return plan, nil
-}
-
-// Repair applies an instance again as state holds it, which puts back what
-// was deleted or changed on the machine since.
-func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
-	req, err := e.request(key)
-	if err != nil {
-		return nil, err
-	}
-
-	return e.Install(ctx, req)
 }
 
 // Doctor plans an instance as state holds it and applies nothing. Every step
@@ -308,7 +323,7 @@ func (e *Engine) restart(ctx context.Context, plan *Plan, j *journal) error {
 			since = plan.Steps[n+1:]
 		}
 
-		if !changed(since) {
+		if !step.restart && !changed(since) {
 			continue
 		}
 
@@ -409,25 +424,24 @@ func (e *Engine) rollback(ctx context.Context, j *journal, key state.Key) error 
 		return err
 	}
 
-	// The journal goes first, so that nothing is left in the directory of
-	// an instance that state forgets below.
-	if err := j.close(); err != nil {
-		return err
-	}
-
+	// State goes back before the journal goes. A bale that is killed in
+	// between leaves state as it was and the journal for the next apply,
+	// which then carries on from there. In the other order state would keep
+	// what the failed apply asked for, and a repair would ask for it again.
 	if j.Before != nil {
 		if err := e.state.Store(j.Before); err != nil {
 			return errors.Wrap(err, "could not restore state of instance: %s", key)
 		}
 
-		return nil
+		return j.close()
 	}
 
+	// Forgetting the instance removes its directory, and the journal with it.
 	if err := e.state.Delete(key); err != nil && !errors.Is(err, state.ErrNotFound) {
 		return errors.Wrap(err, "could not forget instance: %s", key)
 	}
 
-	return nil
+	return j.close()
 }
 
 type undoStep struct {

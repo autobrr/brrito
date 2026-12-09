@@ -7,6 +7,7 @@ import (
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,41 @@ func TestJournal_LeftBehind(t *testing.T) {
 			assert.Len(t, third.Steps, 2)
 		})
 	}
+}
+
+// unreadableFiles is a machine on which one file is there and cannot be read.
+type unreadableFiles struct {
+	*host.Fake
+
+	path string
+}
+
+func (u *unreadableFiles) ReadFile(name string) ([]byte, error) {
+	if name == u.path {
+		return nil, errors.Wrap(syscall.EACCES, "could not read: %s", name)
+	}
+
+	return u.Fake.ReadFile(name)
+}
+
+// A journal that is there and cannot be read is not taken for no journal. A
+// new one would write over what the undo has to go by.
+func TestJournal_CannotRead(t *testing.T) {
+	f := host.NewFake()
+
+	first, err := openJournal(f, demoJournal, recordedDemo())
+	require.NoError(t, err)
+	require.NoError(t, first.record("file", "/a", jsontext.Value(`{"mode":"managed"}`), jsontext.Value(`{"exists":false}`)))
+
+	before, err := f.ReadFile(demoJournal)
+	require.NoError(t, err)
+
+	_, err = openJournal(&unreadableFiles{Fake: f, path: demoJournal}, demoJournal, nil)
+	require.ErrorIs(t, err, syscall.EACCES)
+
+	after, err := f.ReadFile(demoJournal)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }
 
 func TestJournal_Unreadable(t *testing.T) {

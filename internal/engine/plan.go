@@ -46,6 +46,9 @@ type Step struct {
 	Differences []resource.Difference
 
 	resource managed
+	// restart is set on the step of a unit whose app has to start over, even
+	// when the unit itself is as it should be.
+	restart bool
 }
 
 // Plan is everything an apply would do for one instance.
@@ -130,7 +133,47 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	plan.Steps = append(plan.Steps, stale...)
 
+	if err := e.resume(plan); err != nil {
+		return nil, err
+	}
+
 	return plan, nil
+}
+
+// resume marks the app for a restart when an apply of the instance was cut
+// off and left its journal.
+//
+// The kill can come after a step wrote what the app reads and before the
+// restart that would have made it read it. Every resource then looks right,
+// and the app runs on what was there before. The journal is the one thing
+// that knows, so a unit that needs nothing restarts all the same.
+func (e *Engine) resume(plan *Plan) error {
+	key := plan.Instance.Key
+
+	_, err := e.host.Stat(e.journalPath(key))
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return errors.Wrap(err, "could not plan instance: %s", key)
+	}
+
+	for n, step := range plan.Steps {
+		if _, runs := step.resource.(runner); !runs || step.Action != ActionNone {
+			continue
+		}
+
+		plan.Steps[n].Action = ActionUpdate
+		plan.Steps[n].restart = true
+		plan.Steps[n].Differences = append(plan.Steps[n].Differences, resource.Difference{
+			Field: "process",
+			Have:  "started before an apply that did not finish",
+			Want:  "restarted",
+		})
+	}
+
+	return nil
 }
 
 // desired builds the resources the instance needs, in the order they have to

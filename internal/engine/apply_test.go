@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"io/fs"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -890,6 +891,235 @@ func TestInstall_Killed(t *testing.T) {
 	})
 }
 
+// restartDies is a machine on which bale dies when it restarts a unit, after
+// all else it had to write is written.
+type restartDies struct {
+	*host.Fake
+}
+
+func (h *restartDies) RestartUnit(context.Context, string) error {
+	panic("killed")
+}
+
+// A bale that dies between a write and the restart leaves an app that runs on
+// what was there before, and every resource as it should be. The journal it
+// left is what makes the next run restart the app.
+func TestInstall_Killed_BeforeRestart(t *testing.T) {
+	tests := []struct {
+		name   string
+		inputs map[string]string
+		// wantStarted is in the unit the app runs on once it restarted.
+		wantStarted string
+	}{
+		{
+			// The engine restarts the app after the file, and dies there.
+			name:        "managed_file",
+			inputs:      map[string]string{"peer_port": "51413"},
+			wantStarted: "--port=7474",
+		},
+		{
+			// The unit restarts itself after the reload, and dies there.
+			name:        "unit",
+			inputs:      map[string]string{"port": "8080"},
+			wantStarted: "--port=8080",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+			healthy(f)
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.NoError(t, err)
+
+			change := Request{Recipe: "demo", Owner: "ze0s", Inputs: tt.inputs}
+
+			e.host = &restartDies{Fake: f}
+			assert.PanicsWithValue(t, "killed", func() { _, _ = e.Install(t.Context(), change) })
+
+			// Every resource is as it should be, and the app is not.
+			e, _, _ = withEngine(t, f)
+			healthy(f)
+
+			doctor, err := e.Doctor(t.Context(), demoKey)
+			require.NoError(t, err)
+
+			for _, step := range doctor.Steps[:len(doctor.Steps)-1] {
+				assert.Equal(t, ActionNone, step.Action, step.ID)
+			}
+
+			unit := doctor.Steps[len(doctor.Steps)-1]
+			assert.Equal(t, ActionUpdate, unit.Action)
+			assert.Equal(t, []resource.Difference{{Field: "process", Have: "started before an apply that did not finish", Want: "restarted"}}, unit.Differences)
+
+			events := listen(e)
+
+			_, err = e.Install(t.Context(), change)
+			require.NoError(t, err)
+
+			assert.Contains(t, *events, "restart unit "+demoUnit)
+			assert.Equal(t, 2, f.Unit(demoUnit).Starts)
+			assert.Contains(t, f.Unit(demoUnit).Started, tt.wantStarted)
+
+			_, err = f.Stat(demoJournal)
+			require.ErrorIs(t, err, syscall.ENOENT)
+
+			// With the journal gone there is nothing to restart for.
+			plan, err := e.Install(t.Context(), change)
+			require.NoError(t, err)
+			assert.False(t, plan.Changes())
+			assert.Equal(t, 2, f.Unit(demoUnit).Starts)
+		})
+	}
+}
+
+// statFails is a machine on which one path cannot be looked at.
+type statFails struct {
+	*host.Fake
+
+	path string
+}
+
+func (h *statFails) Stat(name string) (host.FileInfo, error) {
+	if name == h.path {
+		return host.FileInfo{}, errors.Wrap(syscall.EACCES, "could not stat: %s", name)
+	}
+
+	return h.Fake.Stat(name)
+}
+
+// A journal that cannot be looked at is not taken for no journal, or an app
+// that has to restart would not.
+func TestPlan_JournalUnknown(t *testing.T) {
+	e, f, _ := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	e.host = &statFails{Fake: f, path: demoJournal}
+
+	_, err = e.Plan(t.Context(), demoRequest)
+	require.ErrorIs(t, err, syscall.EACCES)
+}
+
+// A change that dies halfway leaves state with every resource it had, and
+// not only the ones the change got to. A remove then takes all of them.
+func TestInstall_Killed_Change(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	e.host = &dyingHost{Fake: f, path: demoConfig + "/managed.conf"}
+
+	assert.PanicsWithValue(t, "killed", func() {
+		_, _ = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}})
+	})
+
+	assert.Equal(t, []string{
+		"artifact " + demoLink,
+		"dir " + demoConfig,
+		"dir " + demoConfig + "/logs",
+		"file " + demoConfig + "/config.toml",
+		"file " + demoConfig + "/managed.conf",
+		"unit " + demoUnit,
+	}, recorded(t, repo))
+
+	e, _, _ = withEngine(t, f)
+
+	require.NoError(t, e.Remove(t.Context(), demoKey, true))
+
+	_, err = f.Stat(demoUnitPath)
+	require.ErrorIs(t, err, syscall.ENOENT)
+	assert.Equal(t, host.UnitInactive, f.Unit(demoUnit).Active)
+	assert.Equal(t, noInstances(), picture(t, f, testStateDir))
+}
+
+// removeDies is a machine on which bale dies just before it removes one path.
+type removeDies struct {
+	*host.Fake
+
+	path string
+}
+
+func (h *removeDies) Remove(name string) error {
+	if name == h.path {
+		panic("killed")
+	}
+
+	return h.Fake.Remove(name)
+}
+
+// A bale that dies at the end of a rollback leaves state as it was before the
+// failed apply, so nothing asks for what failed again.
+func TestInstall_RolledBack_Killed(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"})
+	require.NoError(t, err)
+
+	unhealthy(e, f)
+	e.host = &removeDies{Fake: f, path: demoJournal}
+
+	assert.PanicsWithValue(t, "killed", func() {
+		_, _ = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "2.0.0"})
+	})
+
+	instance, err := repo.FindByKey(demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, "1.0.0", instance.Version)
+
+	target, err := f.Readlink(demoLink)
+	require.NoError(t, err)
+	assert.Equal(t, storeDir("1.0.0"), target)
+
+	// The next run finds the version that works, restarts the app once and
+	// closes the journal.
+	e, _, _ = withEngine(t, f)
+	healthy(f)
+
+	plan, err := e.Repair(t.Context(), demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, "1.0.0", plan.Instance.Version)
+	assert.Equal(t, []string{
+		"none artifact " + demoLink,
+		"none dir " + demoConfig,
+		"none dir " + demoConfig + "/logs",
+		"none file " + demoConfig + "/config.toml",
+		"none file " + demoConfig + "/managed.conf",
+		"update unit " + demoUnit,
+	}, summary(plan))
+
+	_, err = f.Stat(demoJournal)
+	require.ErrorIs(t, err, syscall.ENOENT)
+}
+
+// The commit puts state in the order of the plan, which is the order a remove
+// takes in reverse, whatever order state had before.
+func TestInstall_RecordsInPlanOrder(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	want := recorded(t, repo)
+
+	instance, err := repo.FindByKey(demoKey)
+	require.NoError(t, err)
+
+	slices.Reverse(instance.Resources)
+	require.NoError(t, repo.Store(instance))
+
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}})
+	require.NoError(t, err)
+
+	assert.Equal(t, want, recorded(t, repo))
+}
+
 // stuckHost is a machine on which one path cannot be removed.
 type stuckHost struct {
 	*host.Fake
@@ -928,11 +1158,13 @@ func TestInstall_UndoFails(t *testing.T) {
 	_, err = f.Stat(demoUnitPath)
 	require.ErrorIs(t, err, syscall.ENOENT)
 
-	// State and the journal stay, as the account of what is left.
+	// State and the journal stay, as the account of what is left. The
+	// journal holds config files as they were, so only root reads it.
 	assert.Len(t, recorded(t, repo), 6)
 
-	_, err = f.Stat(demoJournal)
+	journal, err := f.Stat(demoJournal)
 	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o600), journal.Mode.Perm())
 
 	// Once the directory can go, a remove clears the rest.
 	stuck.path = ""
@@ -1032,6 +1264,47 @@ func TestRepair_NotInstalled(t *testing.T) {
 	require.ErrorIs(t, err, state.ErrNotFound)
 }
 
+// racingRepo is state on a machine where another bale gets in first: it runs
+// once, just before this one takes the lock.
+type racingRepo struct {
+	*state.Repo
+
+	first func()
+}
+
+func (r *racingRepo) Lock() (func() error, error) {
+	if first := r.first; first != nil {
+		r.first = nil
+		first()
+	}
+
+	return r.Repo.Lock()
+}
+
+// A repair that starts while a remove runs finds the instance gone, and does
+// not install it again.
+func TestRepair_AfterRemove(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"port": "8080"}})
+	require.NoError(t, err)
+
+	e.state = &racingRepo{Repo: repo, first: func() {
+		other, _, _ := withEngine(t, f)
+		require.NoError(t, other.Remove(t.Context(), demoKey, false))
+	}}
+
+	_, err = e.Repair(t.Context(), demoKey)
+	require.ErrorIs(t, err, state.ErrNotFound)
+
+	_, err = repo.FindByKey(demoKey)
+	require.ErrorIs(t, err, state.ErrNotFound)
+
+	_, err = f.Stat(demoUnitPath)
+	require.ErrorIs(t, err, syscall.ENOENT)
+}
+
 func TestRemove(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1128,6 +1401,29 @@ func TestRemove_NotInstalled(t *testing.T) {
 
 	err := e.Remove(t.Context(), demoKey, false)
 	require.ErrorIs(t, err, state.ErrNotFound)
+}
+
+// State follows each step of a remove, so one that fails halfway lists what
+// is left, and the next remove takes that.
+func TestRemove_FailsHalfway(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	stuck := &stuckHost{Fake: f, path: demoConfig}
+	e.host = stuck
+
+	err = e.Remove(t.Context(), demoKey, true)
+	require.ErrorIs(t, err, syscall.EBUSY)
+
+	assert.Equal(t, []string{"artifact " + demoLink, "dir " + demoConfig}, recorded(t, repo))
+
+	stuck.path = ""
+
+	require.NoError(t, e.Remove(t.Context(), demoKey, true))
+	assert.Equal(t, noInstances(), picture(t, f, testStateDir))
 }
 
 func TestRemove_Reinstall(t *testing.T) {
