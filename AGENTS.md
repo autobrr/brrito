@@ -27,6 +27,7 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working on bale
 - `cmd/bale/main.go` only calls `cli.Execute()`. Each command is a `Command<Noun>()` constructor in `internal/cli`.
 - Log through the injected `zerolog.Logger`, with values in typed fields and a constant message.
 - A function that takes a `context.Context` takes it first and respects cancellation.
+- Engine code reaches the machine through `internal/host` and never through `os`, `os/exec` or `os/user`. Tests then run it against `host.Fake`, which a conformance suite holds to the behavior of `host.Local`.
 - Interfaces belong to the consumer. Each package declares a small unexported interface listing the methods it calls, and constructors return concrete structs.
 - Comment the why: invariants, workarounds with a link to the upstream issue, deliberate deviations. Code that reads plainly stays uncommented, and edit history goes in the commit message.
 - Tests sit next to the code in `*_test.go` and use testify `assert` and `require`. A test that needs a real machine goes in `test/e2e` behind the `e2e` build tag and runs with `make e2e`, which needs Incus.

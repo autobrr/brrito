@@ -1,0 +1,102 @@
+package host
+
+import (
+	"context"
+	"os/user"
+	"testing"
+
+	"github.com/autobrr/bale/pkg/errors"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLocal_Run(t *testing.T) {
+	type args struct {
+		cmd Command
+	}
+	tests := []struct {
+		name     string
+		args     args
+		want     Result
+		wantExit bool
+		wantErr  bool
+	}{
+		{
+			name: "ok",
+			args: args{cmd: Command{Name: "sh", Args: []string{"-c", "echo out; echo err >&2"}}},
+			want: Result{Stdout: "out\n", Stderr: "err\n"},
+		},
+		{
+			name:     "non_zero_exit_keeps_result",
+			args:     args{cmd: Command{Name: "sh", Args: []string{"-c", "echo out; echo err >&2; exit 3"}}},
+			want:     Result{Stdout: "out\n", Stderr: "err\n", ExitCode: 3},
+			wantExit: true,
+			wantErr:  true,
+		},
+		{
+			name: "env_is_added",
+			args: args{cmd: Command{Name: "sh", Args: []string{"-c", `echo "$BALE_TEST_VALUE"`}, Env: []string{"BALE_TEST_VALUE=set"}}},
+			want: Result{Stdout: "set\n"},
+		},
+		{
+			name: "own_environment_is_kept",
+			args: args{cmd: Command{Name: "sh", Args: []string{"-c", `test -n "$PATH"`}, Env: []string{"BALE_TEST_VALUE=set"}}},
+		},
+		{
+			name: "dir",
+			args: args{cmd: Command{Name: "pwd", Dir: "/"}},
+			want: Result{Stdout: "/\n"},
+		},
+		{
+			name:    "command_not_found",
+			args:    args{cmd: Command{Name: "bale-test-no-such-command"}},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := NewLocal()
+
+			got, err := l.Run(t.Context(), tt.args.cmd)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantErr, err != nil)
+
+			exitErr, ok := errors.AsType[*ExitError](err)
+			assert.Equal(t, tt.wantExit, ok)
+
+			if tt.wantExit {
+				assert.Equal(t, tt.want, exitErr.Result)
+				assert.ErrorContains(t, err, "exited 3: err")
+			}
+		})
+	}
+}
+
+func TestLocal_Run_Canceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	l := NewLocal()
+
+	_, err := l.Run(ctx, Command{Name: "sleep", Args: []string{"60"}})
+	assert.ErrorIs(t, err, context.Canceled)
+
+	_, ok := errors.AsType[*ExitError](err)
+	assert.False(t, ok)
+}
+
+func TestLocal_LookupUser(t *testing.T) {
+	current, err := user.Current()
+	require.NoError(t, err)
+
+	l := NewLocal()
+
+	got, err := l.LookupUser(current.Username)
+	require.NoError(t, err)
+	assert.Equal(t, current.Username, got.Name)
+	assert.Equal(t, current.HomeDir, got.Home)
+
+	_, err = l.LookupUser("bale-test-no-such-user")
+	assert.ErrorIs(t, err, ErrUserNotFound)
+}
