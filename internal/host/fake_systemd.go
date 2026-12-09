@@ -20,7 +20,9 @@ var ErrUnitFailed = errors.Sentinel("unit failed to start")
 type fakeUnit struct {
 	// loaded is the unit file as systemd read it last, which is not what
 	// the file says once it changed and nothing reloaded.
-	loaded  []byte
+	loaded []byte
+	// enabled is the link that starts the unit at boot. It is a file of its
+	// own, so it stays when the unit file is deleted.
 	enabled bool
 	active  string
 	started []byte
@@ -30,6 +32,8 @@ type fakeUnit struct {
 
 // FakeUnit is what a test can see of a unit.
 type FakeUnit struct {
+	// Enabled says the link that starts the unit at boot is there. It can be
+	// there without the unit file, where UnitState no longer reports it.
 	Enabled bool
 	Active  string
 	// Started is the unit file the unit was last started with. It shows a
@@ -112,17 +116,21 @@ func (f *Fake) UnitState(ctx context.Context, name string) (UnitState, error) {
 		return UnitState{}, errors.Wrap(err, "could not read state of unit: %s", name)
 	}
 
-	_, exists := f.unitFile(name)
+	data, exists := f.unitFile(name)
 
 	u := f.units[name]
 	if u == nil {
 		return UnitState{Exists: exists, Active: UnitInactive}, nil
 	}
 
+	// systemd answers from the definition it holds, for as long as it has one.
+	known := exists || u.loaded != nil
+
 	return UnitState{
-		Exists:  exists || u.loaded != nil,
-		Enabled: u.enabled,
-		Active:  u.active,
+		Exists:      known,
+		Enabled:     u.enabled && known,
+		Active:      u.active,
+		NeedsReload: u.loaded != nil && (!exists || !bytes.Equal(u.loaded, data)),
 	}, nil
 }
 
@@ -139,9 +147,9 @@ func (f *Fake) ReloadUnits(ctx context.Context) error {
 
 		data, ok := f.unitFile(name)
 		if !ok {
-			// A unit without a file is gone, unless it still runs.
+			// A unit without a file is gone, unless it still runs. The link
+			// that starts it at boot stays, and leads nowhere.
 			u.loaded = nil
-			u.enabled = false
 
 			continue
 		}
@@ -153,27 +161,42 @@ func (f *Fake) ReloadUnits(ctx context.Context) error {
 }
 
 func (f *Fake) EnableUnit(ctx context.Context, name string) error {
-	return f.setEnabled(ctx, name, true, "could not enable unit: %s")
-}
-
-func (f *Fake) DisableUnit(ctx context.Context, name string) error {
-	return f.setEnabled(ctx, name, false, "could not disable unit: %s")
-}
-
-func (f *Fake) setEnabled(ctx context.Context, name string, enabled bool, msg string) error {
 	f.m.Lock()
 	defer f.m.Unlock()
 
 	if err := ctx.Err(); err != nil {
-		return errors.Wrap(err, msg, name)
+		return errors.Wrap(err, "could not enable unit: %s", name)
 	}
 
 	// systemctl reads the unit file to find what to link, so it needs one.
 	if _, ok := f.unitFile(name); !ok {
-		return errors.Wrap(ErrUnitNotFound, msg, name)
+		return errors.Wrap(ErrUnitNotFound, "could not enable unit: %s", name)
 	}
 
-	f.unit(name).enabled = enabled
+	f.unit(name).enabled = true
+
+	return nil
+}
+
+func (f *Fake) DisableUnit(ctx context.Context, name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not disable unit: %s", name)
+	}
+
+	u := f.units[name]
+
+	// Without the unit file systemctl takes away the links it finds, and
+	// fails when it finds none.
+	if _, ok := f.unitFile(name); !ok && (u == nil || !u.enabled) {
+		return errors.Wrap(ErrUnitNotFound, "could not disable unit: %s", name)
+	}
+
+	if u != nil {
+		u.enabled = false
+	}
 
 	return nil
 }
@@ -233,11 +256,39 @@ func (f *Fake) StopUnit(ctx context.Context, name string) error {
 	}
 
 	u := f.units[name]
-	if u == nil || (u.loaded == nil && u.active == UnitInactive) {
+
+	// systemd stops what it has a file for, and what it still holds of a
+	// unit whose file is gone.
+	if _, ok := f.unitFile(name); !ok && (u == nil || (u.loaded == nil && u.active == UnitInactive)) {
 		return errors.Wrap(ErrUnitNotFound, "could not stop unit: %s", name)
 	}
 
-	u.active = UnitInactive
+	// A unit that failed stays failed.
+	if u != nil && u.active == UnitActive {
+		u.active = UnitInactive
+	}
+
+	return nil
+}
+
+func (f *Fake) ResetFailedUnit(ctx context.Context, name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not reset failed unit: %s", name)
+	}
+
+	// systemd drops a unit that is at rest from memory, and then has
+	// nothing to reset.
+	u := f.units[name]
+	if u == nil || u.active == UnitInactive {
+		return errors.Wrap(ErrUnitNotFound, "could not reset failed unit: %s", name)
+	}
+
+	if u.active == UnitFailed {
+		u.active = UnitInactive
+	}
 
 	return nil
 }

@@ -1,9 +1,11 @@
 package resource
 
 import (
+	"context"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,6 +156,50 @@ func TestUnit_Apply_Drift(t *testing.T) {
 	}
 }
 
+// A bale that is killed between the write and the reload leaves the right
+// file on disk, and a systemd that holds what the file said before.
+func TestUnit_Apply_KilledBeforeReload(t *testing.T) {
+	tests := []struct {
+		name string
+		// stopped has the unit not running when the next apply comes.
+		stopped bool
+	}{
+		// The app runs what the old file said, so it has to restart.
+		{name: "running"},
+		{name: "stopped", stopped: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := running(t)
+
+			if tt.stopped {
+				require.NoError(t, f.StopUnit(t.Context(), testUnit))
+			}
+
+			require.NoError(t, f.WriteFile(testUnitPath, []byte(testUnitV2), 0o644))
+
+			u := NewUnit(f, f, testUnit, []byte(testUnitV2))
+
+			wantDifferences := []Difference{{Field: "loaded", Have: "false", Want: "true"}}
+			if tt.stopped {
+				wantDifferences = append(wantDifferences, Difference{Field: "active", Have: "inactive", Want: "active"})
+			}
+
+			change, err := u.Diff(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, Change{Action: ActionUpdate, Differences: wantDifferences}, change)
+
+			require.NoError(t, u.Apply(t.Context()))
+
+			assert.Equal(t, host.FakeUnit{Enabled: true, Active: host.UnitActive, Started: testUnitV2, Starts: 2}, f.Unit(testUnit))
+
+			change, err = u.Diff(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, Change{Action: ActionNone}, change)
+		})
+	}
+}
+
 func TestUnit_Apply_StartFails(t *testing.T) {
 	f := newUnitHost(t)
 	f.FailUnit(testUnit)
@@ -174,11 +220,13 @@ func TestUnit_Apply_StartFails(t *testing.T) {
 		Differences: []Difference{{Field: "active", Have: "failed", Want: "active"}},
 	}, change)
 
-	// Undoing the failed step leaves no trace of the unit.
+	// Undoing the failed step leaves no trace of the unit, and systemd does
+	// not go on listing it as failed.
 	require.NoError(t, u.Restore(t.Context(), snapshot))
 
 	assertMissing(t, f, testUnitPath)
 	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
+	assert.False(t, f.Unit(testUnit).Enabled)
 }
 
 func unitState(t *testing.T, f *host.Fake) host.UnitState {
@@ -205,21 +253,80 @@ func TestUnit_Delete(t *testing.T) {
 
 	assertMissing(t, f, testUnitPath)
 	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
+	assert.False(t, f.Unit(testUnit).Enabled)
 
 	// Nothing there is nothing to do.
 	require.NoError(t, u.Delete(t.Context(), false))
 }
 
 func TestUnit_Delete_FileDeleted(t *testing.T) {
+	tests := []struct {
+		name   string
+		reload bool
+	}{
+		// systemd still holds the unit, and still reports it as enabled.
+		{name: "not_reloaded"},
+		// systemd holds no more than a running process, and reports nothing
+		// as enabled.
+		{name: "reloaded", reload: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := running(t)
+
+			// Someone deleted the unit file and the app runs on.
+			require.NoError(t, f.Remove(testUnitPath))
+
+			if tt.reload {
+				require.NoError(t, f.ReloadUnits(t.Context()))
+			}
+
+			require.NoError(t, NewUnit(f, f, testUnit, []byte(testUnitV1)).Delete(t.Context(), false))
+
+			assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
+			// The link that started the unit at boot went too. It would
+			// lead nowhere, and start the unit of a later install.
+			assert.False(t, f.Unit(testUnit).Enabled)
+		})
+	}
+}
+
+func TestUnit_Delete_Failed(t *testing.T) {
+	f := newUnitHost(t)
+	f.FailUnit(testUnit)
+
+	u := NewUnit(f, f, testUnit, []byte(testUnitV1))
+
+	require.ErrorIs(t, u.Apply(t.Context()), host.ErrUnitFailed)
+	assert.Equal(t, host.UnitFailed, f.Unit(testUnit).Active)
+
+	require.NoError(t, u.Delete(t.Context(), false))
+
+	// Without a reset systemd lists the unit as failed after its file is gone.
+	assertMissing(t, f, testUnitPath)
+	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
+}
+
+var errSystemd = errors.Sentinel("systemd is not answering")
+
+// deafSystemd is a systemd that takes nothing out of the boot.
+type deafSystemd struct {
+	*host.Fake
+}
+
+func (d deafSystemd) DisableUnit(context.Context, string) error {
+	return errSystemd
+}
+
+func TestUnit_Delete_DisableFails(t *testing.T) {
 	f := running(t)
 
-	// Someone deleted the unit file and the app runs on.
-	require.NoError(t, f.Remove(testUnitPath))
-	require.NoError(t, f.ReloadUnits(t.Context()))
+	// With the unit file there, a disable that fails is a failure.
+	err := NewUnit(f, deafSystemd{Fake: f}, testUnit, []byte(testUnitV1)).Delete(t.Context(), false)
+	require.ErrorIs(t, err, errSystemd)
+	require.ErrorContains(t, err, "could not remove unit: "+testUnit)
 
-	require.NoError(t, NewUnit(f, f, testUnit, []byte(testUnitV1)).Delete(t.Context(), false))
-
-	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, unitState(t, f))
+	assert.Equal(t, testUnitV1, readFile(t, f, testUnitPath))
 }
 
 func TestUnit_Restore_Created(t *testing.T) {
@@ -250,6 +357,39 @@ func TestUnit_Restore_Updated(t *testing.T) {
 	// The app runs its old definition again, not only has the old file.
 	assert.Equal(t, testUnitV1, readFile(t, f, testUnitPath))
 	assert.Equal(t, host.FakeUnit{Enabled: true, Active: host.UnitActive, Started: testUnitV1, Starts: 3}, f.Unit(testUnit))
+}
+
+func TestUnit_Restore_EnablesAgain(t *testing.T) {
+	f := running(t)
+	u := NewUnit(f, f, testUnit, []byte(testUnitV1))
+
+	snapshot, err := u.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, f.DisableUnit(t.Context(), testUnit))
+	require.NoError(t, u.Restore(t.Context(), snapshot))
+
+	assert.True(t, f.Unit(testUnit).Enabled)
+}
+
+func TestUnit_Restore_StartFailed(t *testing.T) {
+	f := running(t)
+	require.NoError(t, f.StopUnit(t.Context(), testUnit))
+	f.FailUnit(testUnit)
+
+	u := NewUnit(f, f, testUnit, []byte(testUnitV2))
+
+	snapshot, err := u.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.ErrorIs(t, u.Apply(t.Context()), host.ErrUnitFailed)
+	assert.Equal(t, host.UnitFailed, f.Unit(testUnit).Active)
+
+	require.NoError(t, u.Restore(t.Context(), snapshot))
+
+	// The unit was stopped before the apply, and is not left as failed.
+	assert.Equal(t, testUnitV1, readFile(t, f, testUnitPath))
+	assert.Equal(t, host.UnitState{Exists: true, Enabled: true, Active: host.UnitInactive}, unitState(t, f))
 }
 
 func TestUnit_Restore_StoppedAndDisabled(t *testing.T) {

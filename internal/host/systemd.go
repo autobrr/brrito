@@ -27,6 +27,9 @@ type UnitState struct {
 	Enabled bool
 	// Active is the unit's state in systemd's own word.
 	Active string
+	// NeedsReload says the unit's files changed since systemd read them. Until
+	// a reload, a start runs what systemd read and not what the files say.
+	NeedsReload bool
 }
 
 // UnitState asks systemd about a unit. A unit that does not exist is an
@@ -36,7 +39,7 @@ func (l *Local) UnitState(ctx context.Context, name string) (UnitState, error) {
 	// where is-enabled and is-active differ in exit codes and wording.
 	res, err := l.Run(ctx, Command{
 		Name: "systemctl",
-		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState", name},
+		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState,NeedDaemonReload", name},
 	})
 	if err != nil {
 		return UnitState{}, errors.Wrap(err, "could not read state of unit: %s", name)
@@ -58,6 +61,8 @@ func parseUnitState(output string) UnitState {
 			state.Enabled = value == "enabled"
 		case "ActiveState":
 			state.Active = value
+		case "NeedDaemonReload":
+			state.NeedsReload = value == "yes"
 		}
 	}
 
@@ -84,6 +89,9 @@ func (l *Local) EnableUnit(ctx context.Context, name string) error {
 }
 
 // DisableUnit stops the unit from starting at boot. It does not stop it now.
+//
+// It works on a unit whose file is gone, since the links that start a unit
+// at boot are files of their own. With no file and no link it fails.
 func (l *Local) DisableUnit(ctx context.Context, name string) error {
 	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"disable", name}}); err != nil {
 		return errors.Wrap(err, "could not disable unit: %s", name)
@@ -102,6 +110,9 @@ func (l *Local) StartUnit(ctx context.Context, name string) error {
 }
 
 // StopUnit stops the unit. Stopping one that does not run is not an error.
+//
+// A unit that failed stays failed, and one that does not stop in time
+// becomes failed. ResetFailedUnit is what clears that.
 func (l *Local) StopUnit(ctx context.Context, name string) error {
 	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"stop", name}}); err != nil {
 		return errors.Wrap(err, "could not stop unit: %s", name)
@@ -115,6 +126,18 @@ func (l *Local) StopUnit(ctx context.Context, name string) error {
 func (l *Local) RestartUnit(ctx context.Context, name string) error {
 	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"restart", name}}); err != nil {
 		return errors.Wrap(err, "could not restart unit: %s", name)
+	}
+
+	return nil
+}
+
+// ResetFailedUnit clears the failed state of a unit. systemd keeps a failed
+// unit listed, also after its file is gone, and counts the machine as
+// degraded for as long as it does. It fails for a unit systemd does not hold,
+// which one that is stopped and never failed soon is.
+func (l *Local) ResetFailedUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"reset-failed", name}}); err != nil {
+		return errors.Wrap(err, "could not reset failed unit: %s", name)
 	}
 
 	return nil

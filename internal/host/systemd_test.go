@@ -2,7 +2,9 @@ package host
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,8 +21,20 @@ func TestParseUnitState(t *testing.T) {
 	}{
 		{
 			name:   "running",
-			output: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n",
+			output: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\n",
 			want:   UnitState{Exists: true, Enabled: true, Active: UnitActive},
+		},
+		{
+			// The file changed and systemd still holds what it said before.
+			name:   "file_changed_since_the_reload",
+			output: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=yes\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitActive, NeedsReload: true},
+		},
+		{
+			// A file systemd cannot make sense of is a file all the same.
+			name:   "file_with_a_mistake",
+			output: "LoadState=bad-setting\nActiveState=inactive\nUnitFileState=enabled\nNeedDaemonReload=no\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitInactive},
 		},
 		{
 			name:   "stopped_and_disabled",
@@ -71,16 +85,128 @@ func TestLocal_UnitState_NotFound(t *testing.T) {
 	assert.Equal(t, UnitState{Active: UnitInactive}, state)
 }
 
+// TestLocal_Systemctl pins the commands Local runs, with a systemctl of the
+// test's own as the only one in PATH. What systemd makes of them is for the
+// e2e to show.
+func TestLocal_Systemctl(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	failing := filepath.Join(dir, "failing")
+
+	script := `#!/bin/sh
+echo "$*" > ` + calls + `
+[ -e ` + failing + ` ] && exit 3
+[ "$1" = show ] && printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=yes\n'
+exit 0
+`
+	//nolint:gosec // G306: a program has to be executable.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700))
+	t.Setenv("PATH", dir)
+
+	l := NewLocal()
+
+	tests := []struct {
+		name    string
+		call    func(ctx context.Context) error
+		want    string
+		wantErr string
+	}{
+		{
+			name: "state",
+			call: func(ctx context.Context) error {
+				state, err := l.UnitState(ctx, testUnit)
+				if err == nil {
+					assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive, NeedsReload: true}, state)
+				}
+
+				return err
+			},
+			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload " + testUnit,
+			wantErr: "could not read state of unit: " + testUnit,
+		},
+		{
+			name:    "reload",
+			call:    l.ReloadUnits,
+			want:    "daemon-reload",
+			wantErr: "could not reload units",
+		},
+		{
+			name:    "enable",
+			call:    func(ctx context.Context) error { return l.EnableUnit(ctx, testUnit) },
+			want:    "enable " + testUnit,
+			wantErr: "could not enable unit: " + testUnit,
+		},
+		{
+			name:    "disable",
+			call:    func(ctx context.Context) error { return l.DisableUnit(ctx, testUnit) },
+			want:    "disable " + testUnit,
+			wantErr: "could not disable unit: " + testUnit,
+		},
+		{
+			name:    "start",
+			call:    func(ctx context.Context) error { return l.StartUnit(ctx, testUnit) },
+			want:    "start " + testUnit,
+			wantErr: "could not start unit: " + testUnit,
+		},
+		{
+			name:    "stop",
+			call:    func(ctx context.Context) error { return l.StopUnit(ctx, testUnit) },
+			want:    "stop " + testUnit,
+			wantErr: "could not stop unit: " + testUnit,
+		},
+		{
+			name:    "restart",
+			call:    func(ctx context.Context) error { return l.RestartUnit(ctx, testUnit) },
+			want:    "restart " + testUnit,
+			wantErr: "could not restart unit: " + testUnit,
+		},
+		{
+			name:    "reset_failed",
+			call:    func(ctx context.Context) error { return l.ResetFailedUnit(ctx, testUnit) },
+			want:    "reset-failed " + testUnit,
+			wantErr: "could not reset failed unit: " + testUnit,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, tt.call(t.Context()))
+
+			got, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want+"\n", string(got))
+
+			require.NoError(t, os.WriteFile(failing, nil, 0o600))
+			err = tt.call(t.Context())
+			require.NoError(t, os.Remove(failing))
+
+			var exitErr *ExitError
+
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, 3, exitErr.Result.ExitCode)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func fakeUnitState(t *testing.T, f *Fake) UnitState {
+	t.Helper()
+
+	state, err := f.UnitState(t.Context(), testUnit)
+	require.NoError(t, err)
+
+	return state
+}
+
 func TestFake_Units(t *testing.T) {
 	f := NewFake()
 	ctx := t.Context()
 
-	state, err := f.UnitState(ctx, testUnit)
-	require.NoError(t, err)
-	assert.Equal(t, UnitState{Active: UnitInactive}, state)
+	assert.Equal(t, UnitState{Active: UnitInactive}, fakeUnitState(t, f))
+	assert.Equal(t, FakeUnit{Active: UnitInactive}, f.Unit(testUnit))
 
-	// Without a unit file there is nothing to enable, start or stop.
+	// Without a unit file there is nothing to enable, disable, start or stop.
 	require.ErrorIs(t, f.EnableUnit(ctx, testUnit), ErrUnitNotFound)
+	require.ErrorIs(t, f.DisableUnit(ctx, testUnit), ErrUnitNotFound)
 	require.ErrorIs(t, f.StartUnit(ctx, testUnit), ErrUnitNotFound)
 	require.ErrorIs(t, f.RestartUnit(ctx, testUnit), ErrUnitNotFound)
 	require.ErrorIs(t, f.StopUnit(ctx, testUnit), ErrUnitNotFound)
@@ -88,25 +214,33 @@ func TestFake_Units(t *testing.T) {
 	require.NoError(t, f.MkdirAll(fakeUnitDir, 0o755))
 	require.NoError(t, f.WriteFile(fakeUnitDir+"/"+testUnit, []byte("v1"), 0o644))
 
+	// A unit file is enough to exist, and to be stopped and disabled without
+	// ever having run.
+	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
+	require.NoError(t, f.StopUnit(ctx, testUnit))
+	require.NoError(t, f.DisableUnit(ctx, testUnit))
+
 	// A new unit file needs no reload.
 	require.NoError(t, f.EnableUnit(ctx, testUnit))
 	require.NoError(t, f.StartUnit(ctx, testUnit))
 
-	state, err = f.UnitState(ctx, testUnit)
-	require.NoError(t, err)
-	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive}, state)
+	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive}, fakeUnitState(t, f))
 	assert.Equal(t, FakeUnit{Enabled: true, Active: UnitActive, Started: "v1", Starts: 1}, f.Unit(testUnit))
 
 	// Starting a unit that runs does nothing.
 	require.NoError(t, f.StartUnit(ctx, testUnit))
 	assert.Equal(t, 1, f.Unit(testUnit).Starts)
 
-	// A changed file is not what runs until systemd reloads and the unit restarts.
+	// A changed file is not what runs until systemd reloads and the unit
+	// restarts, and systemd says so until the reload.
 	require.NoError(t, f.WriteFile(fakeUnitDir+"/"+testUnit, []byte("v2"), 0o644))
+	assert.True(t, fakeUnitState(t, f).NeedsReload)
+
 	require.NoError(t, f.RestartUnit(ctx, testUnit))
 	assert.Equal(t, "v1", f.Unit(testUnit).Started)
 
 	require.NoError(t, f.ReloadUnits(ctx))
+	assert.False(t, fakeUnitState(t, f).NeedsReload)
 	assert.Equal(t, "v1", f.Unit(testUnit).Started)
 
 	require.NoError(t, f.RestartUnit(ctx, testUnit))
@@ -115,9 +249,10 @@ func TestFake_Units(t *testing.T) {
 	require.NoError(t, f.StopUnit(ctx, testUnit))
 	require.NoError(t, f.DisableUnit(ctx, testUnit))
 
-	state, err = f.UnitState(ctx, testUnit)
-	require.NoError(t, err)
-	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, state)
+	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
+
+	// A unit at rest is not one that failed.
+	require.ErrorIs(t, f.ResetFailedUnit(ctx, testUnit), ErrUnitNotFound)
 }
 
 func TestFake_Units_FileDeleted(t *testing.T) {
@@ -131,21 +266,24 @@ func TestFake_Units_FileDeleted(t *testing.T) {
 
 	require.NoError(t, f.Remove(fakeUnitDir+"/"+testUnit))
 
-	// systemd still holds the unit it loaded.
-	state, err := f.UnitState(ctx, testUnit)
-	require.NoError(t, err)
-	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive}, state)
+	// systemd still holds the unit it loaded, and knows the file changed.
+	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive, NeedsReload: true}, fakeUnitState(t, f))
 
 	// After a reload the file is gone for systemd too, and the unit runs on.
 	require.NoError(t, f.ReloadUnits(ctx))
 
-	state, err = f.UnitState(ctx, testUnit)
-	require.NoError(t, err)
-	assert.Equal(t, UnitState{Active: UnitActive}, state)
+	assert.Equal(t, UnitState{Active: UnitActive}, fakeUnitState(t, f))
 
+	// The link that starts the unit at boot is a file of its own. systemd
+	// no longer reports it, and a disable still takes it away.
+	assert.True(t, f.Unit(testUnit).Enabled)
+	require.NoError(t, f.DisableUnit(ctx, testUnit))
+	assert.False(t, f.Unit(testUnit).Enabled)
 	require.ErrorIs(t, f.DisableUnit(ctx, testUnit), ErrUnitNotFound)
+
 	require.NoError(t, f.StopUnit(ctx, testUnit))
 	require.ErrorIs(t, f.StartUnit(ctx, testUnit), ErrUnitNotFound)
+	require.ErrorIs(t, f.StopUnit(ctx, testUnit), ErrUnitNotFound)
 }
 
 func TestFake_Units_Failing(t *testing.T) {
@@ -160,9 +298,34 @@ func TestFake_Units_Failing(t *testing.T) {
 	require.ErrorIs(t, f.StartUnit(ctx, testUnit), ErrUnitFailed)
 	assert.Equal(t, FakeUnit{Active: UnitFailed, Starts: 1}, f.Unit(testUnit))
 
-	// A failed unit can be stopped, which is how it is cleaned up.
+	// A stop leaves a failed unit failed.
 	require.NoError(t, f.StopUnit(ctx, testUnit))
-	assert.Equal(t, UnitInactive, f.Unit(testUnit).Active)
+	assert.Equal(t, UnitFailed, f.Unit(testUnit).Active)
+
+	// It stays failed without its file too, until it is reset.
+	require.NoError(t, f.Remove(fakeUnitDir+"/"+testUnit))
+	require.NoError(t, f.ReloadUnits(ctx))
+	assert.Equal(t, UnitState{Active: UnitFailed}, fakeUnitState(t, f))
+
+	require.NoError(t, f.ResetFailedUnit(ctx, testUnit))
+	assert.Equal(t, UnitState{Active: UnitInactive}, fakeUnitState(t, f))
+}
+
+func TestFake_Units_ResetRunning(t *testing.T) {
+	f := NewFake()
+	ctx := t.Context()
+
+	require.NoError(t, f.MkdirAll(fakeUnitDir, 0o755))
+	require.NoError(t, f.WriteFile(fakeUnitDir+"/"+testUnit, []byte("v1"), 0o644))
+
+	// systemd knows a unit by its file, before anything was asked of it.
+	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
+
+	require.NoError(t, f.StartUnit(ctx, testUnit))
+
+	// A reset has nothing to clear on a unit that runs, and leaves it running.
+	require.NoError(t, f.ResetFailedUnit(ctx, testUnit))
+	assert.Equal(t, UnitActive, f.Unit(testUnit).Active)
 }
 
 func TestFake_Units_Canceled(t *testing.T) {
@@ -179,4 +342,5 @@ func TestFake_Units_Canceled(t *testing.T) {
 	require.ErrorIs(t, f.StartUnit(ctx, testUnit), context.Canceled)
 	require.ErrorIs(t, f.RestartUnit(ctx, testUnit), context.Canceled)
 	require.ErrorIs(t, f.StopUnit(ctx, testUnit), context.Canceled)
+	require.ErrorIs(t, f.ResetFailedUnit(ctx, testUnit), context.Canceled)
 }

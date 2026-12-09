@@ -38,6 +38,7 @@ type systemd interface {
 	StartUnit(ctx context.Context, name string) error
 	StopUnit(ctx context.Context, name string) error
 	RestartUnit(ctx context.Context, name string) error
+	ResetFailedUnit(ctx context.Context, name string) error
 }
 
 // Unit is the systemd service an instance runs as: its unit file, started at
@@ -127,6 +128,12 @@ func (u *Unit) Diff(ctx context.Context) (Change, error) {
 		differences = append(differences, Difference{Field: "enabled", Have: strconv.FormatBool(state.Enabled), Want: "true"})
 	}
 
+	// The file can be right while systemd holds what an older one said. A
+	// bale that was killed between the write and the reload leaves that.
+	if state.NeedsReload {
+		differences = append(differences, Difference{Field: "loaded", Have: "false", Want: "true"})
+	}
+
 	if state.Active != host.UnitActive {
 		differences = append(differences, Difference{Field: "active", Have: state.Active, Want: host.UnitActive})
 	}
@@ -148,7 +155,7 @@ func (u *Unit) Apply(ctx context.Context) error {
 		return nil
 	}
 
-	wrote, err := u.write(ctx, change)
+	loaded, err := u.load(ctx, change)
 	if err != nil {
 		return err
 	}
@@ -164,31 +171,37 @@ func (u *Unit) Apply(ctx context.Context) error {
 		}
 	}
 
-	return u.run(ctx, state.Active == host.UnitActive && wrote)
+	return u.run(ctx, state.Active == host.UnitActive && loaded)
 }
 
-// write puts the unit file in place when it is missing or differs, and
-// reports whether it did.
-func (u *Unit) write(ctx context.Context, change Change) (bool, error) {
-	stale := change.Action == ActionCreate
+// load puts the unit file in place when it is missing or differs, and has
+// systemd read it. It reports whether systemd now holds a new definition.
+func (u *Unit) load(ctx context.Context, change Change) (bool, error) {
+	write := change.Action == ActionCreate
+	reload := false
 
 	for _, difference := range change.Differences {
-		if difference.Field == "sha256" {
-			stale = true
+		switch difference.Field {
+		case "sha256":
+			write = true
+		case "loaded":
+			reload = true
 		}
 	}
 
-	if !stale {
+	if !write && !reload {
 		return false, nil
 	}
 
-	if err := u.files.WriteFile(u.Path(), u.content, unitMode); err != nil {
-		return false, errors.Wrap(err, "could not write unit: %s", u.Name)
+	if write {
+		if err := u.files.WriteFile(u.Path(), u.content, unitMode); err != nil {
+			return false, errors.Wrap(err, "could not write unit: %s", u.Name)
+		}
 	}
 
 	// Until systemd reads the file again it would start the unit it knew.
 	if err := u.systemd.ReloadUnits(ctx); err != nil {
-		return false, errors.Wrap(err, "could not write unit: %s", u.Name)
+		return false, errors.Wrap(err, "could not load unit: %s", u.Name)
 	}
 
 	return true, nil
@@ -230,16 +243,15 @@ func (u *Unit) remove(ctx context.Context, stop bool) error {
 	}
 
 	if stop && state.Active != host.UnitInactive {
-		if err := u.systemd.StopUnit(ctx, u.Name); err != nil {
-			return errors.Wrap(err, "could not remove unit: %s", u.Name)
+		if err := u.rest(ctx, "could not remove unit: %s"); err != nil {
+			return err
 		}
 	}
 
-	// Disabling reads the unit file, so it comes before the file goes.
-	if state.Enabled {
-		if err := u.systemd.DisableUnit(ctx, u.Name); err != nil {
-			return errors.Wrap(err, "could not remove unit: %s", u.Name)
-		}
+	// Before the file goes. systemctl reads it for what else the unit put
+	// into the boot, such as an alias.
+	if err := u.disable(ctx); err != nil {
+		return err
 	}
 
 	if err := u.files.Remove(u.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -251,6 +263,48 @@ func (u *Unit) remove(ctx context.Context, stop bool) error {
 	}
 
 	return nil
+}
+
+// rest stops the unit and clears the failed state a stop can leave. A unit
+// that failed, or that did not stop in time, stays listed as failed, also
+// after its file is gone, and systemd counts a machine with one as degraded.
+func (u *Unit) rest(ctx context.Context, msg string) error {
+	if err := u.systemd.StopUnit(ctx, u.Name); err != nil {
+		return errors.Wrap(err, msg, u.Name)
+	}
+
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return errors.Wrap(err, msg, u.Name)
+	}
+
+	if state.Active != host.UnitFailed {
+		return nil
+	}
+
+	if err := u.systemd.ResetFailedUnit(ctx, u.Name); err != nil {
+		return errors.Wrap(err, msg, u.Name)
+	}
+
+	return nil
+}
+
+// disable takes the unit out of the boot, whatever systemd says of it. Once
+// a unit file is deleted systemd reports the unit as not enabled, and the
+// link that starts it at boot is still there.
+func (u *Unit) disable(ctx context.Context) error {
+	err := u.systemd.DisableUnit(ctx, u.Name)
+	if err == nil {
+		return nil
+	}
+
+	// Without the unit file systemctl fails when it finds no link to take
+	// away, and then nothing was left to do.
+	if _, readErr := u.files.ReadFile(u.Path()); errors.Is(readErr, fs.ErrNotExist) {
+		return nil
+	}
+
+	return errors.Wrap(err, "could not remove unit: %s", u.Name)
 }
 
 type unitSnapshot struct {
@@ -341,8 +395,8 @@ func (u *Unit) restoreState(ctx context.Context, snapshot unitSnapshot, state ho
 		}
 
 	case state.Active != host.UnitInactive:
-		if err := u.systemd.StopUnit(ctx, u.Name); err != nil {
-			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		if err := u.rest(ctx, "could not restore unit: %s"); err != nil {
+			return err
 		}
 	}
 
