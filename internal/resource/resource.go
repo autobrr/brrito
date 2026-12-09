@@ -98,9 +98,73 @@ func (p *Perm) UnmarshalText(text []byte) error {
 
 type parentFiles interface {
 	Stat(name string) (host.FileInfo, error)
+	Lstat(name string) (host.FileInfo, error)
 	Mkdir(name string, perm fs.FileMode) error
 	Chown(name string, uid, gid int) error
 	Remove(name string) error
+}
+
+// checkLinks refuses name when a symlink on the way to it leads out of what
+// owner has.
+//
+// bale runs as root, and these paths lie in the home of an instance's owner,
+// who can put a symlink anywhere in it. Followed blindly, a link from
+// ~/.config to /etc would have bale create, chown and delete there on the
+// owner's behalf. So a link is followed when it leads to what the owner owns,
+// where they could have done all of it themselves, or when root made it in a
+// directory of root's, as with a /home that lives on another disk.
+//
+// It is a check before the act and no lock. An owner who swaps a link in
+// between the two is not stopped by it.
+func checkLinks(files parentFiles, name string, owner Owner) error {
+	var paths []string
+
+	for path := name; path != filepath.Dir(path); path = filepath.Dir(path) {
+		paths = append(paths, path)
+	}
+
+	// holder is the directory that the path at hand is an entry of. Whoever
+	// owns it decides what the entry is.
+	holder, err := files.Stat(string(filepath.Separator))
+	if err != nil {
+		return errors.Wrap(err, "could not check the way to: %s", name)
+	}
+
+	for _, path := range slices.Backward(paths) {
+		info, err := files.Lstat(path)
+		if err != nil {
+			// Nothing below a path that is missing exists either.
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+
+			return errors.Wrap(err, "could not check the way to: %s", name)
+		}
+
+		if !info.IsSymlink() {
+			holder = info
+
+			continue
+		}
+
+		target, err := files.Stat(path)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return errors.New("could not use %s: the symlink %s leads nowhere", name, path)
+			}
+
+			return errors.Wrap(err, "could not follow symlink: %s", path)
+		}
+
+		rootMade := info.UID == 0 && holder.UID == 0
+		if !rootMade && target.UID != owner.UID {
+			return errors.New("could not use %s: the symlink %s leads out of what user %d owns", name, path, owner.UID)
+		}
+
+		holder = target
+	}
+
+	return nil
 }
 
 // missingParents returns the directories above name that do not exist, the

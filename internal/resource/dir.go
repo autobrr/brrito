@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io/fs"
+	"path/filepath"
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/pkg/errors"
@@ -67,6 +68,10 @@ func (d *Dir) Attrs() (jsontext.Value, error) {
 }
 
 func (d *Dir) Diff(_ context.Context) (Change, error) {
+	if err := checkLinks(d.files, d.Path, d.Owner); err != nil {
+		return Change{}, err
+	}
+
 	info, err := d.files.Lstat(d.Path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -80,7 +85,11 @@ func (d *Dir) Diff(_ context.Context) (Change, error) {
 	// another disk. What it leads to is theirs to set up.
 	if info.IsSymlink() {
 		target, err := d.files.Stat(d.Path)
-		if err != nil || !target.IsDir() {
+		if err != nil {
+			return Change{}, errors.Wrap(err, "could not check directory: %s", d.Path)
+		}
+
+		if !target.IsDir() {
 			return Change{}, errors.New("could not use %s as a directory: it is a symlink that leads to none", d.Path)
 		}
 
@@ -144,6 +153,12 @@ func (d *Dir) Delete(_ context.Context, purge bool) error {
 		return nil
 	}
 
+	// Only the way to the directory is checked. A symlink in its place goes
+	// as a link and takes nothing along, wherever it leads.
+	if err := checkLinks(d.files, filepath.Dir(d.Path), d.Owner); err != nil {
+		return err
+	}
+
 	if err := d.files.RemoveAll(d.Path); err != nil {
 		return errors.Wrap(err, "could not remove directory: %s", d.Path)
 	}
@@ -162,6 +177,10 @@ type dirSnapshot struct {
 }
 
 func (d *Dir) Snapshot(_ context.Context) (jsontext.Value, error) {
+	if err := checkLinks(d.files, d.Path, d.Owner); err != nil {
+		return nil, err
+	}
+
 	var snapshot dirSnapshot
 
 	info, err := d.files.Lstat(d.Path)
@@ -201,16 +220,20 @@ func (d *Dir) Restore(_ context.Context, data jsontext.Value) error {
 		return errors.Wrap(err, "could not read snapshot of directory: %s", d.Path)
 	}
 
+	if snapshot.Kept {
+		return nil
+	}
+
+	if err := checkLinks(d.files, d.Path, d.Owner); err != nil {
+		return err
+	}
+
 	if !snapshot.Exists {
 		if err := d.files.RemoveAll(d.Path); err != nil {
 			return errors.Wrap(err, "could not remove directory: %s", d.Path)
 		}
 
 		return removeParents(d.files, snapshot.Missing)
-	}
-
-	if snapshot.Kept {
-		return nil
 	}
 
 	if err := d.files.Chmod(d.Path, fs.FileMode(snapshot.Perm)); err != nil {

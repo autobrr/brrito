@@ -7,12 +7,18 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io/fs"
+	"path/filepath"
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
 const KindFile = "file"
+
+// maxFileSize is the most a file in the place of a managed one may hold.
+// Diff reads what is there and Snapshot keeps a copy of it in the journal,
+// and the owner of the directory decides how much that is.
+const maxFileSize = 8 << 20
 
 // Mode says who a file belongs to once it is written.
 type Mode string
@@ -76,6 +82,12 @@ func LoadFile(files fileFiles, id string, attrs jsontext.Value) (*File, error) {
 		return nil, errors.Wrap(err, "could not read file from state: %s", id)
 	}
 
+	// A mode this bale does not know says nothing on whether the file is
+	// the user's to keep, and Delete is not the place to guess.
+	if f.Mode != ModeSeed && f.Mode != ModeManaged {
+		return nil, errors.New("state holds file %s in mode '%s', which this bale does not know", id, f.Mode)
+	}
+
 	return f, nil
 }
 
@@ -97,6 +109,10 @@ func (f *File) Attrs() (jsontext.Value, error) {
 }
 
 func (f *File) Diff(_ context.Context) (Change, error) {
+	if err := checkLinks(f.files, filepath.Dir(f.Path), f.Owner); err != nil {
+		return Change{}, err
+	}
+
 	info, err := f.files.Lstat(f.Path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -119,6 +135,15 @@ func (f *File) Diff(_ context.Context) (Change, error) {
 	// did not ask for that.
 	if info.IsSymlink() {
 		return Change{}, errors.New("could not use %s as a file: a symlink is in the way", f.Path)
+	}
+
+	// Reading a pipe would wait for a writer that may never come.
+	if !info.Mode.IsRegular() {
+		return Change{}, errors.New("could not use %s as a file: something that is no file is in the way", f.Path)
+	}
+
+	if info.Size > maxFileSize {
+		return Change{}, errors.New("could not use %s as a file: what is there holds %d bytes, more than the %d bale keeps a copy of", f.Path, info.Size, maxFileSize)
 	}
 
 	data, err := f.files.ReadFile(f.Path)
@@ -180,6 +205,10 @@ func (f *File) Delete(_ context.Context, purge bool) error {
 		return nil
 	}
 
+	if err := checkLinks(f.files, filepath.Dir(f.Path), f.Owner); err != nil {
+		return err
+	}
+
 	if err := f.files.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Wrap(err, "could not remove file: %s", f.Path)
 	}
@@ -213,6 +242,10 @@ func (f *File) Snapshot(_ context.Context) (jsontext.Value, error) {
 }
 
 func (f *File) snapshot() (fileSnapshot, error) {
+	if err := checkLinks(f.files, filepath.Dir(f.Path), f.Owner); err != nil {
+		return fileSnapshot{}, err
+	}
+
 	info, err := f.files.Lstat(f.Path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -230,6 +263,10 @@ func (f *File) snapshot() (fileSnapshot, error) {
 	// Apply writes over a managed file and nothing else.
 	if f.Mode != ModeManaged || !info.Mode.IsRegular() {
 		return fileSnapshot{Exists: true, Kept: true}, nil
+	}
+
+	if info.Size > maxFileSize {
+		return fileSnapshot{}, errors.New("could not keep a copy of file %s: it holds %d bytes, more than the %d bale keeps", f.Path, info.Size, maxFileSize)
 	}
 
 	content, err := f.files.ReadFile(f.Path)
@@ -252,16 +289,20 @@ func (f *File) Restore(_ context.Context, data jsontext.Value) error {
 		return errors.Wrap(err, "could not read snapshot of file: %s", f.Path)
 	}
 
+	if snapshot.Kept {
+		return nil
+	}
+
+	if err := checkLinks(f.files, filepath.Dir(f.Path), f.Owner); err != nil {
+		return err
+	}
+
 	if !snapshot.Exists {
 		if err := f.files.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return errors.Wrap(err, "could not remove file: %s", f.Path)
 		}
 
 		return removeParents(f.files, snapshot.Missing)
-	}
-
-	if snapshot.Kept {
-		return nil
 	}
 
 	if err := f.files.WriteFile(f.Path, snapshot.Content, fs.FileMode(snapshot.Perm)); err != nil {

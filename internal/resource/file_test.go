@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
@@ -125,6 +126,14 @@ func TestFile_InTheWay(t *testing.T) {
 			},
 			wantErr: "could not use " + testConfig + " as a file: a symlink is in the way",
 		},
+		{
+			name: "too_large_managed",
+			mode: ModeManaged,
+			prepare: func(t *testing.T, f *host.Fake) {
+				require.NoError(t, f.WriteFile(testConfig, make([]byte, maxFileSize+1), 0o600))
+			},
+			wantErr: "could not use " + testConfig + " as a file: what is there holds 8388609 bytes, more than the 8388608 bale keeps a copy of",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,6 +166,77 @@ func TestFile_Seed_SymlinkIsTheUsers(t *testing.T) {
 	target, err := f.Readlink(testConfig)
 	require.NoError(t, err)
 	assert.Equal(t, "/etc/autobrr.toml", target)
+}
+
+// A symlink that takes the path out of what the owner has stops every call
+// that would act through it, and what it leads to stays as it was.
+func TestFile_LinkLeadsOut(t *testing.T) {
+	for _, mode := range []Mode{ModeSeed, ModeManaged} {
+		t.Run(mode.String(), func(t *testing.T) {
+			f := newHost(t)
+			mkdir(t, f, testHome+"/.config", testOwner)
+			require.NoError(t, f.MkdirAll("/etc/autobrr", 0o755))
+			require.NoError(t, f.WriteFile("/etc/autobrr/config.toml", []byte("root's\n"), 0o600))
+			link(t, f, "/etc/autobrr", testConfigDir, testOwner)
+
+			file := NewFile(f, testConfig, []byte(testContent), mode, 0o600, testOwner)
+			wantErr := "could not use " + testConfigDir + ": the symlink " + testConfigDir + " leads out of what user 1000 owns"
+
+			_, err := file.Diff(t.Context())
+			require.EqualError(t, err, wantErr)
+			assert.EqualError(t, file.Apply(t.Context()), wantErr)
+
+			_, err = file.Snapshot(t.Context())
+			assert.EqualError(t, err, wantErr)
+
+			created := jsontext.Value(`{"exists":false}`)
+			assert.EqualError(t, file.Restore(t.Context(), created), wantErr)
+
+			updated := jsontext.Value(`{"exists":true,"content":"cG9ydCA9IDk5OTkK","perm":"0640","owner":{"uid":1000,"gid":1000}}`)
+			assert.EqualError(t, file.Restore(t.Context(), updated), wantErr)
+
+			assert.EqualError(t, file.Delete(t.Context(), true), wantErr)
+
+			assert.Equal(t, "root's\n", readFile(t, f, "/etc/autobrr/config.toml"))
+			assertPath(t, f, "/etc/autobrr/config.toml", 0o600, Owner{})
+		})
+	}
+}
+
+// Config that the owner keeps on another disk is theirs all the same.
+func TestFile_ThroughOwnLink(t *testing.T) {
+	f := newHost(t)
+	mkdir(t, f, testHome+"/.config", testOwner)
+	mkdir(t, f, "/mnt/disk/autobrr", testOwner)
+	link(t, f, "/mnt/disk/autobrr", testConfigDir, testOwner)
+
+	file := NewFile(f, testConfig, []byte(testContent), ModeManaged, 0o600, testOwner)
+	require.NoError(t, file.Apply(t.Context()))
+
+	assert.Equal(t, testContent, readFile(t, f, "/mnt/disk/autobrr/config.toml"))
+	assertPath(t, f, "/mnt/disk/autobrr/config.toml", 0o600, testOwner)
+
+	require.NoError(t, file.Delete(t.Context(), false))
+	assertMissing(t, f, "/mnt/disk/autobrr/config.toml")
+}
+
+func TestFile_Snapshot_TooLarge(t *testing.T) {
+	f := newHost(t)
+	require.NoError(t, f.MkdirAll(testConfigDir, 0o700))
+	require.NoError(t, f.WriteFile(testConfig, make([]byte, maxFileSize+1), 0o600))
+
+	// The journal would have to hold all of it.
+	file := NewFile(f, testConfig, []byte(testContent), ModeManaged, 0o600, testOwner)
+
+	_, err := file.Snapshot(t.Context())
+	require.EqualError(t, err, "could not keep a copy of file "+testConfig+": it holds 8388609 bytes, more than the 8388608 bale keeps")
+
+	// A seeded file is never written over, so no copy of it is kept.
+	file = NewFile(f, testConfig, []byte(testContent), ModeSeed, 0o600, testOwner)
+
+	snapshot, err := file.Snapshot(t.Context())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"exists":true,"kept":true}`, string(snapshot))
 }
 
 func TestFile_Delete(t *testing.T) {
@@ -261,4 +341,31 @@ func TestFile_State(t *testing.T) {
 
 	_, err = LoadFile(f, file.ID(), []byte(`{"perm":"rwx"}`))
 	assert.ErrorContains(t, err, "could not read file from state: "+testConfig)
+}
+
+// Delete takes a managed file on a plain remove and keeps a seeded one. A
+// mode from a later bale could mean either, so the file is not loaded.
+func TestFile_Load_UnknownMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		attrs   string
+		wantErr string
+	}{
+		{
+			name:    "later_mode",
+			attrs:   `{"mode":"template","perm":"0600","owner":{"uid":1000,"gid":1000},"sha256":"` + testContentSum + `"}`,
+			wantErr: "state holds file " + testConfig + " in mode 'template', which this bale does not know",
+		},
+		{
+			name:    "no_mode",
+			attrs:   `{"perm":"0600"}`,
+			wantErr: "state holds file " + testConfig + " in mode '', which this bale does not know",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := LoadFile(newHost(t), testConfig, jsontext.Value(tt.attrs))
+			assert.EqualError(t, err, tt.wantErr)
+		})
+	}
 }

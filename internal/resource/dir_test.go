@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"encoding/json/jsontext"
 	"path/filepath"
 	"testing"
 
@@ -67,8 +68,9 @@ func TestDir_Symlink(t *testing.T) {
 	// The owner keeps the config on another disk.
 	elsewhere := "/mnt/disk/autobrr"
 	require.NoError(t, f.MkdirAll(elsewhere, 0o750))
-	require.NoError(t, f.MkdirAll(testHome+"/.config", 0o755))
-	require.NoError(t, f.Symlink(elsewhere, testConfigDir))
+	require.NoError(t, f.Chown(elsewhere, testOwner.UID, testOwner.GID))
+	mkdir(t, f, testHome+"/.config", testOwner)
+	link(t, f, elsewhere, testConfigDir, testOwner)
 
 	d := NewDir(f, testConfigDir, 0o700, testOwner)
 
@@ -82,11 +84,60 @@ func TestDir_Symlink(t *testing.T) {
 	require.NoError(t, d.Apply(t.Context()))
 	require.NoError(t, d.Restore(t.Context(), snapshot))
 
-	assertPath(t, f, elsewhere, 0o750, Owner{})
+	assertPath(t, f, elsewhere, 0o750, testOwner)
 
 	info, err := f.Lstat(testConfigDir)
 	require.NoError(t, err)
 	assert.True(t, info.IsSymlink())
+}
+
+// A symlink that takes the path out of what the owner has stops every call
+// that would act through it. bale runs as root, and the place it leads to is
+// not the owner's to hand over.
+func TestDir_LinkLeadsOut(t *testing.T) {
+	f := newHost(t)
+	require.NoError(t, f.MkdirAll("/etc/autobrr", 0o755))
+	require.NoError(t, f.WriteFile("/etc/autobrr/nginx.conf", []byte("data"), 0o600))
+	link(t, f, "/etc", testHome+"/.config", testOwner)
+
+	d := NewDir(f, testConfigDir, 0o700, testOwner)
+	wantErr := "could not use " + testConfigDir + ": the symlink " + testHome + "/.config leads out of what user 1000 owns"
+
+	_, err := d.Diff(t.Context())
+	require.EqualError(t, err, wantErr)
+	assert.EqualError(t, d.Apply(t.Context()), wantErr)
+
+	_, err = d.Snapshot(t.Context())
+	assert.EqualError(t, err, wantErr)
+
+	created := jsontext.Value(`{"exists":false}`)
+	assert.EqualError(t, d.Restore(t.Context(), created), wantErr)
+
+	updated := jsontext.Value(`{"exists":true,"perm":"0700","owner":{"uid":1000,"gid":1000}}`)
+	assert.EqualError(t, d.Restore(t.Context(), updated), wantErr)
+
+	// A purge would have taken the directory in /etc with all in it.
+	wantErr = "could not use " + testHome + "/.config: the symlink " + testHome + "/.config leads out of what user 1000 owns"
+	assert.EqualError(t, d.Delete(t.Context(), true), wantErr)
+
+	assertPath(t, f, "/etc/autobrr", 0o755, Owner{})
+	assert.Equal(t, "data", readFile(t, f, "/etc/autobrr/nginx.conf"))
+}
+
+func TestDir_Delete_Symlink(t *testing.T) {
+	f := newHost(t)
+	mkdir(t, f, testHome+"/.config", testOwner)
+	require.NoError(t, f.MkdirAll("/etc/nginx", 0o755))
+	require.NoError(t, f.WriteFile("/etc/nginx/nginx.conf", []byte("data"), 0o600))
+	link(t, f, "/etc/nginx", testConfigDir, testOwner)
+
+	d := NewDir(f, testConfigDir, 0o700, testOwner)
+
+	// The link goes as a link, wherever it leads, and takes nothing along.
+	require.NoError(t, d.Delete(t.Context(), true))
+
+	assertMissing(t, f, testConfigDir)
+	assert.Equal(t, "data", readFile(t, f, "/etc/nginx/nginx.conf"))
 }
 
 func TestDir_InTheWay(t *testing.T) {
@@ -115,7 +166,7 @@ func TestDir_InTheWay(t *testing.T) {
 			prepare: func(t *testing.T, f *host.Fake) {
 				require.NoError(t, f.Symlink("/nowhere", testConfigDir))
 			},
-			wantErr: "could not use " + testConfigDir + " as a directory: it is a symlink that leads to none",
+			wantErr: "could not use " + testConfigDir + ": the symlink " + testConfigDir + " leads nowhere",
 		},
 	}
 	for _, tt := range tests {
@@ -169,6 +220,22 @@ func TestDir_Restore_Created(t *testing.T) {
 
 	assertMissing(t, f, testHome+"/.config")
 	assertPath(t, f, testHome, 0o755, testOwner)
+}
+
+func TestDir_Restore_AlreadyGone(t *testing.T) {
+	f := newHost(t)
+	d := NewDir(f, testConfigDir, 0o700, testOwner)
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, d.Apply(t.Context()))
+	// Someone cleaned up by hand before the undo got to it.
+	require.NoError(t, f.RemoveAll(testHome+"/.config"))
+
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+
+	assertMissing(t, f, testHome+"/.config")
 }
 
 func TestDir_Restore_KeepsSharedParent(t *testing.T) {
