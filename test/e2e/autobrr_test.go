@@ -122,7 +122,7 @@ func step(t *testing.T, name string, fn func(t *testing.T)) {
 
 // TestAutobrr takes one machine through the life of an install: a first try
 // that is killed, the install itself, a second instance, a changed input,
-// drift and its repair, and removal.
+// drift and its repair, a unit systemd has not read, and removal.
 func TestAutobrr(t *testing.T) {
 	instance := launch(t)
 	online(t, instance)
@@ -238,7 +238,41 @@ wait "$pid"
 		bale(t, instance, "doctor")
 	})
 
+	step(t, "unit_not_reloaded", func(t *testing.T) {
+		property := func(name string) string {
+			return sh(t, instance, "systemctl show bale-autobrr2.service --value --property="+name)
+		}
+
+		// A unit file newer than what systemd read is what a bale leaves
+		// that was killed between the write and the reload. The file is
+		// right, and systemd would still start what the old one said.
+		sh(t, instance, "touch "+autobrr2Unit)
+		assert.Equal(t, "yes", property("NeedDaemonReload"))
+
+		res, err := instance.Exec(t.Context(), "bale", "doctor")
+		require.Error(t, err)
+		assert.Equal(t, 1, res.ExitCode)
+
+		started := property("ExecMainStartTimestampMonotonic")
+
+		bale(t, instance, "repair", "autobrr2")
+
+		// The repair had systemd read the file, and started the app over.
+		assert.Equal(t, "no", property("NeedDaemonReload"))
+		assert.NotEqual(t, started, property("ExecMainStartTimestampMonotonic"))
+
+		assertUp(t, instance, "autobrr2")
+		bale(t, instance, "doctor")
+	})
+
 	step(t, "remove", func(t *testing.T) {
+		// Someone deleted a unit file and had systemd read its files again.
+		// The app runs on. systemd no longer says the unit starts at boot,
+		// and the link that makes it do so is still there. A remove takes
+		// the app and the link.
+		sh(t, instance, "rm "+autobrr2Unit+" && systemctl daemon-reload")
+		sh(t, instance, "test -L /etc/systemd/system/multi-user.target.wants/bale-autobrr2.service")
+
 		// Without a purge the config stays for a later install.
 		bale(t, instance, "remove", "autobrr2")
 		sh(t, instance, "test -e "+autobrr2Config+"/config.toml")
