@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/autobrr/bale/pkg/errors"
@@ -298,6 +299,70 @@ func (l *Local) Run(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	return res, errors.Wrap(err, "could not run command: %s", cmd.Name)
+}
+
+// Lock takes an exclusive lock on the file name, creating it when missing, and
+// returns the function that gives the lock back. It does not wait: while
+// another holder has the lock it fails with an error that matches ErrLocked
+// and names the holder's pid.
+//
+// The kernel drops the lock when the holder dies, so a killed bale never
+// leaves a stale one. The file itself stays.
+func (l *Local) Lock(name string) (func() error, error) {
+	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, errors.Wrap(cause(err), "could not open lock: %s", name)
+	}
+
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		holder := readLockHolder(file)
+		_ = file.Close()
+
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.Wrap(ErrLocked, "could not take lock: %s held by pid: %s", name, holder)
+		}
+
+		return nil, errors.Wrap(err, "could not take lock: %s", name)
+	}
+
+	// The pid is only there to name the holder in someone else's error.
+	if err := writeLockHolder(file); err != nil {
+		_ = file.Close()
+
+		return nil, errors.Wrap(err, "could not take lock: %s", name)
+	}
+
+	return func() error {
+		// Closing the descriptor gives the lock back.
+		if err := file.Close(); err != nil {
+			return errors.Wrap(cause(err), "could not release lock: %s", name)
+		}
+
+		return nil
+	}, nil
+}
+
+func readLockHolder(file *os.File) string {
+	data := make([]byte, 20)
+
+	n, err := file.ReadAt(data, 0)
+	if n == 0 && err != nil {
+		return "unknown"
+	}
+
+	return strings.TrimSpace(string(data[:n]))
+}
+
+func writeLockHolder(file *os.File) error {
+	if err := file.Truncate(0); err != nil {
+		return errors.Wrap(cause(err), "could not truncate lock")
+	}
+
+	if _, err := file.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0); err != nil {
+		return errors.Wrap(cause(err), "could not write pid to lock")
+	}
+
+	return nil
 }
 
 func (l *Local) LookupUser(name string) (User, error) {

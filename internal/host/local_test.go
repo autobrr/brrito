@@ -2,7 +2,10 @@ package host
 
 import (
 	"context"
+	"os"
 	"os/user"
+	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/autobrr/bale/pkg/errors"
@@ -99,4 +102,18 @@ func TestLocal_LookupUser(t *testing.T) {
 
 	_, err = l.LookupUser("bale-test-no-such-user")
 	assert.ErrorIs(t, err, ErrUserNotFound)
+}
+
+func TestLocal_Lock_NamesHolder(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "lock")
+
+	l := NewLocal()
+
+	unlock, err := l.Lock(name)
+	require.NoError(t, err)
+
+	_, err = l.Lock(name)
+	assert.ErrorContains(t, err, "held by pid: "+strconv.Itoa(os.Getpid()))
+
+	require.NoError(t, unlock())
 }

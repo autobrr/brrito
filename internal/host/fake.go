@@ -29,6 +29,7 @@ type Fake struct {
 	m sync.Mutex
 
 	root     *node
+	locks    map[*node]struct{}
 	users    map[string]User
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
@@ -68,6 +69,7 @@ func (n *node) info() FileInfo {
 func NewFake() *Fake {
 	return &Fake{
 		root:  newDir(0o755),
+		locks: make(map[*node]struct{}),
 		users: make(map[string]User),
 	}
 }
@@ -511,6 +513,41 @@ func (f *Fake) Run(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	return res, nil
+}
+
+func (f *Fake) Lock(name string) (func() error, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.lookup(name, true)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not open lock: %s", name)
+	}
+
+	if at.node == nil {
+		at.node = &node{mode: 0o600}
+		at.dir.children[at.base] = at.node
+	}
+
+	if at.node.isDir() {
+		return nil, errors.Wrap(syscall.EISDIR, "could not open lock: %s", name)
+	}
+
+	if _, held := f.locks[at.node]; held {
+		return nil, errors.Wrap(ErrLocked, "could not take lock: %s held by pid: %s", name, "fake")
+	}
+
+	f.locks[at.node] = struct{}{}
+	file := at.node
+
+	return func() error {
+		f.m.Lock()
+		defer f.m.Unlock()
+
+		delete(f.locks, file)
+
+		return nil
+	}, nil
 }
 
 func (f *Fake) LookupUser(name string) (User, error) {
