@@ -1,0 +1,4 @@
+# Go tooling requires LF. A default Git for Windows install would otherwise
+# check *.go out with CRLF.
+*.go text eol=lf
+*.sh text eol=lf

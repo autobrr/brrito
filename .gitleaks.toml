@@ -1,0 +1,13 @@
+# Extends the built-in ruleset. The only customization is a path allowlist for
+# synthetic secrets in test fixtures. Real secrets are never committed.
+title = "bale gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test-fixture secrets"
+paths = [
+  '''_test\.go$''',
+  '''(^|/)testdata/''',
+]
