@@ -5,11 +5,14 @@ package recipe
 
 import (
 	"io/fs"
+	"maps"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/autobrr/bale/pkg/errors"
 )
@@ -17,11 +20,21 @@ import (
 // SchemaVersion is the recipe format this bale reads.
 const SchemaVersion = 1
 
+const (
+	// An app runs as its owner, who cannot listen on a port below 1024.
+	lowestPort  = 1024
+	highestPort = 65535
+)
+
+// configDirPath is how a recipe writes the directory every path starts at.
+const configDirPath = "{{" + VarConfigDir + "}}"
+
 var (
 	// A recipe's name is also the default name of its instances, so it
 	// follows the rule for instance names.
 	rxpRecipeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	rxpInputName  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	rxpPerm       = regexp.MustCompile(`^0[0-7]{3}$`)
 )
 
 // Recipe is one app as recipe.toml declares it, with its lock file and its
@@ -132,27 +145,37 @@ type Health struct {
 	Port string `toml:"port"`
 }
 
-// Perm is a file permission, written in a recipe as an octal string such as "0640".
-type Perm fs.FileMode
+// Perm is a file permission, written in a recipe as an octal string such as
+// "0640".
+//
+// It is a struct and not a number, so that the decoder hands it every value
+// as text. Into a number the decoder stores a TOML integer as it is, and
+// perm = 640 would then mean mode 1200 without a word.
+type Perm struct {
+	mode fs.FileMode
+	set  bool
+}
 
 func (p *Perm) UnmarshalText(text []byte) error {
-	value, err := strconv.ParseUint(string(text), 8, 32)
-	if err != nil || value > 0o777 || len(text) != 4 || text[0] != '0' {
-		return errors.New("invalid permission '%s': must be four octal digits such as 0640", text)
+	if !rxpPerm.Match(text) {
+		return errors.New("invalid permission '%s': must be four octal digits in quotes, such as \"0640\"", text)
 	}
 
-	*p = Perm(value)
+	// The pattern leaves nothing that ParseUint refuses.
+	mode, _ := strconv.ParseUint(string(text), 8, 32)
+
+	*p = Perm{mode: fs.FileMode(mode), set: true}
 
 	return nil
 }
 
 // Or returns the permission, or fallback when the recipe set none.
 func (p Perm) Or(fallback fs.FileMode) fs.FileMode {
-	if p == 0 {
+	if !p.set {
 		return fallback
 	}
 
-	return fs.FileMode(p)
+	return p.mode
 }
 
 // Variables returns every variable the recipe may use: the engine's own and
@@ -171,24 +194,23 @@ func (r *Recipe) Variables() []string {
 }
 
 func (r *Recipe) validate() error {
-	if r.Schema != SchemaVersion {
-		return errors.New("schema is %d, and this bale reads %d", r.Schema, SchemaVersion)
-	}
-
 	if !rxpRecipeName.MatchString(r.Name) {
 		return errors.New("invalid name '%s': must be lowercase letters, digits and hyphens", r.Name)
 	}
 
-	if r.Description == "" || strings.ContainsAny(r.Description, "\r\n") {
+	if strings.TrimSpace(r.Description) == "" || strings.ContainsAny(r.Description, "\r\n") {
 		return errors.New("description must be one line and not empty")
 	}
 
 	checks := []func() error{
+		r.validateHomepage,
 		r.validateInputs,
 		r.validateSource,
 		r.validateDirs,
 		r.validateFiles,
+		r.validateLayout,
 		r.validateService,
+		r.validateHealth,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -199,13 +221,28 @@ func (r *Recipe) validate() error {
 	return nil
 }
 
+func (r *Recipe) validateHomepage() error {
+	if r.Homepage == "" {
+		return nil
+	}
+
+	u, err := url.Parse(r.Homepage)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return errors.New("homepage '%s' is not an http or https url", r.Homepage)
+	}
+
+	return nil
+}
+
+// validateInputs goes through the inputs by name, as every check of a map in
+// here does: the first error is then the same one on every run.
 func (r *Recipe) validateInputs() error {
-	for name, input := range r.Inputs {
+	for _, name := range slices.Sorted(maps.Keys(r.Inputs)) {
 		if !rxpInputName.MatchString(name) {
 			return errors.New("invalid input name '%s': must be lowercase letters, digits and underscores", name)
 		}
 
-		if err := input.validate(); err != nil {
+		if err := r.Inputs[name].validate(); err != nil {
 			return errors.Wrap(err, "input %s", name)
 		}
 	}
@@ -229,8 +266,8 @@ func (i Input) validate() error {
 			return nil
 		}
 
-		if port, err := strconv.Atoi(value); err != nil || port < 1 || port > 65535 {
-			return errors.New("default '%s' is not a port between 1 and 65535", value)
+		if !isPort(value) {
+			return errors.New("default '%s' is not a port between %d and %d", value, lowestPort, highestPort)
 		}
 	default:
 		return errors.New("unknown type '%s': must be string or port", i.Type)
@@ -253,10 +290,22 @@ func (r *Recipe) validateSource() error {
 		return errors.New("source.prebuilt lists no bins")
 	}
 
+	names := make(map[string]string, len(r.Source.Prebuilt.Bins))
+
 	for _, bin := range r.Source.Prebuilt.Bins {
-		if bin == "" || path.IsAbs(bin) || path.Clean(bin) != bin || strings.HasPrefix(bin, "..") {
+		// path.Clean turns an empty bin into a dot, so the dot is the one
+		// name the comparison does not catch.
+		if bin == "." || path.IsAbs(bin) || path.Clean(bin) != bin || strings.HasPrefix(bin, "..") {
 			return errors.New("source.prebuilt bin '%s' must be a plain path relative to the download", bin)
 		}
+
+		// Every bin is linked into {{bin}} under its file name.
+		name := path.Base(bin)
+		if other, ok := names[name]; ok {
+			return errors.New("source.prebuilt bins '%s' and '%s' have the same file name", other, bin)
+		}
+
+		names[name] = bin
 	}
 
 	return nil
@@ -288,6 +337,10 @@ func (r *Recipe) validateFiles() error {
 			return errors.Wrap(err, "file '%s'", file.Path)
 		}
 
+		if file.Path == configDirPath {
+			return errors.New("file '%s' is the config directory itself", file.Path)
+		}
+
 		if _, ok := seen[file.Path]; ok {
 			return errors.New("file '%s' is declared twice", file.Path)
 		}
@@ -311,12 +364,37 @@ func (r *Recipe) validateFiles() error {
 	return nil
 }
 
+// validateLayout checks dirs and files against each other: a path is one or
+// the other, and nothing sits below a file.
+func (r *Recipe) validateLayout() error {
+	paths := make([]string, 0, len(r.Dirs)+len(r.Files))
+	for _, dir := range r.Dirs {
+		paths = append(paths, dir.Path)
+	}
+
+	for _, file := range r.Files {
+		if slices.Contains(paths, file.Path) {
+			return errors.New("'%s' is declared as a dir and as a file", file.Path)
+		}
+	}
+
+	for _, file := range r.Files {
+		paths = append(paths, file.Path)
+	}
+
+	for _, file := range r.Files {
+		for _, below := range paths {
+			if strings.HasPrefix(below, file.Path+"/") {
+				return errors.New("'%s' is below '%s', which is a file", below, file.Path)
+			}
+		}
+	}
+
+	return nil
+}
+
 func (r *Recipe) validateService() error {
 	if r.Service == nil {
-		if r.Health != nil {
-			return errors.New("health needs a service to check")
-		}
-
 		return nil
 	}
 
@@ -324,39 +402,102 @@ func (r *Recipe) validateService() error {
 		return errors.New("service has no exec")
 	}
 
+	if strings.ContainsAny(r.Service.Exec, "\r\n") {
+		return errors.New("service exec must be one line")
+	}
+
 	if err := r.validateText(r.Service.Exec); err != nil {
 		return errors.Wrap(err, "service exec")
 	}
 
+	return nil
+}
+
+func (r *Recipe) validateHealth() error {
 	if r.Health == nil {
 		return nil
+	}
+
+	if r.Service == nil {
+		return errors.New("health needs a service to check")
 	}
 
 	if !strings.HasPrefix(r.Health.HTTP, "/") {
 		return errors.New("health http '%s' must be a path that starts with /", r.Health.HTTP)
 	}
 
-	if r.Health.Port == "" {
+	// The engine puts the path into the URL as it is written here.
+	if strings.Contains(r.Health.HTTP, "{{") || strings.ContainsFunc(r.Health.HTTP, isSpaceOrControl) {
+		return errors.New("health http '%s' must be a plain path: no variables and no spaces", r.Health.HTTP)
+	}
+
+	return r.validateHealthPort()
+}
+
+// validateHealthPort holds the port to what the engine can probe: a number,
+// or one port input with nothing around it.
+func (r *Recipe) validateHealthPort() error {
+	port := r.Health.Port
+	if port == "" {
 		return errors.New("health has no port")
 	}
 
-	if err := r.validateText(r.Health.Port); err != nil {
+	if err := r.validateText(port); err != nil {
 		return errors.Wrap(err, "health port")
+	}
+
+	name, ok := inputOf(port)
+	if !ok {
+		if !isPort(port) {
+			return errors.New("health port '%s' must be a port between %d and %d, or one port input such as {{inputs.port}}", port, lowestPort, highestPort)
+		}
+
+		return nil
+	}
+
+	if input := r.Inputs[name]; input.Type != InputTypePort {
+		return errors.New("health port uses input '%s', which is a %s and not a port", name, input.Type)
 	}
 
 	return nil
 }
 
+// inputOf returns the input that text refers to, when text is one
+// {{inputs.name}} and nothing else.
+func inputOf(text string) (string, bool) {
+	match := rxpExpression.FindStringSubmatch(text)
+	if match == nil || match[0] != text {
+		return "", false
+	}
+
+	return strings.CutPrefix(strings.TrimSpace(match[1]), prefixInput)
+}
+
+// isPort reports whether text is a port an app can listen on, written the
+// one way a URL takes it: no sign and no leading zero.
+func isPort(text string) bool {
+	port, err := strconv.Atoi(text)
+
+	return err == nil && strconv.Itoa(port) == text && port >= lowestPort && port <= highestPort
+}
+
+func isSpaceOrControl(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
 // validatePath holds a recipe to the rule that no path is spelled out: each
 // one starts at a directory the engine places.
 func (r *Recipe) validatePath(text string) error {
-	if !strings.HasPrefix(text, "{{"+VarConfigDir+"}}") {
-		return errors.New("path must start with {{%s}}", VarConfigDir)
+	rest, ok := strings.CutPrefix(text, configDirPath)
+	if !ok {
+		return errors.New("path must start with %s", configDirPath)
 	}
 
-	rest := strings.TrimPrefix(text, "{{"+VarConfigDir+"}}")
-	if rest != "" && (!strings.HasPrefix(rest, "/") || path.Clean(rest) != rest || strings.Contains(rest, "/../") || strings.HasSuffix(rest, "/..")) {
-		return errors.New("path must be a plain path below {{%s}}", VarConfigDir)
+	// path.Clean takes every dot-dot out of a rooted path, so one comparison
+	// covers them. It leaves a lone slash as it is, which then reads as a
+	// second spelling of the directory itself.
+	if rest != "" && (rest == "/" || !strings.HasPrefix(rest, "/") || path.Clean(rest) != rest) {
+		return errors.New("path must be a plain path below %s", configDirPath)
 	}
 
 	return r.validateText(text)

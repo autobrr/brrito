@@ -40,6 +40,15 @@ func TestVariables(t *testing.T) {
 			args: args{text: `{"host": {"port": 1}}`},
 		},
 		{
+			name: "braces_around_an_expression",
+			args: args{text: `{"port": {{{inputs.port}}}, "dir": {{{config_dir}}{`},
+			want: []string{"inputs.port", "config_dir"},
+		},
+		{
+			name: "closing_braces_alone_are_text",
+			args: args{text: "a }} b"},
+		},
+		{
 			name:    "condition",
 			args:    args{text: "{{ if inputs.tls }}https{{ end }}"},
 			wantErr: "unsupported template expression '{{ if inputs.tls }}'",
@@ -127,6 +136,11 @@ func TestRender(t *testing.T) {
 			name: "value_is_not_rendered_again",
 			args: args{text: "{{inputs.port}}"},
 			want: "7474",
+		},
+		{
+			name: "braces_around_an_expression",
+			args: args{text: "{{{inputs.port}}}"},
+			want: "{7474}",
 		},
 		{
 			name:    "unknown_variable",

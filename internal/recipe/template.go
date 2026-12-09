@@ -51,8 +51,10 @@ func Variables(text string) ([]string, error) {
 		}
 	}
 
-	// What is left after the valid expressions is an opening that never closed.
-	if rest := rxpExpression.ReplaceAllString(text, ""); strings.Contains(rest, "{{") {
+	// What is left after the valid expressions is an opening that never
+	// closed. A space stands in for each expression, so that a brace before
+	// one and a brace after it do not meet and read as an opening.
+	if rest := rxpExpression.ReplaceAllString(text, " "); strings.Contains(rest, "{{") {
 		return nil, errors.New("unclosed template expression: '{{' without a matching '}}'")
 	}
 

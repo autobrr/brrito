@@ -7,5 +7,8 @@ import "embed"
 
 // FS has one directory per recipe at its root.
 //
-//go:embed *
+// The all: prefix keeps a template whose name starts with a dot or an
+// underscore, such as templates/.env. A plain pattern leaves those out.
+//
+//go:embed all:*
 var FS embed.FS

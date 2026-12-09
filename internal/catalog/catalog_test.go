@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -82,6 +83,26 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 `
 )
 
+// sortedNames has more names than fit in a map's first group of eight. A
+// smaller map is walked in the order its entries went in, from a random
+// start, and a catalog that forgot to sort would pass now and then.
+var sortedNames = []string{
+	"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+	"juliett", "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo",
+}
+
+// newTestRecipes returns a tree with one valid recipe per name.
+func newTestRecipes(names ...string) fstest.MapFS {
+	fsys := make(fstest.MapFS, 2*len(names))
+
+	for _, name := range names {
+		fsys[name+"/recipe.toml"] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(testRecipe, "tool", name))}
+		fsys[name+"/versions.lock"] = &fstest.MapFile{Data: []byte(testLock)}
+	}
+
+	return fsys
+}
+
 func TestNewCatalog(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -90,11 +111,30 @@ func TestNewCatalog(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "sorted_and_files_at_the_root_skipped",
+			name: "files_at_the_root_skipped",
 			fsys: fstest.MapFS{
 				"embed.go":           {Data: []byte("package recipes\n")},
 				"tool/recipe.toml":   {Data: []byte(testRecipe)},
 				"tool/versions.lock": {Data: []byte(testLock)},
+			},
+			want: []string{"tool"},
+		},
+		{
+			name: "sorted",
+			fsys: newTestRecipes(sortedNames...),
+			want: sortedNames,
+		},
+		{
+			// The shipped tree is embedded whole, with whatever else is in it.
+			name: "dot_and_underscore_directories_skipped",
+			fsys: fstest.MapFS{
+				".idea/workspace.xml":   {Data: []byte("<project/>\n")},
+				"_shared/notes.md":      {Data: []byte("notes\n")},
+				"_draft/recipe.toml":    {Data: []byte("schema = 1\n")},
+				"tool/recipe.toml":      {Data: []byte(testRecipe)},
+				"tool/versions.lock":    {Data: []byte(testLock)},
+				"tool/templates/.env":   {Data: []byte("PORT=1\n")},
+				"tool/templates/_extra": {Data: []byte("extra\n")},
 			},
 			want: []string{"tool"},
 		},

@@ -1,9 +1,12 @@
 package recipe
 
 import (
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/autobrr/bale/pkg/errors"
 )
@@ -14,7 +17,13 @@ const LockSchemaVersion = 1
 // The architectures bale installs on, named as Go names them.
 var architectures = []string{"amd64", "arm64"}
 
-var rxpSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	rxpSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// The store names a directory after the version, so a version is held to
+	// what is safe in a path. The store has the same rule and refuses
+	// anything else at install.
+	rxpVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$`)
+)
 
 // Lock is a recipe's versions.lock: every version bale can install and where
 // each artifact comes from. Install reads it and never asks upstream what
@@ -54,10 +63,6 @@ func (l *Lock) Find(version string) (LockVersion, bool) {
 }
 
 func (l *Lock) validate(source Source) error {
-	if l.Schema != LockSchemaVersion {
-		return errors.New("schema is %d, and this bale reads %d", l.Schema, LockSchemaVersion)
-	}
-
 	if len(l.Versions) == 0 {
 		return errors.New("no versions")
 	}
@@ -67,6 +72,10 @@ func (l *Lock) validate(source Source) error {
 	for _, v := range l.Versions {
 		if v.Version == "" {
 			return errors.New("a version has no version number")
+		}
+
+		if !rxpVersion.MatchString(v.Version) {
+			return errors.New("invalid version '%s': must be letters, digits and any of . _ + ~ -", v.Version)
 		}
 
 		if _, ok := seen[v.Version]; ok {
@@ -79,14 +88,56 @@ func (l *Lock) validate(source Source) error {
 			return errors.New("version %s has no prebuilt artifact", v.Version)
 		}
 
-		for arch, artifact := range v.Prebuilt {
-			if err := artifact.validate(arch); err != nil {
+		for _, arch := range slices.Sorted(maps.Keys(v.Prebuilt)) {
+			if err := v.Prebuilt[arch].validate(arch); err != nil {
 				return errors.Wrap(err, "version %s", v.Version)
 			}
 		}
 	}
 
+	return l.validateOrder()
+}
+
+// validateOrder holds the lock to newest first, which Latest relies on. It
+// compares the versions that are numbers and dots, such as 1.92.0, and lets
+// every other one pass: there is no one rule for how those sort.
+func (l *Lock) validateOrder() error {
+	var (
+		newer        string
+		newerNumbers []uint64
+	)
+
+	for _, v := range l.Versions {
+		numbers, ok := versionNumbers(v.Version)
+		if !ok {
+			continue
+		}
+
+		if newerNumbers != nil && slices.Compare(numbers, newerNumbers) > 0 {
+			return errors.New("version %s is listed below %s: the newest version goes first", v.Version, newer)
+		}
+
+		newer, newerNumbers = v.Version, numbers
+	}
+
 	return nil
+}
+
+// versionNumbers returns a version such as 1.92.0 as its numbers, and false
+// for one that is more than numbers and dots.
+func versionNumbers(version string) ([]uint64, bool) {
+	var numbers []uint64
+
+	for field := range strings.SplitSeq(version, ".") {
+		number, err := strconv.ParseUint(field, 10, 64)
+		if err != nil {
+			return nil, false
+		}
+
+		numbers = append(numbers, number)
+	}
+
+	return numbers, true
 }
 
 func (a Artifact) validate(arch string) error {
@@ -97,6 +148,15 @@ func (a Artifact) validate(arch string) error {
 	u, err := url.Parse(a.URL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return errors.New("%s url '%s' is not an https url", arch, a.URL)
+	}
+
+	// The error leaves the URL out, since what it holds is a secret.
+	if u.User != nil {
+		return errors.New("%s url must not hold a user or a password", arch)
+	}
+
+	if strings.Trim(u.Path, "/") == "" {
+		return errors.New("%s url '%s' names no file", arch, a.URL)
 	}
 
 	if !rxpSHA256.MatchString(a.SHA256) {

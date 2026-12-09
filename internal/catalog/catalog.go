@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/pkg/errors"
@@ -31,7 +32,10 @@ func NewCatalog(fsys fs.FS) (*Catalog, error) {
 	}
 
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		// A name that starts with a dot or an underscore is not a recipe, as
+		// with Go's packages. The shipped tree is embedded whole, and what an
+		// editor or a tool left in it would otherwise fail the catalog.
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_") {
 			continue
 		}
 
