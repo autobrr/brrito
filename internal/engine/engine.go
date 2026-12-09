@@ -46,6 +46,7 @@ type machine interface {
 	StartUnit(ctx context.Context, name string) error
 	StopUnit(ctx context.Context, name string) error
 	RestartUnit(ctx context.Context, name string) error
+	ResetFailedUnit(ctx context.Context, name string) error
 }
 
 type recipeFinder interface {
