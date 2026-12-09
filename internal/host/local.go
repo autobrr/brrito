@@ -319,10 +319,20 @@ func (l *Local) RemoveAll(name string) error {
 }
 
 // Rename moves oldname to newname in one step, replacing a file or a symlink
-// there. A directory at newname is in the way, even an empty one.
+// there. A directory at newname is in the way, even an empty one. It syncs
+// the directories the two names are in, so that a power loss does not undo
+// the move.
 func (l *Local) Rename(oldname, newname string) error {
 	if err := os.Rename(oldname, newname); err != nil {
 		return errors.Wrap(cause(err), "could not rename: %s to: %s", oldname, newname)
+	}
+
+	dirs := []string{filepath.Dir(newname), filepath.Dir(oldname)}
+
+	for _, dir := range slices.Compact(dirs) {
+		if err := syncDir(dir); err != nil {
+			return errors.Wrap(err, "could not rename: %s to: %s", oldname, newname)
+		}
 	}
 
 	return nil

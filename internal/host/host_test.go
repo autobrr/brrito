@@ -418,6 +418,17 @@ func TestConformance_Rename(t *testing.T) {
 
 		_, err = h.Stat(oldname)
 		assert.ErrorIs(t, err, fs.ErrNotExist)
+
+		// A rename moves between directories as well.
+		dir := filepath.Join(root, "dir")
+		moved := filepath.Join(dir, "moved")
+
+		require.NoError(t, h.Mkdir(dir, 0o755))
+		require.NoError(t, h.Rename(newname, moved))
+
+		data, err = h.ReadFile(moved)
+		require.NoError(t, err)
+		assert.Equal(t, "old", string(data))
 	})
 }
 
