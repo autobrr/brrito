@@ -218,7 +218,7 @@ func TestRepo_Delete(t *testing.T) {
 	assert.ErrorContains(t, r.Delete(Key{Owner: "ze0s", Name: "../autobrr"}), "invalid instance name")
 }
 
-func TestRepo_Delete_KeepsWhatIsNotEmpty(t *testing.T) {
+func TestRepo_Delete_TakesWhatIsLeft(t *testing.T) {
 	f := host.NewFake()
 	r := NewRepo(f, testDir)
 
@@ -227,20 +227,22 @@ func TestRepo_Delete_KeepsWhatIsNotEmpty(t *testing.T) {
 
 	require.NoError(t, r.Store(newTestInstance()))
 	require.NoError(t, r.Store(other))
-	require.NoError(t, f.Symlink("/opt/bale/store/autobrr/1.60.0", "/var/lib/bale/instances/ze0s/autobrr/current"))
+
+	// What a bale leaves when it is killed while it writes the state file.
+	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/autobrr/.state.json.tmp-1", nil, 0o600))
 
 	require.NoError(t, r.Delete(testKey))
 
-	// The `current` link is not the repo's to delete, so the directory stays.
-	names, err := f.ReadDir("/var/lib/bale/instances/ze0s/autobrr")
+	// The owner still has an instance, so the owner's directory stays.
+	names, err := f.ReadDir("/var/lib/bale/instances/ze0s")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"current"}, names)
+	assert.Equal(t, []string{"qui"}, names)
 
 	require.NoError(t, r.Delete(other.Key))
 
-	names, err = f.ReadDir("/var/lib/bale/instances/ze0s")
+	names, err = f.ReadDir("/var/lib/bale/instances")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"autobrr"}, names)
+	assert.Empty(t, names)
 }
 
 func TestRepo_List(t *testing.T) {

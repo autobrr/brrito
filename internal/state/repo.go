@@ -30,6 +30,7 @@ type files interface {
 	MkdirAll(name string, perm fs.FileMode) error
 	ReadDir(name string) ([]string, error)
 	Remove(name string) error
+	RemoveAll(name string) error
 	Lock(name string) (func() error, error)
 }
 
@@ -129,8 +130,9 @@ func (r *Repo) Store(instance *Instance) error {
 	return nil
 }
 
-// Delete forgets an instance. The instance directory goes too once it is
-// empty, and stays while something is still in it.
+// Delete forgets an instance. The state file goes first, which takes the
+// instance off the record, and its directory follows with whatever is left
+// in it.
 func (r *Repo) Delete(key Key) error {
 	if err := key.Validate(); err != nil {
 		return err
@@ -146,15 +148,15 @@ func (r *Repo) Delete(key Key) error {
 		return errors.Wrap(err, "could not delete state of instance: %s", key)
 	}
 
-	// The owner's directory goes with its last instance.
-	for _, empty := range []string{dir, filepath.Dir(dir)} {
-		if err := r.files.Remove(empty); err != nil {
-			if errors.Is(err, syscall.ENOTEMPTY) {
-				break
-			}
+	// A bale that was killed in the middle of a write left a temporary file
+	// here, and nothing would remove it after this.
+	if err := r.files.RemoveAll(dir); err != nil {
+		return errors.Wrap(err, "could not delete directory of instance: %s", key)
+	}
 
-			return errors.Wrap(err, "could not delete directory of instance: %s", key)
-		}
+	// The owner's directory goes with its last instance.
+	if err := r.files.Remove(filepath.Dir(dir)); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
+		return errors.Wrap(err, "could not delete directory of owner: %s", key.Owner)
 	}
 
 	return nil
