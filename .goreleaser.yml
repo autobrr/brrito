@@ -1,0 +1,59 @@
+version: 2
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: bale
+    main: ./cmd/bale
+    binary: bale
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/autobrr/bale/internal/buildinfo.Version={{ .Version }}
+      - -X github.com/autobrr/bale/internal/buildinfo.Commit={{ .Commit }}
+      - -X github.com/autobrr/bale/internal/buildinfo.Date={{ .Date }}
+    # bale manages Debian and Ubuntu hosts, so Linux is the only target.
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: bale-archive
+    ids: [bale]
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- .Version }}_
+      {{- .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^Merge "
+      - '(?i)^(chore|ci|build|docs|test|style|refactor)(\(.+\))?!?:'
+  groups:
+    - title: "New Features"
+      regexp: '^.*feat(\(.+\))?!?:.*$'
+      order: 0
+    - title: "Bug Fixes"
+      regexp: '^.*fix(\(.+\))?!?:.*$'
+      order: 1
+    - title: "Other Changes"
+      order: 999
+
+release:
+  footer: |
+    **Full Changelog**: https://github.com/autobrr/bale/compare/{{ .PreviousTag }}...{{ .Tag }}
