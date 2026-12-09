@@ -25,8 +25,14 @@ func TestFind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, demoKey, key)
 
-	_, err = e.Find("demo2")
-	require.ErrorIs(t, err, state.ErrNotFound)
+	key, err = e.Find("ze0s/demo")
+	require.NoError(t, err)
+	assert.Equal(t, demoKey, key)
+
+	for _, name := range []string{"demo2", "other/demo", "ze0s", "ze0s/"} {
+		_, err = e.Find(name)
+		require.ErrorIs(t, err, state.ErrNotFound, name)
+	}
 }
 
 func TestPlan_NameTaken(t *testing.T) {
@@ -84,6 +90,13 @@ func TestStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, host.UnitActive, status.Active)
 	assert.Equal(t, &Health{URL: "http://127.0.0.1:7474/healthz", Detail: "answered 503"}, status.Health)
+
+	// A redirect is not an answer from the app.
+	f.OnHTTP(func(string) (int, error) { return 302, nil })
+
+	status, err = e.Status(t.Context(), demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, &Health{URL: "http://127.0.0.1:7474/healthz", Detail: "answered 302"}, status.Health)
 
 	require.NoError(t, f.StopUnit(t.Context(), demoUnit))
 	healthy(f)

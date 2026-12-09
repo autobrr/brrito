@@ -33,7 +33,9 @@ type Health struct {
 }
 
 // Find returns the key of the instance with a name. A name is used once on
-// a machine, so it says which owner the instance belongs to.
+// a machine, so it says which owner the instance belongs to. It also takes
+// owner/name, the way bale prints an instance, so what doctor reports can be
+// handed to repair as it is.
 func (e *Engine) Find(name string) (state.Key, error) {
 	keys, err := e.state.List()
 	if err != nil {
@@ -41,7 +43,7 @@ func (e *Engine) Find(name string) (state.Key, error) {
 	}
 
 	n := slices.IndexFunc(keys, func(key state.Key) bool {
-		return key.Name == name
+		return key.Name == name || key.String() == name
 	})
 	if n < 0 {
 		return state.Key{}, errors.Wrap(state.ErrNotFound, "could not find instance: %s", name)

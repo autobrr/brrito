@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,6 +68,39 @@ Inputs:
 
 	_, err := run(t, a, "status", "demo", "--output=yaml")
 	require.EqualError(t, err, "unsupported output 'yaml': must be text or json")
+}
+
+// The status of an app that bale stopped from starting at boot, with more
+// than one input.
+func TestPrinter_Status(t *testing.T) {
+	var out bytes.Buffer
+
+	p, err := newPrinter(&out, outputText)
+	require.NoError(t, err)
+
+	require.NoError(t, p.status(&engine.Status{
+		Instance: state.Instance{
+			Key:     state.Key{Owner: "ze0s", Name: "demo"},
+			Recipe:  "demo",
+			Version: "2.0.0",
+			// No rotation of this order is sorted, so the test fails when the
+			// inputs are printed in the order the map gives them.
+			Inputs: map[string]string{"port": "7474", "host": "127.0.0.1", "user": "ze0s", "peer_port": "51413"},
+		},
+		Unit:   "bale-demo.service",
+		Active: host.UnitInactive,
+	}))
+
+	assert.Equal(t, `Instance: ze0s/demo
+Recipe:   demo
+Version:  2.0.0
+Unit:     bale-demo.service, inactive, disabled
+Inputs:
+  host = 127.0.0.1
+  peer_port = 51413
+  port = 7474
+  user = ze0s
+`, out.String())
 }
 
 func TestList(t *testing.T) {

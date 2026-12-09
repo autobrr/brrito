@@ -1178,6 +1178,34 @@ func TestInstall_UndoFails(t *testing.T) {
 	assert.Equal(t, noInstances(), picture(t, f, testStateDir))
 }
 
+// Doctor waits for no apply. While one runs, its journal is there and the
+// instance is halfway through a change, so a look would report problems
+// that are not there.
+func TestDoctor_Locked(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	unlock, err := repo.Lock()
+	require.NoError(t, err)
+
+	_, err = e.Doctor(t.Context(), demoKey)
+	require.ErrorIs(t, err, host.ErrLocked)
+	require.ErrorContains(t, err, "could not check instance: ze0s/demo")
+
+	require.NoError(t, unlock())
+
+	plan, err := e.Doctor(t.Context(), demoKey)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes())
+
+	// Doctor lets go of the lock.
+	_, err = e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+}
+
 func TestInstall_Locked(t *testing.T) {
 	e, f, repo := newEngine(t)
 	healthy(f)

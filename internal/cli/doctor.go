@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 
@@ -15,6 +16,8 @@ type doctorJSON struct {
 
 	Health *healthJSON `json:"health_check,omitzero"`
 	OK     bool        `json:"ok"`
+	// Error says why the instance could not be checked.
+	Error string `json:"error,omitzero"`
 }
 
 func CommandDoctor(a *app) *cobra.Command {
@@ -57,6 +60,9 @@ named, and fails when it finds a problem. Repair fixes what doctor reports.`,
 }
 
 // examineAll checks every instance, and fails when one of them has a problem.
+// An instance that cannot be checked, such as one whose recipe this bale no
+// longer has, counts as one with a problem, and the others are still checked.
+// An apply that runs stops the whole check, since it holds every instance.
 func examineAll(ctx context.Context, e engineService, out *printer, keys []state.Key) error {
 	var (
 		reports = make([]doctorJSON, 0, len(keys))
@@ -65,8 +71,12 @@ func examineAll(ctx context.Context, e engineService, out *printer, keys []state
 
 	for _, key := range keys {
 		report, err := examine(ctx, e, out, key)
-		if err != nil {
+		if errors.Is(err, host.ErrLocked) {
 			return err
+		}
+
+		if err != nil {
+			report = unchecked(out, key, err)
 		}
 
 		if !report.OK {
@@ -147,6 +157,18 @@ func examine(ctx context.Context, e engineService, out *printer, key state.Key) 
 	}
 
 	return report, nil
+}
+
+// unchecked reports an instance that could not be checked.
+func unchecked(out *printer, key state.Key, err error) doctorJSON {
+	out.line("%s: could not check, %s", key, err)
+
+	return doctorJSON{
+		Owner: key.Owner,
+		Name:  key.Name,
+		Steps: []stepJSON{},
+		Error: err.Error(),
+	}
 }
 
 // problems writes the steps of a plan as what is wrong on the machine, which

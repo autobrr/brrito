@@ -111,12 +111,14 @@ func (p *printer) event(event engine.Event) {
 	}
 }
 
+// planJSON is a plan. Recipe, version and inputs are left out only in a
+// doctor report for an instance that could not be planned.
 type planJSON struct {
 	Owner   string            `json:"owner"`
 	Name    string            `json:"name"`
-	Recipe  string            `json:"recipe"`
-	Version string            `json:"version"`
-	Inputs  map[string]string `json:"inputs"`
+	Recipe  string            `json:"recipe,omitzero"`
+	Version string            `json:"version,omitzero"`
+	Inputs  map[string]string `json:"inputs,omitzero"`
 	Health  string            `json:"health,omitzero"`
 	Changes bool              `json:"changes"`
 	Steps   []stepJSON        `json:"steps"`

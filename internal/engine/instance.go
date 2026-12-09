@@ -65,7 +65,7 @@ type instance struct {
 func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 	r, err := e.recipes.FindByName(req.Recipe)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not find recipe: %s", req.Recipe)
+		return nil, err //nolint:wrapcheck // The catalog's error names the recipe, and a wrap would say it twice.
 	}
 
 	if r.Source.Prebuilt == nil {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
@@ -172,6 +173,19 @@ func TestInstall_Fails(t *testing.T) {
 	require.Error(t, err)
 
 	assert.Equal(t, "NAME  OWNER  RECIPE  VERSION  STATE\n", mustRun(t, a, "list"))
+
+	// As JSON the rollback carries the error, so a program that follows the
+	// stream learns why without reading stderr.
+	out, err = run(t, a, "install", "demo", "--owner=ze0s", "--output=json")
+	require.ErrorIs(t, err, host.ErrUnitFailed)
+
+	events := lines(out)
+	assert.JSONEq(t, `{
+		"type": "rollback",
+		"owner": "ze0s",
+		"name": "demo",
+		"error": "could not apply instance: ze0s/demo: could not apply unit: bale-demo.service: could not start unit: bale-demo.service: unit failed to start"
+	}`, events[len(events)-1])
 }
 
 func TestParseInputs(t *testing.T) {
@@ -254,6 +268,18 @@ func TestCommands_NoEngine(t *testing.T) {
 
 	// A command that needs none runs as anyone.
 	assert.Contains(t, mustRun(t, a, "version"), "Version:")
+}
+
+// bale refuses to build its engine for anyone but root, before it reads or
+// writes anything.
+func TestNewEngine_NotRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the tests run as root")
+	}
+
+	e, err := newEngine()
+	require.EqualError(t, err, "bale manages system services and has to run as root, so run it with sudo")
+	assert.Nil(t, e)
 }
 
 func TestCommands_NotInstalled(t *testing.T) {
