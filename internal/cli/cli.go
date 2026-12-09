@@ -15,9 +15,7 @@ Seedbox app installer for Debian and Ubuntu.
 `
 
 func Execute() error {
-	// A signal cancels the command, and an apply that is canceled still
-	// puts back what it changed.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyContext()
 	defer stop()
 
 	return newRootCommand(newApp()).ExecuteContext(ctx)
@@ -43,4 +41,40 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandVersion())
 
 	return command
+}
+
+// notifyContext returns the context every command runs under. The first
+// interrupt, terminate or hangup cancels it, and an apply that is canceled
+// puts back what it changed. A hangup is what a closed SSH session sends,
+// and by default it would end bale in the middle of an apply.
+//
+// After the first signal every signal acts as it does by default again, so
+// a second Ctrl-C ends bale at once, undo or not. The journal lets the next
+// apply of the instance pick up from there.
+//
+// SIGPIPE is caught and dropped. A write to stdout after its reader went
+// away, as with bale piped into head, then fails that one write, where by
+// default it would end bale too.
+func notifyContext() (context.Context, context.CancelFunc) {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+
+	go func() {
+		select {
+		case <-signals:
+			// The defaults come back before the cancel. The other way round, a
+			// second signal could reach this channel after the cancel and be
+			// lost.
+			signal.Stop(signals)
+			cancel()
+		case <-ctx.Done():
+			signal.Stop(signals)
+		}
+	}()
+
+	return ctx, cancel
 }
