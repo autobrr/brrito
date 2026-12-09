@@ -118,7 +118,8 @@ func TestPlan_UnitText(t *testing.T) {
 	require.NoError(t, err)
 
 	// The description holds a percent sign, which systemd would read as the
-	// start of a specifier if it were not doubled.
+	// start of a specifier if it were not doubled. The environment goes in
+	// name order, each variable quoted as one value.
 	assert.Equal(t, `# Written by bale. A change made here is undone by the next apply.
 [Unit]
 Description=A demo app, 100%% made up (demo)
@@ -128,6 +129,8 @@ Wants=network-online.target
 [Service]
 Type=exec
 User=ze0s
+Environment="DEMO_BANNER=say \"hi\" to C:\\demo, 100%% of the time"
+Environment="DEMO_HOST=127.0.0.1"
 ExecStart=/var/lib/bale/instances/ze0s/demo/current/bin/demo --config=/home/ze0s/.config/demo --port=7474
 Restart=on-failure
 RestartSec=5
@@ -135,6 +138,41 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 `, text)
+}
+
+// An input is text from whoever runs bale, and it lands in a file systemd
+// reads as root. Nothing in it may end its value or start a setting.
+func TestPlan_UnitText_InputStaysOneValue(t *testing.T) {
+	e, _, _ := newEngine(t)
+
+	i, err := e.resolve(t.Context(), Request{
+		Recipe: "demo",
+		Owner:  "ze0s",
+		Inputs: map[string]string{"host": "0.0.0.0\" EVIL=1\nExecStartPre=/bin/evil %h \\"},
+	})
+	require.NoError(t, err)
+
+	text, err := i.unitText()
+	require.NoError(t, err)
+
+	assert.Contains(t, text, `
+Environment="DEMO_HOST=0.0.0.0\" EVIL=1 ExecStartPre=/bin/evil %%h \\"
+ExecStart=`)
+}
+
+// A recipe without an environment gets the unit it always got.
+func TestPlan_UnitText_NoEnvironment(t *testing.T) {
+	e, _, _ := newEngine(t)
+
+	i, err := e.resolve(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	i.recipe.Service.Env = nil
+
+	text, err := i.unitText()
+	require.NoError(t, err)
+	assert.Contains(t, text, "\nUser=ze0s\nExecStart=/var/lib/bale/")
+	assert.NotContains(t, text, "Environment")
 }
 
 func TestPlan_SecondInstance(t *testing.T) {

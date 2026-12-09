@@ -66,6 +66,10 @@ mode     = "managed"
 [service]
 exec = "{{bin}}/demo --config={{config_dir}} --port={{inputs.port}}"
 
+[service.env]
+DEMO_HOST   = "{{inputs.host}}"
+DEMO_BANNER = 'say "hi" to C:\demo, 100% of the time'
+
 [health]
 http = "/healthz"
 port = "{{inputs.port}}"
