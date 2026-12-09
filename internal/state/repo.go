@@ -54,8 +54,8 @@ func (r *Repo) InstanceDir(key Key) string {
 	return filepath.Join(r.dir, instancesDir, key.Owner, key.Name)
 }
 
-// Lock takes the one lock that makes applies wait their turn. It does not
-// wait itself: while another bale holds the lock it fails at once.
+// Lock takes the one lock that keeps two applies from running at the same
+// time. It does not wait: while another bale holds the lock it fails at once.
 func (r *Repo) Lock() (func() error, error) {
 	if err := r.files.MkdirAll(r.dir, dirMode); err != nil {
 		return nil, errors.Wrap(err, "could not create state directory")
@@ -85,21 +85,43 @@ func (r *Repo) FindByKey(key Key) (*Instance, error) {
 		return nil, errors.Wrap(err, "could not read state of instance: %s", key)
 	}
 
+	// The schema number is read on its own first. A newer bale may give the
+	// other fields another shape, and decoding them would then report its
+	// file as broken instead of as newer.
+	var header struct {
+		Schema int `json:"schema"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return nil, errors.Wrap(err, "could not parse state of instance: %s", key)
+	}
+
+	if header.Schema < 1 {
+		return nil, errors.New("could not read state of instance %s: no schema version", key)
+	}
+
+	if header.Schema > SchemaVersion {
+		return nil, errors.New("could not read state of instance %s: schema %d is newer than this bale, which reads up to %d", key, header.Schema, SchemaVersion)
+	}
+
 	var instance Instance
 	if err := json.Unmarshal(data, &instance); err != nil {
 		return nil, errors.Wrap(err, "could not parse state of instance: %s", key)
 	}
 
-	if instance.Schema < 1 {
-		return nil, errors.New("could not read state of instance %s: no schema version", key)
-	}
-
-	if instance.Schema > SchemaVersion {
-		return nil, errors.New("could not read state of instance %s: schema %d is newer than this bale, which reads up to %d", key, instance.Schema, SchemaVersion)
-	}
-
 	if instance.Key != key {
 		return nil, errors.New("could not read state of instance %s: the file belongs to instance %s", key, instance.Key)
+	}
+
+	// Attrs come back as they went in, without the indentation of the file,
+	// so that a caller can compare them with what a resource hands out.
+	for n := range instance.Resources {
+		if len(instance.Resources[n].Attrs) == 0 {
+			continue
+		}
+
+		if err := instance.Resources[n].Attrs.Compact(); err != nil {
+			return nil, errors.Wrap(err, "could not parse state of instance: %s", key)
+		}
 	}
 
 	return &instance, nil
@@ -107,6 +129,8 @@ func (r *Repo) FindByKey(key Key) (*Instance, error) {
 
 // Store writes the state of an instance, replacing what was recorded before.
 func (r *Repo) Store(instance *Instance) error {
+	// This is the key's check, which the instance has through its embedded
+	// key. The key is the one part that becomes a path.
 	if err := instance.Validate(); err != nil {
 		return err
 	}
@@ -164,6 +188,11 @@ func (r *Repo) Delete(key Key) error {
 
 // List returns the key of every instance with recorded state, sorted by
 // owner and then by name.
+//
+// It takes no lock, so a remove can take an entry away while it reads. It
+// skips such an entry, and what Store never made: a stray file, or a
+// directory with a name no key has. One of those would otherwise stop every
+// command that starts from the list.
 func (r *Repo) List() ([]Key, error) {
 	root := filepath.Join(r.dir, instancesDir)
 
@@ -181,25 +210,52 @@ func (r *Repo) List() ([]Key, error) {
 	for _, owner := range owners {
 		names, err := r.files.ReadDir(filepath.Join(root, owner))
 		if err != nil {
+			if notThere(err) {
+				continue
+			}
+
 			return nil, errors.Wrap(err, "could not list instances of owner: %s", owner)
 		}
 
 		for _, name := range names {
 			key := Key{Owner: owner, Name: name}
 
-			// A directory without a state file is an instance that was never
-			// stored, or one whose removal did not finish.
-			if _, err := r.files.Stat(filepath.Join(r.InstanceDir(key), stateFile)); err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					continue
-				}
-
-				return nil, errors.Wrap(err, "could not list instance: %s", key)
+			ok, err := r.isInstance(key)
+			if err != nil {
+				return nil, err
 			}
 
-			keys = append(keys, key)
+			if ok {
+				keys = append(keys, key)
+			}
 		}
 	}
 
 	return keys, nil
+}
+
+// isInstance reports whether a directory below instances is one of an
+// instance: its names make a key and it holds a state file.
+func (r *Repo) isInstance(key Key) (bool, error) {
+	if key.Validate() != nil {
+		return false, nil
+	}
+
+	// A directory without a state file is an instance that was never
+	// stored, or one whose removal did not finish.
+	if _, err := r.files.Stat(filepath.Join(r.InstanceDir(key), stateFile)); err != nil {
+		if notThere(err) {
+			return false, nil
+		}
+
+		return false, errors.Wrap(err, "could not list instance: %s", key)
+	}
+
+	return true, nil
+}
+
+// notThere reports an error for a path that is gone, or that runs through
+// something that is not a directory.
+func notThere(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }

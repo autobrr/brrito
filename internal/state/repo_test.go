@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/json/jsontext"
 	"io/fs"
+	"syscall"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
@@ -28,6 +29,47 @@ func newTestInstance() *Instance {
 			{Kind: "file", ID: "/home/ze0s/.config/autobrr/config.toml", Attrs: jsontext.Value(`{"mode":"seed","sha256":"abc"}`)},
 		},
 	}
+}
+
+// faultyFiles fails every call on one path with one error, the way a disk
+// that goes bad does, or a remove that runs at the same time.
+type faultyFiles struct {
+	*host.Fake
+
+	path string
+	err  error
+}
+
+func (f faultyFiles) Stat(name string) (host.FileInfo, error) {
+	if name == f.path {
+		return host.FileInfo{}, f.err
+	}
+
+	return f.Fake.Stat(name)
+}
+
+func (f faultyFiles) ReadDir(name string) ([]string, error) {
+	if name == f.path {
+		return nil, f.err
+	}
+
+	return f.Fake.ReadDir(name)
+}
+
+func (f faultyFiles) Remove(name string) error {
+	if name == f.path {
+		return f.err
+	}
+
+	return f.Fake.Remove(name)
+}
+
+func (f faultyFiles) RemoveAll(name string) error {
+	if name == f.path {
+		return f.err
+	}
+
+	return f.Fake.RemoveAll(name)
 }
 
 func TestRepo_Store(t *testing.T) {
@@ -115,7 +157,48 @@ func TestRepo_FindByKey(t *testing.T) {
 	require.Len(t, got.Resources, 2)
 	assert.Equal(t, Resource{Kind: "dir", ID: "/home/ze0s/.config/autobrr"}, got.Resources[0])
 	assert.Equal(t, "file", got.Resources[1].Kind)
-	assert.JSONEq(t, `{"mode":"seed","sha256":"abc"}`, string(got.Resources[1].Attrs))
+	// Attrs come back byte for byte, though the file indents them.
+	assert.Equal(t, want.Resources[1].Attrs, got.Resources[1].Attrs)
+}
+
+// What a kind hands out is what it gets back. An empty object is still an
+// object, and only attrs that were never set read back as none.
+func TestRepo_FindByKey_Attrs(t *testing.T) {
+	tests := []struct {
+		name  string
+		attrs jsontext.Value
+	}{
+		{
+			name: "none",
+		},
+		{
+			name:  "object",
+			attrs: jsontext.Value(`{"mode":"seed","sha256":"abc"}`),
+		},
+		{
+			name:  "empty_object",
+			attrs: jsontext.Value(`{}`),
+		},
+		{
+			name:  "nested",
+			attrs: jsontext.Value(`{"paths":["/a b","/c"],"owner":{"uid":1000}}`),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := host.NewFake()
+			r := NewRepo(f, testDir)
+
+			instance := newTestInstance()
+			instance.Resources = []Resource{{Kind: "file", ID: "/etc/autobrr", Attrs: tt.attrs}}
+			require.NoError(t, r.Store(instance))
+
+			got, err := r.FindByKey(testKey)
+			require.NoError(t, err)
+			require.Len(t, got.Resources, 1)
+			assert.Equal(t, tt.attrs, got.Resources[0].Attrs)
+		})
+	}
 }
 
 func TestRepo_FindByKey_Errors(t *testing.T) {
@@ -158,6 +241,14 @@ func TestRepo_FindByKey_Errors(t *testing.T) {
 			wantErr: "schema 2 is newer than this bale, which reads up to 1",
 		},
 		{
+			// A newer bale gave a field another shape. That is still a
+			// newer file, not a broken one.
+			name:    "newer_schema_other_shape",
+			key:     testKey,
+			content: `{"schema":2,"owner":"ze0s","name":"autobrr","inputs":{"port":7474}}`,
+			wantErr: "schema 2 is newer than this bale, which reads up to 1",
+		},
+		{
 			name:    "other_instance",
 			key:     testKey,
 			content: `{"schema":1,"owner":"ze0s","name":"qui"}`,
@@ -197,6 +288,21 @@ func TestRepo_FindByKey_UnknownField(t *testing.T) {
 	got, err := r.FindByKey(testKey)
 	require.NoError(t, err)
 	assert.Equal(t, testKey, got.Key)
+}
+
+// An instance that cannot be read is not a missing one. A caller that took it
+// for missing would install over it.
+func TestRepo_FindByKey_Unreadable(t *testing.T) {
+	f := host.NewFake()
+	r := NewRepo(f, testDir)
+
+	// A directory where the state file belongs fails the read.
+	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/autobrr/state.json", 0o755))
+
+	got, err := r.FindByKey(testKey)
+	assert.Nil(t, got)
+	require.ErrorContains(t, err, "could not read state of instance: ze0s/autobrr")
+	assert.NotErrorIs(t, err, ErrNotFound)
 }
 
 func TestRepo_Delete(t *testing.T) {
@@ -245,6 +351,43 @@ func TestRepo_Delete_TakesWhatIsLeft(t *testing.T) {
 	assert.Empty(t, names)
 }
 
+func TestRepo_Delete_Faults(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		wantErr string
+	}{
+		{
+			name:    "state_file",
+			path:    "/var/lib/bale/instances/ze0s/autobrr/state.json",
+			wantErr: "could not delete state of instance: ze0s/autobrr",
+		},
+		{
+			name:    "instance_directory",
+			path:    "/var/lib/bale/instances/ze0s/autobrr",
+			wantErr: "could not delete directory of instance: ze0s/autobrr",
+		},
+		{
+			name:    "owner_directory",
+			path:    "/var/lib/bale/instances/ze0s",
+			wantErr: "could not delete directory of owner: ze0s",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := host.NewFake()
+			require.NoError(t, NewRepo(f, testDir).Store(newTestInstance()))
+
+			r := NewRepo(faultyFiles{Fake: f, path: tt.path, err: syscall.EIO}, testDir)
+
+			err := r.Delete(testKey)
+			require.ErrorContains(t, err, tt.wantErr)
+			require.ErrorIs(t, err, syscall.EIO)
+			assert.NotErrorIs(t, err, ErrNotFound)
+		})
+	}
+}
+
 func TestRepo_List(t *testing.T) {
 	f := host.NewFake()
 	r := NewRepo(f, testDir)
@@ -262,8 +405,14 @@ func TestRepo_List(t *testing.T) {
 		require.NoError(t, r.Store(&Instance{Key: key, Recipe: key.Name}))
 	}
 
-	// A directory without a state file is not an instance.
+	// None of these is an instance: a directory without a state file, a file
+	// where an owner or an instance would be, and a directory that holds a
+	// state file under a name no key has.
 	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/half-removed", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/bale/instances/README", nil, 0o600))
+	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/notes", nil, 0o600))
+	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/autobrr.bak", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/autobrr.bak/state.json", []byte(`{"schema":1,"owner":"ze0s","name":"autobrr"}`), 0o600))
 
 	keys, err = r.List()
 	require.NoError(t, err)
@@ -272,6 +421,81 @@ func TestRepo_List(t *testing.T) {
 		{Owner: "ze0s", Name: "autobrr"},
 		{Owner: "ze0s", Name: "qui"},
 	}, keys)
+}
+
+// List takes no lock. What a remove takes away while it reads is skipped, and
+// what cannot be read is an error: an instance that is left out reads as one
+// that is not there.
+func TestRepo_List_Faults(t *testing.T) {
+	const (
+		instances = "/var/lib/bale/instances"
+		owner     = instances + "/ze0s"
+		statePath = owner + "/autobrr/state.json"
+	)
+
+	sonarr := Key{Owner: "alice", Name: "sonarr"}
+	qui := Key{Owner: "ze0s", Name: "qui"}
+
+	tests := []struct {
+		name    string
+		path    string
+		err     error
+		want    []Key
+		wantErr string
+	}{
+		{
+			name: "owner_removed_meanwhile",
+			path: owner,
+			err:  fs.ErrNotExist,
+			want: []Key{sonarr},
+		},
+		{
+			name: "instance_removed_meanwhile",
+			path: statePath,
+			err:  fs.ErrNotExist,
+			want: []Key{sonarr, qui},
+		},
+		{
+			name:    "instances_unreadable",
+			path:    instances,
+			err:     syscall.EIO,
+			wantErr: "could not list instances",
+		},
+		{
+			name:    "owner_unreadable",
+			path:    owner,
+			err:     syscall.EIO,
+			wantErr: "could not list instances of owner: ze0s",
+		},
+		{
+			name:    "instance_unreadable",
+			path:    statePath,
+			err:     syscall.EIO,
+			wantErr: "could not list instance: ze0s/autobrr",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := host.NewFake()
+
+			for _, key := range []Key{testKey, qui, sonarr} {
+				require.NoError(t, NewRepo(f, testDir).Store(&Instance{Key: key, Recipe: key.Name}))
+			}
+
+			r := NewRepo(faultyFiles{Fake: f, path: tt.path, err: tt.err}, testDir)
+
+			keys, err := r.List()
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.ErrorIs(t, err, tt.err)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, keys)
+		})
+	}
 }
 
 func TestRepo_Lock(t *testing.T) {

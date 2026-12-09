@@ -62,7 +62,9 @@ type Instance struct {
 // identify it, and Attrs belongs to the kind: what is needed to notice drift
 // and to delete the resource without the recipe.
 type Resource struct {
-	Kind  string         `json:"kind"`
-	ID    string         `json:"id"`
-	Attrs jsontext.Value `json:"attrs,omitempty"`
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	// Attrs is left out only when there is none. With omitempty a kind's
+	// `{}` would be dropped too, and read back as no attrs at all.
+	Attrs jsontext.Value `json:"attrs,omitzero"`
 }
