@@ -1,0 +1,27 @@
+# AI agents - local tool state/config; shared guidance belongs in AGENTS.md
+.agents
+.claude/
+CLAUDE.local.md
+.cursor/
+.windsurf/
+.gemini/
+.codex/
+.aider*
+.cline*
+.roo/
+.opencode/
+.continue/
+
+# IDE
+*.idea
+.vscode
+
+# Build output
+/bin/
+/dist/
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
