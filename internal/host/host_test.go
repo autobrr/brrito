@@ -31,6 +31,7 @@ type machine interface {
 	Symlink(target, name string) error
 	Readlink(name string) (string, error)
 	ReadDir(name string) ([]string, error)
+	Lock(name string) (func() error, error)
 	Run(ctx context.Context, cmd Command) (Result, error)
 	LookupUser(name string) (User, error)
 }
@@ -445,5 +446,43 @@ func TestConformance_ReadDir(t *testing.T) {
 
 		_, err = h.ReadDir(filepath.Join(root, "b"))
 		assert.ErrorIs(t, err, syscall.ENOTDIR)
+	})
+}
+
+func TestConformance_Lock(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, root string) {
+		name := filepath.Join(root, "lock")
+
+		unlock, err := h.Lock(name)
+		require.NoError(t, err)
+
+		// The lock file is created and stays, held or not.
+		info, err := h.Stat(name)
+		require.NoError(t, err)
+		assert.Equal(t, fs.FileMode(0o600), info.Mode)
+
+		_, err = h.Lock(name)
+		assert.ErrorIs(t, err, ErrLocked)
+		assert.ErrorContains(t, err, "held by pid")
+
+		require.NoError(t, unlock())
+
+		second, err := h.Lock(name)
+		require.NoError(t, err)
+
+		// The first holder gave its lock back, so a second call has nothing
+		// to give, and the lock of who came after stays.
+		require.ErrorIs(t, unlock(), fs.ErrClosed)
+
+		_, err = h.Lock(name)
+		require.ErrorIs(t, err, ErrLocked)
+
+		require.NoError(t, second())
+
+		_, err = h.Lock(filepath.Join(root, "missing", "lock"))
+		require.ErrorIs(t, err, fs.ErrNotExist)
+
+		_, err = h.Lock(root)
+		assert.ErrorIs(t, err, syscall.EISDIR)
 	})
 }

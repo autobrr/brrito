@@ -20,6 +20,9 @@ import (
 // ErrUserNotFound reports a user name the host does not know.
 var ErrUserNotFound = errors.Sentinel("user not found")
 
+// ErrLocked reports a lock that another holder has.
+var ErrLocked = errors.Sentinel("locked")
+
 var errRelative = errors.Sentinel("path is not absolute")
 
 // FileInfo describes a file, a directory or a symlink.
