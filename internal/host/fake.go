@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"maps"
 	"path"
@@ -193,6 +194,20 @@ func (f *Fake) existing(name string, follow bool) (found, error) {
 	return at, nil
 }
 
+// vacant is lookup for calls that need nothing to be there.
+func (f *Fake) vacant(name string) (found, error) {
+	at, err := f.lookup(name, false)
+	if err != nil {
+		return found{}, err
+	}
+
+	if at.node != nil {
+		return found{}, syscall.EEXIST
+	}
+
+	return at, nil
+}
+
 func (f *Fake) Stat(name string) (FileInfo, error) {
 	f.m.Lock()
 	defer f.m.Unlock()
@@ -233,6 +248,24 @@ func (f *Fake) ReadFile(name string) ([]byte, error) {
 	return bytes.Clone(at.node.data), nil
 }
 
+func (f *Fake) Open(name string) (io.ReadCloser, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, true)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not open file: %s", name)
+	}
+
+	if at.node.isDir() {
+		return nil, errors.Wrap(syscall.EISDIR, "could not open file: %s", name)
+	}
+
+	// A write puts a new node in place and never changes data, so the stream
+	// keeps what the file held when it was opened.
+	return io.NopCloser(bytes.NewReader(at.node.data)), nil
+}
+
 func (f *Fake) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	f.m.Lock()
 	defer f.m.Unlock()
@@ -250,6 +283,51 @@ func (f *Fake) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	at.dir.children[at.base] = &node{
 		mode: perm.Perm(),
 		data: bytes.Clone(data),
+	}
+
+	return nil
+}
+
+func (f *Fake) CreateFile(name string, r io.Reader, perm fs.FileMode) error {
+	// Local opens the file before it reads r, so something in the way is
+	// reported even when r would fail.
+	f.m.Lock()
+	_, err := f.vacant(name)
+	f.m.Unlock()
+
+	if err != nil {
+		return errors.Wrap(err, "could not create file: %s", name)
+	}
+
+	// r is read without the lock, in case it reads from this Fake.
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return errors.Wrap(err, "could not create file: %s", name)
+	}
+
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.vacant(name)
+	if err != nil {
+		return errors.Wrap(err, "could not create file: %s", name)
+	}
+
+	at.dir.children[at.base] = &node{
+		mode: perm.Perm(),
+		data: data,
+	}
+
+	return nil
+}
+
+// Sync has nothing to flush. It fails where Local does, on a missing name.
+func (f *Fake) Sync(name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if _, err := f.existing(name, true); err != nil {
+		return errors.Wrap(err, "could not sync: %s", name)
 	}
 
 	return nil
