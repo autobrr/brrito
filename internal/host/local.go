@@ -203,19 +203,31 @@ func (l *Local) Chown(name string, uid, gid int) error {
 	return nil
 }
 
-// Remove deletes a file, a symlink or an empty directory.
+// Remove deletes a file, a symlink or an empty directory. It syncs the
+// directory the name was in, so that what was removed does not come back
+// after a power loss.
 func (l *Local) Remove(name string) error {
 	if err := os.Remove(name); err != nil {
 		return errors.Wrap(cause(err), "could not remove: %s", name)
 	}
 
+	if err := syncDir(filepath.Dir(name)); err != nil {
+		return errors.Wrap(err, "could not remove: %s", name)
+	}
+
 	return nil
 }
 
-// RemoveAll deletes name and everything below it. A missing name is not an error.
+// RemoveAll deletes name and everything below it, and syncs the directory
+// the name was in. A missing name is not an error.
 func (l *Local) RemoveAll(name string) error {
 	if err := os.RemoveAll(name); err != nil {
 		return errors.Wrap(cause(err), "could not remove: %s", name)
+	}
+
+	// A parent that is missing means there was nothing to remove.
+	if err := syncDir(filepath.Dir(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "could not remove: %s", name)
 	}
 
 	return nil
@@ -306,6 +318,10 @@ func (l *Local) Run(ctx context.Context, cmd Command) (Result, error) {
 // another holder has the lock it fails with an error that matches ErrLocked
 // and names the holder's pid.
 //
+// The holder writes its pid once it has the lock, and clears it when it gives
+// the lock back. Between taking the lock and writing, the error says unknown,
+// or names an earlier holder that was killed before it could clear its pid.
+//
 // The kernel drops the lock when the holder dies, so a killed bale never
 // leaves a stale one. The file itself stays.
 func (l *Local) Lock(name string) (func() error, error) {
@@ -325,14 +341,12 @@ func (l *Local) Lock(name string) (func() error, error) {
 		return nil, errors.Wrap(err, "could not take lock: %s", name)
 	}
 
-	// The pid is only there to name the holder in someone else's error.
-	if err := writeLockHolder(file); err != nil {
-		_ = file.Close()
-
-		return nil, errors.Wrap(err, "could not take lock: %s", name)
-	}
+	writeLockHolder(file)
 
 	return func() error {
+		// Best effort, like writing it.
+		_ = file.Truncate(0)
+
 		// Closing the descriptor gives the lock back.
 		if err := file.Close(); err != nil {
 			return errors.Wrap(cause(err), "could not release lock: %s", name)
@@ -342,27 +356,30 @@ func (l *Local) Lock(name string) (func() error, error) {
 	}, nil
 }
 
+// readLockHolder returns the pid in a lock file, or unknown when the file
+// holds none.
 func readLockHolder(file *os.File) string {
 	data := make([]byte, 20)
 
-	n, err := file.ReadAt(data, 0)
-	if n == 0 && err != nil {
+	n, _ := file.ReadAt(data, 0)
+
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data[:n])))
+	if err != nil {
 		return "unknown"
 	}
 
-	return strings.TrimSpace(string(data[:n]))
+	return strconv.Itoa(pid)
 }
 
-func writeLockHolder(file *os.File) error {
+// writeLockHolder leaves the pid in the lock file. The pid is only there to
+// name the holder in someone else's error, so a write that fails does not
+// cost the lock, which is held by then.
+func writeLockHolder(file *os.File) {
 	if err := file.Truncate(0); err != nil {
-		return errors.Wrap(cause(err), "could not truncate lock")
+		return
 	}
 
-	if _, err := file.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0); err != nil {
-		return errors.Wrap(cause(err), "could not write pid to lock")
-	}
-
-	return nil
+	_, _ = file.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
 }
 
 func (l *Local) LookupUser(name string) (User, error) {

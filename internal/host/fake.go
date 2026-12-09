@@ -539,11 +539,18 @@ func (f *Fake) Lock(name string) (func() error, error) {
 
 	f.locks[at.node] = struct{}{}
 	file := at.node
+	released := false
 
 	return func() error {
 		f.m.Lock()
 		defer f.m.Unlock()
 
+		// A second call must not free the lock for whoever holds it by now.
+		if released {
+			return errors.Wrap(fs.ErrClosed, "could not release lock: %s", name)
+		}
+
+		released = true
 		delete(f.locks, file)
 
 		return nil

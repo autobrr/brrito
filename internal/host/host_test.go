@@ -467,14 +467,22 @@ func TestConformance_Lock(t *testing.T) {
 
 		require.NoError(t, unlock())
 
-		unlock, err = h.Lock(name)
+		second, err := h.Lock(name)
 		require.NoError(t, err)
-		require.NoError(t, unlock())
+
+		// The first holder gave its lock back, so a second call has nothing
+		// to give, and the lock of who came after stays.
+		require.ErrorIs(t, unlock(), fs.ErrClosed)
+
+		_, err = h.Lock(name)
+		require.ErrorIs(t, err, ErrLocked)
+
+		require.NoError(t, second())
 
 		_, err = h.Lock(filepath.Join(root, "missing", "lock"))
-		assert.ErrorIs(t, err, fs.ErrNotExist)
+		require.ErrorIs(t, err, fs.ErrNotExist)
 
 		_, err = h.Lock(root)
-		assert.Error(t, err)
+		assert.ErrorIs(t, err, syscall.EISDIR)
 	})
 }

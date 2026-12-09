@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/autobrr/bale/pkg/errors"
@@ -107,13 +108,39 @@ func TestLocal_LookupUser(t *testing.T) {
 func TestLocal_Lock_NamesHolder(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "lock")
 
+	// A holder that was killed left its pid, and it is longer than this one's.
+	require.NoError(t, os.WriteFile(name, []byte("12345678901234\n"), 0o600))
+
 	l := NewLocal()
 
 	unlock, err := l.Lock(name)
 	require.NoError(t, err)
 
 	_, err = l.Lock(name)
-	assert.ErrorContains(t, err, "held by pid: "+strconv.Itoa(os.Getpid()))
+	require.ErrorIs(t, err, ErrLocked)
+	assert.ErrorContains(t, err, "held by pid: "+strconv.Itoa(os.Getpid())+":")
 
 	require.NoError(t, unlock())
+
+	// The pid goes with the lock.
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Empty(t, data)
+}
+
+// A holder writes its pid after it takes the lock, so a second bale can come
+// in between and finds no pid yet.
+func TestLocal_Lock_HolderUnknown(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "lock")
+
+	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = file.Close() })
+
+	require.NoError(t, syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+
+	_, err = NewLocal().Lock(name)
+	require.ErrorIs(t, err, ErrLocked)
+	assert.ErrorContains(t, err, "held by pid: unknown:")
 }
