@@ -1,0 +1,350 @@
+package resource
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"io/fs"
+	"path/filepath"
+	"strconv"
+
+	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+const (
+	KindUnit = "unit"
+
+	// unitDir holds the units a machine's admin adds, which is what bale is
+	// here. Packages put theirs elsewhere.
+	unitDir = "/etc/systemd/system"
+
+	unitMode fs.FileMode = 0o644
+)
+
+type unitFiles interface {
+	ReadFile(name string) ([]byte, error)
+	WriteFile(name string, data []byte, perm fs.FileMode) error
+	Remove(name string) error
+}
+
+type systemd interface {
+	UnitState(ctx context.Context, name string) (host.UnitState, error)
+	ReloadUnits(ctx context.Context) error
+	EnableUnit(ctx context.Context, name string) error
+	DisableUnit(ctx context.Context, name string) error
+	StartUnit(ctx context.Context, name string) error
+	StopUnit(ctx context.Context, name string) error
+	RestartUnit(ctx context.Context, name string) error
+}
+
+// Unit is the systemd service an instance runs as: its unit file, started at
+// boot and running now.
+type Unit struct {
+	// Name is the unit's full name, such as bale-autobrr.service.
+	Name string `json:"-"`
+	// SHA256 is the hash of the unit file bale writes.
+	SHA256 string `json:"sha256"`
+
+	content []byte
+	// recorded marks a unit built from state, which keeps the hash and not
+	// the content. It can be deleted and restored, and not written.
+	recorded bool
+	files    unitFiles
+	systemd  systemd
+}
+
+func NewUnit(files unitFiles, manager systemd, name string, content []byte) *Unit {
+	sum := sha256.Sum256(content)
+
+	return &Unit{
+		Name:    name,
+		SHA256:  hex.EncodeToString(sum[:]),
+		content: content,
+		files:   files,
+		systemd: manager,
+	}
+}
+
+// LoadUnit builds a unit from what state keeps of it.
+func LoadUnit(files unitFiles, manager systemd, id string, attrs jsontext.Value) (*Unit, error) {
+	u := &Unit{Name: id, recorded: true, files: files, systemd: manager}
+
+	if err := json.Unmarshal(attrs, u); err != nil {
+		return nil, errors.Wrap(err, "could not read unit from state: %s", id)
+	}
+
+	return u, nil
+}
+
+func (u *Unit) Kind() string {
+	return KindUnit
+}
+
+func (u *Unit) ID() string {
+	return u.Name
+}
+
+// Path is where the unit's file is.
+func (u *Unit) Path() string {
+	return filepath.Join(unitDir, u.Name)
+}
+
+func (u *Unit) Attrs() (jsontext.Value, error) {
+	attrs, err := json.Marshal(u)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not encode unit: %s", u.Name)
+	}
+
+	return attrs, nil
+}
+
+func (u *Unit) Diff(ctx context.Context) (Change, error) {
+	data, err := u.files.ReadFile(u.Path())
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return Change{Action: ActionCreate}, nil
+		}
+
+		return Change{}, errors.Wrap(err, "could not check unit: %s", u.Name)
+	}
+
+	var differences []Difference
+
+	sum := sha256.Sum256(data)
+	if have := hex.EncodeToString(sum[:]); have != u.SHA256 {
+		differences = append(differences, Difference{Field: "sha256", Have: have, Want: u.SHA256})
+	}
+
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return Change{}, errors.Wrap(err, "could not check unit: %s", u.Name)
+	}
+
+	if !state.Enabled {
+		differences = append(differences, Difference{Field: "enabled", Have: strconv.FormatBool(state.Enabled), Want: "true"})
+	}
+
+	if state.Active != host.UnitActive {
+		differences = append(differences, Difference{Field: "active", Have: state.Active, Want: host.UnitActive})
+	}
+
+	return update(differences), nil
+}
+
+func (u *Unit) Apply(ctx context.Context) error {
+	if u.recorded {
+		return errors.New("could not write unit %s: state keeps its hash and not its content", u.Name)
+	}
+
+	change, err := u.Diff(ctx)
+	if err != nil {
+		return err
+	}
+
+	if change.Action == ActionNone {
+		return nil
+	}
+
+	wrote, err := u.write(ctx, change)
+	if err != nil {
+		return err
+	}
+
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return errors.Wrap(err, "could not check unit: %s", u.Name)
+	}
+
+	if !state.Enabled {
+		if err := u.systemd.EnableUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not apply unit: %s", u.Name)
+		}
+	}
+
+	return u.run(ctx, state.Active == host.UnitActive && wrote)
+}
+
+// write puts the unit file in place when it is missing or differs, and
+// reports whether it did.
+func (u *Unit) write(ctx context.Context, change Change) (bool, error) {
+	stale := change.Action == ActionCreate
+
+	for _, difference := range change.Differences {
+		if difference.Field == "sha256" {
+			stale = true
+		}
+	}
+
+	if !stale {
+		return false, nil
+	}
+
+	if err := u.files.WriteFile(u.Path(), u.content, unitMode); err != nil {
+		return false, errors.Wrap(err, "could not write unit: %s", u.Name)
+	}
+
+	// Until systemd reads the file again it would start the unit it knew.
+	if err := u.systemd.ReloadUnits(ctx); err != nil {
+		return false, errors.Wrap(err, "could not write unit: %s", u.Name)
+	}
+
+	return true, nil
+}
+
+// run leaves the unit running. A unit that runs what an older file said has
+// to restart, and starting one that runs does nothing.
+func (u *Unit) run(ctx context.Context, restart bool) error {
+	if restart {
+		return u.Restart(ctx)
+	}
+
+	if err := u.systemd.StartUnit(ctx, u.Name); err != nil {
+		return errors.Wrap(err, "could not apply unit: %s", u.Name)
+	}
+
+	return nil
+}
+
+// Restart makes the app pick up what changed around it, such as its config
+// or the artifact it runs.
+func (u *Unit) Restart(ctx context.Context) error {
+	if err := u.systemd.RestartUnit(ctx, u.Name); err != nil {
+		return errors.Wrap(err, "could not restart unit: %s", u.Name)
+	}
+
+	return nil
+}
+
+// Delete stops the unit, takes it out of the boot and removes its file.
+func (u *Unit) Delete(ctx context.Context, _ bool) error {
+	return u.remove(ctx, true)
+}
+
+func (u *Unit) remove(ctx context.Context, stop bool) error {
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return errors.Wrap(err, "could not remove unit: %s", u.Name)
+	}
+
+	if stop && state.Active != host.UnitInactive {
+		if err := u.systemd.StopUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not remove unit: %s", u.Name)
+		}
+	}
+
+	// Disabling reads the unit file, so it comes before the file goes.
+	if state.Enabled {
+		if err := u.systemd.DisableUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not remove unit: %s", u.Name)
+		}
+	}
+
+	if err := u.files.Remove(u.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "could not remove unit: %s", u.Name)
+	}
+
+	if err := u.systemd.ReloadUnits(ctx); err != nil {
+		return errors.Wrap(err, "could not remove unit: %s", u.Name)
+	}
+
+	return nil
+}
+
+type unitSnapshot struct {
+	Exists  bool   `json:"exists"`
+	Content []byte `json:"content,omitempty"`
+	Enabled bool   `json:"enabled,omitzero"`
+	Active  bool   `json:"active,omitzero"`
+}
+
+func (u *Unit) Snapshot(ctx context.Context) (jsontext.Value, error) {
+	var snapshot unitSnapshot
+
+	content, err := u.files.ReadFile(u.Path())
+
+	switch {
+	case err == nil:
+		snapshot.Exists = true
+		snapshot.Content = content
+	case errors.Is(err, fs.ErrNotExist):
+	default:
+		return nil, errors.Wrap(err, "could not keep a copy of unit: %s", u.Name)
+	}
+
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not check unit: %s", u.Name)
+	}
+
+	snapshot.Enabled = state.Enabled
+	snapshot.Active = state.Active == host.UnitActive
+
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not encode snapshot of unit: %s", u.Name)
+	}
+
+	return data, nil
+}
+
+// Restore puts the unit back as Snapshot found it: the file it had, started
+// at boot or not, running or not.
+func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
+	var snapshot unitSnapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return errors.Wrap(err, "could not read snapshot of unit: %s", u.Name)
+	}
+
+	// A unit can run without its file, when the file was deleted under it.
+	// That one keeps running, and every other goes with its file.
+	if !snapshot.Exists {
+		return u.remove(ctx, !snapshot.Active)
+	}
+
+	if err := u.files.WriteFile(u.Path(), snapshot.Content, unitMode); err != nil {
+		return errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	if err := u.systemd.ReloadUnits(ctx); err != nil {
+		return errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	return u.restoreState(ctx, snapshot, state)
+}
+
+func (u *Unit) restoreState(ctx context.Context, snapshot unitSnapshot, state host.UnitState) error {
+	switch {
+	case snapshot.Enabled && !state.Enabled:
+		if err := u.systemd.EnableUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+
+	case !snapshot.Enabled && state.Enabled:
+		if err := u.systemd.DisableUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+	}
+
+	switch {
+	case snapshot.Active:
+		// A restart and not a start, so that the file put back is what runs.
+		if err := u.systemd.RestartUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+
+	case state.Active != host.UnitInactive:
+		if err := u.systemd.StopUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+	}
+
+	return nil
+}

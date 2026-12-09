@@ -1,0 +1,121 @@
+package host
+
+import (
+	"context"
+	"strings"
+
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+// What systemd calls the states a unit rests in. It has more, for a unit on
+// its way from one to another.
+const (
+	UnitActive   = "active"
+	UnitInactive = "inactive"
+	UnitFailed   = "failed"
+)
+
+// ErrUnitNotFound reports a unit systemd has no file for.
+var ErrUnitNotFound = errors.Sentinel("unit not found")
+
+// UnitState is what systemd knows about a unit.
+type UnitState struct {
+	// Exists is false when systemd finds no unit file for the name. A unit
+	// whose file was deleted can still be running.
+	Exists bool
+	// Enabled says the unit starts at boot.
+	Enabled bool
+	// Active is the unit's state in systemd's own word.
+	Active string
+}
+
+// UnitState asks systemd about a unit. A unit that does not exist is an
+// answer and not an error.
+func (l *Local) UnitState(ctx context.Context, name string) (UnitState, error) {
+	// show answers for any name and in the same form on every systemd,
+	// where is-enabled and is-active differ in exit codes and wording.
+	res, err := l.Run(ctx, Command{
+		Name: "systemctl",
+		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState", name},
+	})
+	if err != nil {
+		return UnitState{}, errors.Wrap(err, "could not read state of unit: %s", name)
+	}
+
+	return parseUnitState(res.Stdout), nil
+}
+
+func parseUnitState(output string) UnitState {
+	var state UnitState
+
+	for line := range strings.SplitSeq(output, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+
+		switch key {
+		case "LoadState":
+			state.Exists = value != "not-found"
+		case "UnitFileState":
+			state.Enabled = value == "enabled"
+		case "ActiveState":
+			state.Active = value
+		}
+	}
+
+	return state
+}
+
+// ReloadUnits makes systemd read its unit files again. A unit keeps the
+// definition systemd read last until then, whatever its file says.
+func (l *Local) ReloadUnits(ctx context.Context) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"daemon-reload"}}); err != nil {
+		return errors.Wrap(err, "could not reload units")
+	}
+
+	return nil
+}
+
+// EnableUnit makes the unit start at boot. It does not start it now.
+func (l *Local) EnableUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"enable", name}}); err != nil {
+		return errors.Wrap(err, "could not enable unit: %s", name)
+	}
+
+	return nil
+}
+
+// DisableUnit stops the unit from starting at boot. It does not stop it now.
+func (l *Local) DisableUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"disable", name}}); err != nil {
+		return errors.Wrap(err, "could not disable unit: %s", name)
+	}
+
+	return nil
+}
+
+// StartUnit starts the unit and does nothing to one that runs.
+func (l *Local) StartUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"start", name}}); err != nil {
+		return errors.Wrap(err, "could not start unit: %s", name)
+	}
+
+	return nil
+}
+
+// StopUnit stops the unit. Stopping one that does not run is not an error.
+func (l *Local) StopUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"stop", name}}); err != nil {
+		return errors.Wrap(err, "could not stop unit: %s", name)
+	}
+
+	return nil
+}
+
+// RestartUnit stops the unit if it runs and starts it, with the definition
+// systemd read last.
+func (l *Local) RestartUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"restart", name}}); err != nil {
+		return errors.Wrap(err, "could not restart unit: %s", name)
+	}
+
+	return nil
+}
