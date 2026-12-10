@@ -23,7 +23,7 @@ jobs:
   # as the compile check. vet is covered by golangci-lint (govet).
   test:
     name: test
-    runs-on: ubuntu-24.04
+    runs-on: monkci-ubuntu-24.04-2
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +37,7 @@ jobs:
 
   golangci-lint:
     name: golangci-lint
-    runs-on: ubuntu-24.04
+    runs-on: monkci-ubuntu-24.04-2
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,7 +56,7 @@ jobs:
   # gitleaks/gitleaks-action needs a paid license on org repos.
   secret-scan:
     name: secret scan
-    runs-on: ubuntu-24.04
+    runs-on: monkci-ubuntu-24.04-2
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,7 +77,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    runs-on: ubuntu-24.04
+    runs-on: monkci-ubuntu-24.04-2
     timeout-minutes: 10
     env:
       GOVULNCHECK_VERSION: v1.9.0
@@ -97,7 +97,7 @@ jobs:
   # without publishing anything.
   build:
     name: build
-    runs-on: ubuntu-24.04
+    runs-on: monkci-ubuntu-24.04-2
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,7 +125,9 @@ jobs:
   # one VM job keeps that path working for tests that need a kernel of their own.
   e2e:
     name: e2e (${{ matrix.name }})
-    runs-on: ubuntu-24.04
+    # A VM needs /dev/kvm on the runner. Monk CI's runners have none, and
+    # Blacksmith's support nested virtualization.
+    runs-on: ${{ matrix.vm && 'blacksmith-2vcpu-ubuntu-2404' || 'monkci-ubuntu-24.04-2' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -151,6 +153,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: load vhost_vsock
+        if: matrix.vm
+        # Incus asks modprobe for vhost_vsock before it creates a VM, once,
+        # when its daemon starts. The Blacksmith runner has the module built
+        # into a kernel that comes without /lib/modules, so modprobe calls it
+        # missing. A modules.builtin that lists it makes modprobe say what is
+        # true. On a runner with a stock kernel the first modprobe succeeds.
+        run: |
+          if ! sudo modprobe vhost_vsock && [ -e /dev/vhost-vsock ]; then
+            dir="/lib/modules/$(uname -r)"
+            sudo mkdir -p "$dir"
+            echo kernel/drivers/vhost/vhost_vsock.ko | sudo tee -a "$dir/modules.builtin"
+            sudo depmod
+          fi
+          sudo modprobe vhost_vsock
       - name: install incus
         env:
           # Incus looks for QEMU once, when its daemon starts, so a VM job
