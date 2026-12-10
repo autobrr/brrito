@@ -56,11 +56,13 @@ type Recipe struct {
 	// Secrets are values bale generates at the first install and keeps for
 	// root alone, such as the password of the app's web UI.
 	Secrets map[string]Secret `toml:"secrets"`
-	Source  Source            `toml:"source"`
-	Dirs    []Dir             `toml:"dir"`
-	Files   []File            `toml:"file"`
-	Service *Service          `toml:"service"`
-	Health  *Health           `toml:"health"`
+	// Apt lists the packages from the distro's repos that the app needs.
+	Apt     *Apt     `toml:"apt"`
+	Source  Source   `toml:"source"`
+	Dirs    []Dir    `toml:"dir"`
+	Files   []File   `toml:"file"`
+	Service *Service `toml:"service"`
+	Health  *Health  `toml:"health"`
 
 	// Lock is the recipe's versions.lock.
 	Lock *Lock `toml:"-"`
@@ -265,6 +267,7 @@ func (r *Recipe) validate() error {
 		r.validateInputs,
 		r.validateVariants,
 		r.validateSecrets,
+		r.validateApt,
 		r.validateSource,
 		r.validateDirs,
 		r.validateFiles,
