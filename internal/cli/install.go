@@ -24,13 +24,13 @@ build has to come as the recipe's builds do: a .tar.gz for autobrr, the
 program itself for qBittorrent. The instance keeps the build until --url names
 another one or --version picks one the recipe pins.
 
-Secrets, such as the password of an app's web UI, are made at the first
-install and kept for root, and bale secret prints them. To give one yourself,
-put it in a file for --secret-file, or in the environment as
-BALE_SECRET_<NAME>, as BALE_SECRET_WEBUI_PASSWORD for webui_password. sudo
-leaves the environment behind unless --preserve-env names the variable. A
-secret is never an argument, which every user can read in ps. An instance
-keeps its secrets as they are.`
+Secrets, such as qBittorrent's web UI password, are made at the first install
+and kept for root, and bale secret prints them. To give one yourself, put it
+in a file for --secret-file, or in the environment as BALE_SECRET_<NAME>, as
+BALE_SECRET_WEBUI_PASSWORD for webui_password. sudo leaves the environment
+behind unless --preserve-env names the variable. A secret is never an
+argument, which every user can read in ps. An instance keeps its secrets as
+they are.`
 
 func CommandInstall(a *app) *cobra.Command {
 	var command = &cobra.Command{
@@ -41,6 +41,7 @@ func CommandInstall(a *app) *cobra.Command {
   bale install autobrr --owner ze0s --name autobrr2 --set port=7475
   bale install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
   bale install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
+  bale install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
   bale install autobrr --owner ze0s --dry-run`,
 		Args: cobra.ExactArgs(1),
 	}

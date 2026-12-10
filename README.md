@@ -50,6 +50,13 @@ sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set li
 sudo bale install qbittorrent --name qbittorrent-racing --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
 ```
 
+bale makes an app's secrets at its first install, such as the password of qBittorrent's web UI, whose user is the owner. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes qBittorrent's config once and leaves it to the app, so a password changed in its web UI stays with qBittorrent, and `bale secret` goes on printing the one bale made.
+
+```sh
+sudo bale secret qbittorrent
+sudo bale install qbittorrent --secret-file webui_password=/root/qbittorrent-password
+```
+
 An install that fails puts back everything it changed. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ## Building
