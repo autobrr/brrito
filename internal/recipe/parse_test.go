@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/autobrr/bale/internal/secret"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -987,6 +989,133 @@ func TestPerm_Or(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.want, perm.Or(0o755))
+		})
+	}
+}
+
+// withSecret is the test recipe with a secret, which its config holds.
+func withSecret() map[string]string {
+	files := newTestFS()
+	files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[source]\n", `[secrets.password]
+description = "Password of the web UI"
+
+[secrets.session]
+form = "qbittorrent-pbkdf2"
+
+[source]
+`, 1)
+	files["templates/config.toml"] += "password = \"{{secrets.password}}\"\n"
+
+	return files
+}
+
+func TestParse_Secrets(t *testing.T) {
+	got, err := Parse(toFS(withSecret()))
+	require.NoError(t, err)
+
+	// A secret whose recipe names no form gets the value itself.
+	assert.Equal(t, map[string]Secret{
+		"password": {Description: "Password of the web UI", Form: secret.FormPlain},
+		"session":  {Form: secret.FormQBittorrentPBKDF2},
+	}, got.Secrets)
+
+	assert.Equal(t, []string{
+		"instance", "owner", "home", "config_dir", "bin", "version",
+		"inputs.api_key", "inputs.host", "inputs.port",
+		"secrets.password", "secrets.session",
+	}, got.Variables())
+}
+
+func TestParse_Secrets_Errors(t *testing.T) {
+	replace := func(file, from, to string) func(t *testing.T, files map[string]string) {
+		return func(t *testing.T, files map[string]string) {
+			t.Helper()
+
+			require.Contains(t, files[file], from, "the test recipe changed and this case no longer breaks it")
+
+			files[file] = strings.Replace(files[file], from, to, 1)
+		}
+	}
+
+	tests := []struct {
+		name    string
+		edit    func(t *testing.T, files map[string]string)
+		wantErr string
+	}{
+		{
+			name:    "invalid_name",
+			edit:    replace("recipe.toml", "[secrets.password]", "[secrets.Password]"),
+			wantErr: "invalid secret name 'Password': must be lowercase letters, digits and underscores",
+		},
+		{
+			name:    "description_of_two_lines",
+			edit:    replace("recipe.toml", `description = "Password of the web UI"`, `description = "Password\nof the web UI"`),
+			wantErr: "secret password: description must be one line",
+		},
+		{
+			name:    "unknown_form",
+			edit:    replace("recipe.toml", `form = "qbittorrent-pbkdf2"`, `form = "md5"`),
+			wantErr: "secret session: unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt",
+		},
+		{
+			name:    "unknown_secret",
+			edit:    replace("templates/config.toml", "{{secrets.password}}", "{{secrets.api_key}}"),
+			wantErr: "template templates/config.toml: unknown variable 'secrets.api_key'",
+		},
+		{
+			// The unit file is for every user to read, and the command
+			// line shows in ps.
+			name:    "in_exec",
+			edit:    replace("recipe.toml", `exec = "{{bin}}/autobrr --config={{config_dir}}"`, `exec = "{{bin}}/autobrr --password={{secrets.password}}"`),
+			wantErr: "service exec: variable 'secrets.password' is a secret, which only the template of a file can hold",
+		},
+		{
+			name:    "in_env",
+			edit:    replace("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, `AUTOBRR__PASSWORD = "{{secrets.password}}"`),
+			wantErr: "service env AUTOBRR__PASSWORD: variable 'secrets.password' is a secret",
+		},
+		{
+			name:    "in_path",
+			edit:    replace("recipe.toml", `path = "{{config_dir}}/logs"`, `path = "{{config_dir}}/{{secrets.password}}"`),
+			wantErr: "dir '{{config_dir}}/{{secrets.password}}': variable 'secrets.password' is a secret",
+		},
+		{
+			name:    "in_health_port",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, `port = "{{secrets.password}}"`),
+			wantErr: "health port: variable 'secrets.password' is a secret",
+		},
+		{
+			// A file gets 0644 when its recipe names no perm.
+			name:    "file_without_a_perm",
+			edit:    replace("recipe.toml", "mode     = \"seed\"\nperm     = \"0600\"", `mode     = "seed"`),
+			wantErr: "file '{{config_dir}}/config.toml' holds a secret, so it needs a perm that keeps all but its owner out, such as \"0600\"",
+		},
+		{
+			// The owner's group can be one that other users are in.
+			name:    "file_readable_by_the_group",
+			edit:    replace("recipe.toml", `perm     = "0600"`, `perm     = "0640"`),
+			wantErr: "file '{{config_dir}}/config.toml' holds a secret, so it needs a perm that keeps all but its owner out",
+		},
+		{
+			name:    "file_writable_by_others",
+			edit:    replace("recipe.toml", `perm     = "0600"`, `perm     = "0602"`),
+			wantErr: "file '{{config_dir}}/config.toml' holds a secret",
+		},
+		{
+			// A secret can hold any text, as a string input can.
+			name:    "outside_quotes",
+			edit:    replace("templates/config.toml", `"{{secrets.password}}"`, `{{secrets.password}}`),
+			wantErr: "template templates/config.toml: line 3: {{secrets.password}} can hold any text, so it has to stand between double quotes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := withSecret()
+			tt.edit(t, files)
+
+			got, err := Parse(toFS(files))
+			assert.Nil(t, got)
+			assert.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }

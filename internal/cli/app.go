@@ -25,6 +25,10 @@ const (
 	downloadHeaderTimeout = 30 * time.Second
 )
 
+// engineService is what the commands ask of the engine, a method or two
+// each.
+//
+//nolint:interfacebloat // It is the sum of what every command calls.
 type engineService interface {
 	OnEvent(listener func(engine.Event))
 
@@ -33,6 +37,7 @@ type engineService interface {
 	Repair(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Doctor(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Remove(ctx context.Context, key state.Key, purge bool) error
+	Secrets(key state.Key) (map[string]string, error)
 
 	Find(name string) (state.Key, error)
 	List(ctx context.Context) ([]engine.Status, error)
@@ -47,12 +52,15 @@ type app struct {
 	engine func() (engineService, error)
 	// sudoUser is who ran bale through sudo, empty when nobody did.
 	sudoUser string
+	// environ is the environment bale runs in, which can give secrets.
+	environ []string
 }
 
 func newApp() *app {
 	return &app{
 		engine:   newEngine,
 		sudoUser: os.Getenv("SUDO_USER"),
+		environ:  os.Environ(),
 	}
 }
 

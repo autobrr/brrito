@@ -28,7 +28,7 @@ func readFile(t *testing.T, f *host.Fake, name string) string {
 }
 
 func TestFile_Apply_Create(t *testing.T) {
-	for _, mode := range []Mode{ModeSeed, ModeManaged} {
+	for _, mode := range []Mode{ModeSeed, ModeManaged, ModeKeep} {
 		t.Run(mode.String(), func(t *testing.T) {
 			f := newHost(t)
 			file := NewFile(f, testConfig, []byte(testContent), mode, 0o600, testOwner)
@@ -75,12 +75,23 @@ func TestFile_Seed_LeavesWhatIsThere(t *testing.T) {
 	assertPath(t, f, testConfig, 0o644, Owner{})
 }
 
+// A kept file is managed while its instance lives.
 func TestFile_Managed_Drift(t *testing.T) {
+	for _, mode := range []Mode{ModeManaged, ModeKeep} {
+		t.Run(mode.String(), func(t *testing.T) {
+			testDrift(t, mode)
+		})
+	}
+}
+
+func testDrift(t *testing.T, mode Mode) {
+	t.Helper()
+
 	f := newHost(t)
 	require.NoError(t, f.MkdirAll(testConfigDir, 0o700))
 	require.NoError(t, f.WriteFile(testConfig, []byte("port = 9999\n"), 0o644))
 
-	file := NewFile(f, testConfig, []byte(testContent), ModeManaged, 0o600, testOwner)
+	file := NewFile(f, testConfig, []byte(testContent), mode, 0o600, testOwner)
 
 	change, err := file.Diff(t.Context())
 	require.NoError(t, err)
@@ -171,7 +182,7 @@ func TestFile_Seed_SymlinkIsTheUsers(t *testing.T) {
 // A symlink that takes the path out of what the owner has stops every call
 // that would act through it, and what it leads to stays as it was.
 func TestFile_LinkLeadsOut(t *testing.T) {
-	for _, mode := range []Mode{ModeSeed, ModeManaged} {
+	for _, mode := range []Mode{ModeSeed, ModeManaged, ModeKeep} {
 		t.Run(mode.String(), func(t *testing.T) {
 			f := newHost(t)
 			mkdir(t, f, testHome+"/.config", testOwner)
@@ -226,13 +237,15 @@ func TestFile_Snapshot_TooLarge(t *testing.T) {
 	require.NoError(t, f.WriteFile(testConfig, make([]byte, maxFileSize+1), 0o600))
 
 	// The journal would have to hold all of it.
-	file := NewFile(f, testConfig, []byte(testContent), ModeManaged, 0o600, testOwner)
+	for _, mode := range []Mode{ModeManaged, ModeKeep} {
+		file := NewFile(f, testConfig, []byte(testContent), mode, 0o600, testOwner)
 
-	_, err := file.Snapshot(t.Context())
-	require.EqualError(t, err, "could not keep a copy of file "+testConfig+": it holds 8388609 bytes, more than the 8388608 bale keeps")
+		_, err := file.Snapshot(t.Context())
+		require.EqualError(t, err, "could not keep a copy of file "+testConfig+": it holds 8388609 bytes, more than the 8388608 bale keeps", mode)
+	}
 
 	// A seeded file is never written over, so no copy of it is kept.
-	file = NewFile(f, testConfig, []byte(testContent), ModeSeed, 0o600, testOwner)
+	file := NewFile(f, testConfig, []byte(testContent), ModeSeed, 0o600, testOwner)
 
 	snapshot, err := file.Snapshot(t.Context())
 	require.NoError(t, err)
@@ -250,6 +263,8 @@ func TestFile_Delete(t *testing.T) {
 		{name: "seed_purge", mode: ModeSeed, purge: true},
 		{name: "managed", mode: ModeManaged},
 		{name: "managed_purge", mode: ModeManaged, purge: true},
+		{name: "keep", mode: ModeKeep, wantKept: true},
+		{name: "keep_purge", mode: ModeKeep, purge: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -291,12 +306,22 @@ func TestFile_Restore_Created(t *testing.T) {
 }
 
 func TestFile_Restore_Updated(t *testing.T) {
+	for _, mode := range []Mode{ModeManaged, ModeKeep} {
+		t.Run(mode.String(), func(t *testing.T) {
+			testRestoreUpdated(t, mode)
+		})
+	}
+}
+
+func testRestoreUpdated(t *testing.T, mode Mode) {
+	t.Helper()
+
 	f := newHost(t)
 	require.NoError(t, f.MkdirAll(testConfigDir, 0o700))
 	require.NoError(t, f.WriteFile(testConfig, []byte("port = 9999\n"), 0o640))
 	require.NoError(t, f.Chown(testConfig, 33, 33))
 
-	file := NewFile(f, testConfig, []byte(testContent), ModeManaged, 0o600, testOwner)
+	file := NewFile(f, testConfig, []byte(testContent), mode, 0o600, testOwner)
 
 	snapshot, err := file.Snapshot(t.Context())
 	require.NoError(t, err)
@@ -341,6 +366,12 @@ func TestFile_State(t *testing.T) {
 
 	_, err = LoadFile(f, file.ID(), []byte(`{"perm":"rwx"}`))
 	assert.ErrorContains(t, err, "could not read file from state: "+testConfig)
+
+	kept, err := LoadFile(f, file.ID(), []byte(`{"mode":"keep","perm":"0600","owner":{"uid":0,"gid":0},"sha256":"`+testContentSum+`"}`))
+	require.NoError(t, err)
+	assert.Equal(t, ModeKeep, kept.Mode)
+	assert.True(t, kept.Stays(false))
+	assert.False(t, kept.Stays(true))
 }
 
 // Delete takes a managed file on a plain remove and keeps a seeded one. A

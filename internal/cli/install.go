@@ -3,6 +3,8 @@ package cli
 import (
 	"cmp"
 	"context"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/autobrr/bale/internal/engine"
@@ -11,11 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func CommandInstall(a *app) *cobra.Command {
-	var command = &cobra.Command{
-		Use:   "install <recipe>",
-		Short: "Install an app, or change one that is installed",
-		Long: `Install an app, or change one that is installed.
+const installLong = `Install an app, or change one that is installed.
 
 The app runs as the owner, under systemd. A second instance of an app needs a
 name of its own. An install that fails puts back everything it changed.
@@ -24,7 +22,21 @@ name of its own. An install that fails puts back everything it changed.
 https URL or an absolute path on this machine. It needs --sha256, and the
 build has to come as the recipe's builds do: a .tar.gz for autobrr, the
 program itself for qBittorrent. The instance keeps the build until --url names
-another one or --version picks one the recipe pins.`,
+another one or --version picks one the recipe pins.
+
+Secrets, such as the password of an app's web UI, are made at the first
+install and kept for root, and bale secret prints them. To give one yourself,
+put it in a file for --secret-file, or in the environment as
+BALE_SECRET_<NAME>, as BALE_SECRET_WEBUI_PASSWORD for webui_password. sudo
+leaves the environment behind unless --preserve-env names the variable. A
+secret is never an argument, which every user can read in ps. An instance
+keeps its secrets as they are.`
+
+func CommandInstall(a *app) *cobra.Command {
+	var command = &cobra.Command{
+		Use:   "install <recipe>",
+		Short: "Install an app, or change one that is installed",
+		Long:  installLong,
 		Example: `  bale install autobrr --owner ze0s
   bale install autobrr --owner ze0s --name autobrr2 --set port=7475
   bale install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
@@ -40,6 +52,7 @@ another one or --version picks one the recipe pins.`,
 		url     string
 		sha256  string
 		sets    []string
+		secrets []string
 		dryRun  bool
 		output  string
 	)
@@ -50,6 +63,7 @@ another one or --version picks one the recipe pins.`,
 	command.Flags().StringVar(&url, "url", "", "install the build at this https URL or absolute path, in place of the recipe's")
 	command.Flags().StringVar(&sha256, "sha256", "", "sha256 of the build --url names")
 	command.Flags().StringArrayVar(&sets, "set", nil, "set an input or a variant as name=value, once per name")
+	command.Flags().StringArrayVar(&secrets, "secret-file", nil, "give a secret as name=path, of a file that holds it, once per name")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "print what would change and change nothing")
 	addOutputFlag(command, &output)
 
@@ -64,14 +78,21 @@ another one or --version picks one the recipe pins.`,
 			return err
 		}
 
+		given, err := readSecretFiles(secrets)
+		if err != nil {
+			return err
+		}
+
 		req := engine.Request{
-			Recipe:  args[0],
-			Owner:   cmp.Or(owner, a.sudoUser),
-			Name:    name,
-			Version: version,
-			Set:     set,
-			URL:     url,
-			SHA256:  sha256,
+			Recipe:    args[0],
+			Owner:     cmp.Or(owner, a.sudoUser),
+			Name:      name,
+			Version:   version,
+			Set:       set,
+			URL:       url,
+			SHA256:    sha256,
+			Secrets:   given,
+			SecretEnv: secretEnv(a.environ),
 		}
 
 		// bale never guesses who an app belongs to.
@@ -113,7 +134,91 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 		out.line("%s %s is up to date", plan.Instance.Key, build(plan.Instance))
 	}
 
+	// The output may end up in a log, so it names the command and never a
+	// value.
+	if len(plan.Secrets) > 0 {
+		out.line("bale secret %s prints its %s", plan.Instance.Name, strings.Join(plan.Secrets, " and "))
+	}
+
 	return nil
+}
+
+// maxSecretSize is the most a file given with --secret-file may hold. A
+// secret is a line, and a larger file is the wrong one.
+const maxSecretSize = 4096
+
+// readSecretFiles reads the --secret-file flags, each a name=path pair. A
+// file holds the secret on one line, and the line break at its end is no
+// part of it. No error says what a file holds.
+func readSecretFiles(flags []string) (map[string]string, error) {
+	secrets := make(map[string]string, len(flags))
+
+	for _, flag := range flags {
+		name, path, ok := strings.Cut(flag, "=")
+		if !ok || name == "" || path == "" {
+			return nil, errors.New("invalid --secret-file '%s': must be name=path", flag)
+		}
+
+		if _, ok := secrets[name]; ok {
+			return nil, errors.New("invalid --secret-file '%s': '%s' is given twice", flag, name)
+		}
+
+		value, err := readSecretFile(path)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not read secret '%s'", name)
+		}
+
+		secrets[name] = value
+	}
+
+	return secrets, nil
+}
+
+func readSecretFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", errors.Wrap(err, "could not open secret file")
+	}
+
+	defer f.Close()
+
+	// A pipe or a device could go on without end, so the read stops one byte
+	// past the most a secret may hold.
+	data, err := io.ReadAll(io.LimitReader(f, maxSecretSize+1))
+	if err != nil {
+		return "", errors.Wrap(err, "could not read secret file: %s", path)
+	}
+
+	if len(data) > maxSecretSize {
+		return "", errors.New("secret file %s holds more than %d bytes", path, maxSecretSize)
+	}
+
+	value := strings.TrimSuffix(string(data), "\n")
+
+	return strings.TrimSuffix(value, "\r"), nil
+}
+
+// secretEnv returns the secrets the environment gives, by name. A variable
+// whose name is not BALE_SECRET_ and a secret's name in capitals is no
+// secret's.
+func secretEnv(environ []string) map[string]string {
+	secrets := make(map[string]string)
+
+	for _, entry := range environ {
+		key, value, _ := strings.Cut(entry, "=")
+
+		rest, ok := strings.CutPrefix(key, engine.SecretEnvPrefix)
+		if !ok || rest == "" {
+			continue
+		}
+
+		name := strings.ToLower(rest)
+		if engine.SecretEnv(name) == key {
+			secrets[name] = value
+		}
+	}
+
+	return secrets
 }
 
 // parseSet reads the --set flags, each a name=value pair. A value may hold

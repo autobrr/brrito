@@ -1,0 +1,213 @@
+// Package secret makes the values an instance keeps from everyone but root,
+// such as the password of an app's web UI, and the forms an app takes them
+// in. It also reads and writes the file the values are kept in.
+package secret
+
+import (
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha512"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"strings"
+
+	"github.com/autobrr/bale/pkg/errors"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+// SchemaVersion is the format of the secrets file this bale writes. A file
+// with a higher one came from a newer bale and is refused, not guessed at.
+const SchemaVersion = 1
+
+// Form is what a template gets of a secret.
+type Form string
+
+const (
+	// FormPlain is the value itself.
+	FormPlain Form = "plain"
+	// FormQBittorrentPBKDF2 is the hash qBittorrent keeps of its web UI
+	// password in WebUI\Password_PBKDF2: base64 of the salt and of the key,
+	// with a colon between.
+	FormQBittorrentPBKDF2 Form = "qbittorrent-pbkdf2"
+	// FormBcrypt is a bcrypt hash, which nginx and Apache check a basic auth
+	// password against.
+	FormBcrypt Form = "bcrypt"
+)
+
+// What qBittorrent 5 takes for its PBKDF2-HMAC-SHA512, as its own
+// Utils::Password::PBKDF2 writes it.
+const (
+	qbittorrentSaltSize   = 16
+	qbittorrentIterations = 100_000
+	qbittorrentKeySize    = 64
+)
+
+func (f Form) String() string {
+	return string(f)
+}
+
+// Validate refuses a form this bale cannot make.
+func (f Form) Validate() error {
+	switch f {
+	case FormPlain, FormQBittorrentPBKDF2, FormBcrypt:
+		return nil
+	default:
+		return errors.New("unknown form '%s': must be plain, qbittorrent-pbkdf2 or bcrypt", f)
+	}
+}
+
+// Generate returns a new value: 26 letters and digits of base32, which hold
+// 130 random bits.
+func Generate() string {
+	return rand.Text()
+}
+
+// Secret is one value an instance keeps, with the form its templates get.
+type Secret struct {
+	Value string `json:"value"`
+	Form  Form   `json:"form"`
+	// Derived is the form of a hashed secret. It is kept, so that its salt
+	// stays and a template renders to the same file each time. A plain
+	// secret has none.
+	Derived string `json:"derived,omitzero"`
+}
+
+// New derives the form of a value. A hash takes a new salt on each call.
+func New(form Form, value string) (Secret, error) {
+	s := Secret{Value: value, Form: form}
+
+	switch form {
+	case FormPlain:
+	case FormQBittorrentPBKDF2:
+		salt := make([]byte, qbittorrentSaltSize)
+		_, _ = rand.Read(salt) // It never returns an error.
+
+		key, err := qbittorrentKey(value, salt)
+		if err != nil {
+			return Secret{}, err
+		}
+
+		s.Derived = base64.StdEncoding.EncodeToString(salt) + ":" + base64.StdEncoding.EncodeToString(key)
+	case FormBcrypt:
+		hash, err := bcrypt.GenerateFromPassword([]byte(value), bcrypt.DefaultCost)
+		if err != nil {
+			// The one error a value can lead to is its length, and the
+			// message of x/crypto says no more than that.
+			if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+				return Secret{}, errors.New("a bcrypt hash takes at most 72 bytes of a value, and this one has %d", len(value))
+			}
+
+			return Secret{}, errors.Wrap(err, "could not hash value with bcrypt")
+		}
+
+		s.Derived = string(hash)
+	default:
+		return Secret{}, form.Validate()
+	}
+
+	return s, nil
+}
+
+func qbittorrentKey(value string, salt []byte) ([]byte, error) {
+	key, err := pbkdf2.Key(sha512.New, value, salt, qbittorrentIterations, qbittorrentKeySize)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not hash value with PBKDF2")
+	}
+
+	return key, nil
+}
+
+// Valid reports whether Derived is the form of Value. It is unless someone
+// changed the one and not the other. A hash is checked the way the app checks
+// a password against it, so one the app takes is valid.
+func (s Secret) Valid() bool {
+	switch s.Form {
+	case FormPlain:
+		return s.Derived == ""
+	case FormQBittorrentPBKDF2:
+		// Without a colon the key is empty, and no key matches that.
+		encodedSalt, encodedKey, _ := strings.Cut(s.Derived, ":")
+
+		salt, err := base64.StdEncoding.DecodeString(encodedSalt)
+		if err != nil {
+			return false
+		}
+
+		want, err := base64.StdEncoding.DecodeString(encodedKey)
+		if err != nil {
+			return false
+		}
+
+		key, err := qbittorrentKey(s.Value, salt)
+
+		return err == nil && subtle.ConstantTimeCompare(key, want) == 1
+	case FormBcrypt:
+		return bcrypt.CompareHashAndPassword([]byte(s.Derived), []byte(s.Value)) == nil
+	default:
+		return false
+	}
+}
+
+// Rendered is what a template gets of the secret.
+func (s Secret) Rendered() string {
+	if s.Form == FormPlain {
+		return s.Value
+	}
+
+	return s.Derived
+}
+
+type file struct {
+	Schema  int               `json:"schema"`
+	Secrets map[string]Secret `json:"secrets"`
+}
+
+// Encode returns the file that keeps secrets. The same secrets give the same
+// bytes, so the file shows no change while they stay as they are.
+func Encode(secrets map[string]Secret) ([]byte, error) {
+	data, err := json.Marshal(file{Schema: SchemaVersion, Secrets: secrets}, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		return nil, errors.Wrap(err, "could not encode secrets")
+	}
+
+	return append(data, '\n'), nil
+}
+
+// Decode reads the file that keeps secrets. An error may name a secret, and
+// never holds its value or its hash.
+func Decode(data []byte) (map[string]Secret, error) {
+	// The schema number is read on its own first, as for state: a newer bale
+	// may give the other fields another shape.
+	var header struct {
+		Schema int `json:"schema"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return nil, errors.New("could not parse secrets: not a JSON object with a schema")
+	}
+
+	if header.Schema < 1 {
+		return nil, errors.New("could not read secrets: no schema version")
+	}
+
+	if header.Schema > SchemaVersion {
+		return nil, errors.New("could not read secrets: schema %d is newer than this bale, which reads up to %d", header.Schema, SchemaVersion)
+	}
+
+	// A decode error quotes the part of the file it stopped at, which may be
+	// a value, so it is left out.
+	var f file
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, errors.New("could not parse secrets: the file is not as bale writes it")
+	}
+
+	for name, s := range f.Secrets {
+		if err := s.Form.Validate(); err != nil {
+			return nil, errors.Wrap(err, "could not read secret '%s'", name)
+		}
+	}
+
+	return f.Secrets, nil
+}

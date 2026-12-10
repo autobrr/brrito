@@ -14,6 +14,7 @@ import (
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
+	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
@@ -56,6 +57,13 @@ type Request struct {
 	// a name for the build, and the variants say what it was built with.
 	URL    string
 	SHA256 string
+	// Secrets gives secrets by name, as --secret-file does. A name the
+	// recipe does not declare is an error.
+	Secrets map[string]string
+	// SecretEnv holds the secrets the environment gives, by name, which
+	// Secrets wins over. One the recipe does not declare is left alone, since
+	// the environment can be set for more than one app.
+	SecretEnv map[string]string
 }
 
 // instance is a request resolved against the recipe, the machine and what
@@ -77,6 +85,8 @@ type instance struct {
 	inputs map[string]string
 	// values are the template variables.
 	values map[string]string
+	// secrets are the secrets the instance keeps, by name.
+	secrets map[string]secret.Secret
 	// recorded is the instance as state has it, nil for a new one.
 	recorded *state.Instance
 }
@@ -151,6 +161,10 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 
 	for name, value := range i.variants {
 		i.values[recipe.VarVariant(name)] = value
+	}
+
+	if err := e.resolveSecrets(i, req); err != nil {
+		return nil, err
 	}
 
 	return i, nil

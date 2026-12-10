@@ -62,6 +62,9 @@ type Plan struct {
 	// Health is the URL that answers once the app is up, empty when the
 	// recipe names none.
 	Health string
+	// Secrets names the secrets the instance keeps, which `bale secret`
+	// prints. The plan holds no value of one.
+	Secrets []string
 
 	// recorded is the instance as state held it when the plan was made, nil
 	// for a new one.
@@ -101,6 +104,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 			Inputs:   i.inputs,
 			Variants: i.variants,
 		},
+		Secrets:  slices.Sorted(maps.Keys(i.secrets)),
 		recorded: i.recorded,
 	}
 
@@ -181,15 +185,9 @@ func variantChanges(i *instance) []resource.Difference {
 // and the app runs on what was there before. The journal is the one thing
 // that knows, so a unit that needs nothing restarts all the same.
 func (e *Engine) resume(plan *Plan) error {
-	key := plan.Instance.Key
-
-	_, err := e.host.Stat(e.journalPath(key))
-
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return errors.Wrap(err, "could not plan instance: %s", key)
+	cutOff, err := e.cutOff(plan.Instance.Key)
+	if err != nil || !cutOff {
+		return err
 	}
 
 	for n, step := range plan.Steps {
@@ -209,13 +207,39 @@ func (e *Engine) resume(plan *Plan) error {
 	return nil
 }
 
-// desired builds the resources the instance needs, in the order they have to
-// exist: the program, then where it keeps its data, then its config, and
-// last the unit that starts it.
-func (e *Engine) desired(i *instance) ([]managed, error) {
-	desired := []managed{
-		resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()),
+// cutOff reports whether an apply of the instance was cut off and left its
+// journal.
+func (e *Engine) cutOff(key state.Key) (bool, error) {
+	_, err := e.host.Stat(e.journalPath(key))
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, errors.Wrap(err, "could not plan instance: %s", key)
 	}
+
+	return true, nil
+}
+
+// desired builds the resources the instance needs, in the order they have to
+// exist: its secrets, the program, then where it keeps its data, then its
+// config, and last the unit that starts it.
+func (e *Engine) desired(i *instance) ([]managed, error) {
+	var desired []managed
+
+	// The secrets come first, so a remove takes them last: one that fails
+	// halfway still has them on record.
+	if len(i.secrets) > 0 {
+		r, err := e.secretsFile(i)
+		if err != nil {
+			return nil, err
+		}
+
+		desired = append(desired, r)
+	}
+
+	desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
 
 	owner := resource.Owner{UID: i.owner.UID, GID: i.owner.GID}
 	paths := make(map[string]string, len(i.recipe.Dirs)+len(i.recipe.Files))

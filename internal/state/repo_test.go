@@ -351,6 +351,40 @@ func TestRepo_Delete_TakesWhatIsLeft(t *testing.T) {
 	assert.Empty(t, names)
 }
 
+// Secrets lie outside the instance directory, since a remove without a
+// purge keeps them. The owner's directory for them goes with the last file
+// in it.
+func TestRepo_Delete_Secrets(t *testing.T) {
+	f := host.NewFake()
+	r := NewRepo(f, testDir)
+
+	other := newTestInstance()
+	other.Name = "qui"
+
+	assert.Equal(t, "/var/lib/bale/secrets/ze0s/autobrr.json", r.SecretsPath(testKey))
+	assert.Equal(t, "/var/lib/bale/secrets/ze0s/qui.json", r.SecretsPath(other.Key))
+
+	require.NoError(t, r.Store(newTestInstance()))
+	require.NoError(t, r.Store(other))
+	require.NoError(t, f.MkdirAll("/var/lib/bale/secrets/ze0s", 0o755))
+	require.NoError(t, f.WriteFile(r.SecretsPath(other.Key), []byte("{}"), 0o600))
+
+	// An instance that kept its secrets leaves them, and its owner's
+	// directory with them.
+	require.NoError(t, r.Delete(other.Key))
+
+	names, err := f.ReadDir("/var/lib/bale/secrets/ze0s")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"qui.json"}, names)
+
+	require.NoError(t, f.Remove(r.SecretsPath(other.Key)))
+	require.NoError(t, r.Delete(testKey))
+
+	names, err = f.ReadDir("/var/lib/bale/secrets")
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
 func TestRepo_Delete_Faults(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -371,6 +405,11 @@ func TestRepo_Delete_Faults(t *testing.T) {
 			name:    "owner_directory",
 			path:    "/var/lib/bale/instances/ze0s",
 			wantErr: "could not delete directory of owner: ze0s",
+		},
+		{
+			name:    "secrets_directory",
+			path:    "/var/lib/bale/secrets/ze0s",
+			wantErr: "could not delete secrets directory of owner: ze0s",
 		},
 	}
 	for _, tt := range tests {

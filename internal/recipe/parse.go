@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path"
 
+	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/pelletier/go-toml/v2"
@@ -28,6 +29,13 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 
 	if r.Source.Prebuilt != nil && r.Source.Prebuilt.Format == "" {
 		r.Source.Prebuilt.Format = FormatTarGz
+	}
+
+	for name, s := range r.Secrets {
+		if s.Form == "" {
+			s.Form = secret.FormPlain
+			r.Secrets[name] = s
+		}
 	}
 
 	r.Templates = make(map[string]string, len(r.Files))

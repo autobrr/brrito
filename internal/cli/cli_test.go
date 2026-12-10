@@ -95,6 +95,35 @@ bins   = ["torrent"]
 exec = "{{bin}}/torrent"
 `
 
+// testKeeperRecipe keeps a password and a token, which its seeded config
+// holds. Both are plain, so the tests need no hash.
+const testKeeperRecipe = `
+schema      = 1
+name        = "keeper"
+description = "An app with a password and a token"
+
+[secrets.password]
+description = "Password of the web UI"
+
+[secrets.token]
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["demo"]
+
+[[file]]
+path     = "{{config_dir}}/keeper.conf"
+template = "templates/keeper.conf"
+format   = "qt-ini"
+mode     = "seed"
+perm     = "0600"
+
+[service]
+exec = "{{bin}}/demo"
+`
+
 // testArchive is a release of the demo app: a tar.gz with its one program.
 func testArchive(t *testing.T) []byte {
 	t.Helper()
@@ -187,12 +216,15 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"\n[[version]]\nversion = \"5.3.0\"\n" + torrentBuild("5.3.0", "2.1") + torrentBuild("5.3.0", "1.2")
 
 	recipes, err := catalog.NewCatalog(fstest.MapFS{
-		"demo/recipe.toml":            {Data: []byte(testRecipe)},
-		"demo/versions.lock":          {Data: []byte(lock)},
-		"demo/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
-		"demo/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
-		"torrent/recipe.toml":         {Data: []byte(testTorrentRecipe)},
-		"torrent/versions.lock":       {Data: []byte(torrentLock)},
+		"demo/recipe.toml":             {Data: []byte(testRecipe)},
+		"demo/versions.lock":           {Data: []byte(lock)},
+		"demo/templates/config.toml":   {Data: []byte("port = {{inputs.port}}\n")},
+		"demo/templates/managed.conf":  {Data: []byte("port={{inputs.port}}\n")},
+		"torrent/recipe.toml":          {Data: []byte(testTorrentRecipe)},
+		"torrent/versions.lock":        {Data: []byte(torrentLock)},
+		"keeper/recipe.toml":           {Data: []byte(testKeeperRecipe)},
+		"keeper/versions.lock":         {Data: []byte(lock)},
+		"keeper/templates/keeper.conf": {Data: []byte("password=\"{{secrets.password}}\"\ntoken=\"{{secrets.token}}\"\n")},
 	})
 	require.NoError(t, err)
 
