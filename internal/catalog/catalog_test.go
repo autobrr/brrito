@@ -309,8 +309,9 @@ func TestCatalog_Sonarr(t *testing.T) {
 		"SONARR__UPDATE__AUTOMATICALLY": "false",
 	}, env)
 
-	// The seeded config holds the key and the web UI's first user, escaped,
-	// since a secret picked by hand can hold any character.
+	// The seeded config holds the key, turns the login form on, and holds
+	// the web UI's first user, escaped, since a secret picked by hand can
+	// hold any character.
 	require.Len(t, r.Files, 1)
 	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
 	assert.Equal(t, recipe.FileFormatXML, r.Files[0].Format)
@@ -319,6 +320,7 @@ func TestCatalog_Sonarr(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `<Config>
   <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
   <Username>ze0s</Username>
   <Password>pass&#34;word</Password>
 </Config>
