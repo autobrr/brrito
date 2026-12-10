@@ -34,6 +34,11 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 			return err
 		}
 
+		// A package another instance needs stays as it is.
+		if err := e.sharePackages(key, []managed{r}); err != nil {
+			return errors.Wrap(err, "could not remove instance: %s", key)
+		}
+
 		action := dropAction(r, purge)
 
 		e.listener(Event{Type: EventStep, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
