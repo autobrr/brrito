@@ -1,0 +1,178 @@
+package resource
+
+import (
+	"cmp"
+	"context"
+	"encoding/json/jsontext"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+const KindHook = "hook"
+
+// hookPath is the PATH a hook gets. The rest of its environment is what the
+// recipe declares.
+const hookPath = "/usr/local/bin:/usr/bin:/bin"
+
+type commander interface {
+	Run(ctx context.Context, cmd host.Command) (host.Result, error)
+}
+
+// maxHookOutput is the most of a failed script's stderr that its error
+// carries: the end, where a script says what went wrong.
+const maxHookOutput = 2048
+
+// Hook is a script that a recipe runs against its app once per instance,
+// such as one that sets the first user of the app's web UI through its API.
+//
+// What a hook changes is in the app's own data, so the machine has nothing to
+// diff, undo or delete. State records that the hook ran, which is all that
+// Diff goes by. A hook runs again when state lost the record: after a kill
+// of bale while the script runs or before state records it, and after a
+// remove that keeps the app's data. So a script checks what the app has, and
+// leaves what it finds there alone.
+type Hook struct {
+	Name string
+
+	host commander
+	HookScript
+	// ran says state records the hook as run.
+	ran bool
+}
+
+// HookScript is what a hook runs.
+type HookScript struct {
+	// Script runs with bash as User, with Env as KEY=value besides the PATH
+	// and HOME it gets, for at most Timeout.
+	Script  string
+	User    host.User
+	Env     []string
+	Timeout time.Duration
+	// Secrets are values the script's stderr may hold, which never reach
+	// its error.
+	Secrets []string
+}
+
+// NewHook returns the hook name, which runs script.
+func NewHook(h commander, name string, script HookScript, ran bool) *Hook {
+	return &Hook{
+		Name:       name,
+		host:       h,
+		HookScript: script,
+		ran:        ran,
+	}
+}
+
+// LoadHook builds a hook from what state recorded of it, which is that it
+// ran. It has no script, so an apply never runs it.
+func LoadHook(id string, _ jsontext.Value) (*Hook, error) {
+	return &Hook{Name: id, ran: true}, nil
+}
+
+func (h *Hook) Kind() string {
+	return KindHook
+}
+
+func (h *Hook) ID() string {
+	return h.Name
+}
+
+// Attrs is empty. The environment holds secrets, which state keeps apart.
+func (h *Hook) Attrs() (jsontext.Value, error) {
+	return jsontext.Value("{}"), nil
+}
+
+func (h *Hook) Diff(_ context.Context) (Change, error) {
+	if h.ran {
+		return Change{Action: ActionNone}, nil
+	}
+
+	return Change{Action: ActionRun}, nil
+}
+
+// Apply runs the script. The end of its stderr goes into the error of a
+// script that fails, without the secrets, and nothing it writes goes
+// anywhere else.
+func (h *Hook) Apply(ctx context.Context) error {
+	if h.Script == "" {
+		return errors.New("hook %s has no script to run", h.Name)
+	}
+
+	run, cancel := context.WithTimeout(ctx, h.Timeout)
+	defer cancel()
+
+	env := append([]string{"HOME=" + h.User.Home, "PATH=" + hookPath}, h.Env...)
+
+	// The script goes on the command line, which anyone on the machine can
+	// read. It is the recipe's, and the secrets are in the environment.
+	_, err := h.host.Run(run, host.Command{
+		Name: "/bin/bash",
+		Args: []string{"-c", h.Script, h.Name},
+		Env:  env,
+		Dir:  h.User.Home,
+		User: h.User.Name,
+	})
+
+	// A killed script exits too, so its context says why first.
+	switch {
+	case err == nil:
+		h.ran = true
+
+		return nil
+	case ctx.Err() != nil:
+		return errors.Wrap(ctx.Err(), "hook %s was stopped", h.Name)
+	case run.Err() != nil:
+		return errors.New("hook %s did not finish within %s", h.Name, h.Timeout)
+	}
+
+	// The error of a command names it, which here is the whole script.
+	if exitErr, ok := errors.AsType[*host.ExitError](err); ok {
+		return errors.New("hook %s exited %d: %s", h.Name, exitErr.Result.ExitCode, h.output(exitErr.Result.Stderr))
+	}
+
+	return errors.Wrap(err, "could not run hook: %s", h.Name)
+}
+
+// output is what of a failed script's stderr goes into its error: the end of
+// it, with every secret taken out. The longest secret goes first, so one
+// that holds another is taken out whole.
+func (h *Hook) output(stderr string) string {
+	secrets := slices.Clone(h.Secrets)
+	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+
+	out := strings.TrimSpace(stderr)
+
+	for _, secret := range secrets {
+		if secret != "" {
+			out = strings.ReplaceAll(out, secret, "[secret]")
+		}
+	}
+
+	if len(out) > maxHookOutput {
+		out = "..." + strings.ToValidUTF8(out[len(out)-maxHookOutput:], "")
+	}
+
+	return out
+}
+
+func (h *Hook) Stays(_ bool) bool {
+	return false
+}
+
+// Delete forgets the hook. What it changed went with the app's data.
+func (h *Hook) Delete(_ context.Context, _ bool) error {
+	return nil
+}
+
+// Snapshot has nothing to keep: a hook cannot be undone.
+func (h *Hook) Snapshot(_ context.Context) (jsontext.Value, error) {
+	return jsontext.Value("{}"), nil
+}
+
+func (h *Hook) Restore(_ context.Context, _ jsontext.Value) error {
+	return nil
+}

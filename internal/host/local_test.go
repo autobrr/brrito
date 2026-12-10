@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
@@ -8,9 +9,12 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/autobrr/bale/pkg/errors"
 
@@ -56,6 +60,20 @@ func TestLocal_Run(t *testing.T) {
 			want: Result{Stdout: "/\n"},
 		},
 		{
+			name: "user_gets_env_alone",
+			args: args{cmd: Command{Name: "/usr/bin/env", User: currentUser(t), Env: []string{"BALE_TEST_VALUE=set"}}},
+			want: Result{Stdout: "BALE_TEST_VALUE=set\n"},
+		},
+		{
+			name: "user_with_no_env_gets_none",
+			args: args{cmd: Command{Name: "/usr/bin/env", User: currentUser(t)}},
+		},
+		{
+			name:    "unknown_user",
+			args:    args{cmd: Command{Name: "true", User: "bale-test-no-such-user"}},
+			wantErr: true,
+		},
+		{
 			name:    "command_not_found",
 			args:    args{cmd: Command{Name: "bale-test-no-such-command"}},
 			wantErr: true,
@@ -78,6 +96,113 @@ func TestLocal_Run(t *testing.T) {
 			}
 		})
 	}
+}
+
+func currentUser(t *testing.T) string {
+	t.Helper()
+
+	current, err := user.Current()
+	require.NoError(t, err)
+
+	return current.Username
+}
+
+// A user other than bale's own needs root to switch to. CI runs this test as
+// root through sudo, and it switches to the user who ran sudo, who has groups
+// besides their own.
+func TestLocal_Run_OtherUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to switch users")
+	}
+
+	name := cmp.Or(os.Getenv("SUDO_USER"), "nobody")
+
+	other, err := user.Lookup(name)
+	require.NoError(t, err)
+
+	groups, err := other.GroupIds()
+	require.NoError(t, err)
+
+	l := NewLocal()
+
+	got, err := l.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "id -u; id -g; id -G"}, User: name})
+	require.NoError(t, err)
+
+	// The command runs as the user with the user's groups, and none of
+	// root's.
+	ids := strings.Split(strings.TrimSpace(got.Stdout), "\n")
+	require.Len(t, ids, 3)
+	assert.Equal(t, other.Uid, ids[0])
+	assert.Equal(t, other.Gid, ids[1])
+
+	want := slices.Compact(slices.Sorted(slices.Values(append(groups, other.Gid))))
+	assert.Equal(t, want, slices.Sorted(slices.Values(strings.Fields(ids[2]))))
+}
+
+// A command run as a user that outlives its time is killed with all it
+// started, and Run returns at once.
+func TestLocal_Run_UserDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+
+	marker := filepath.Join(t.TempDir(), "child")
+	start := time.Now()
+
+	_, err := NewLocal().Run(ctx, Command{
+		Name: "/bin/sh",
+		Args: []string{"-c", "sleep 30 & echo $! > " + marker + "; sleep 30"},
+		User: currentUser(t),
+	})
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+
+	assertGone(t, marker)
+}
+
+// What a command run as a user leaves in the background ends with it, and
+// holds Run up no longer than its wait for the output.
+func TestLocal_Run_UserLeftovers(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "child")
+	start := time.Now()
+
+	l := NewLocal()
+	l.groupWaitDelay = 200 * time.Millisecond
+
+	got, err := l.Run(t.Context(), Command{
+		Name: "/bin/sh",
+		Args: []string{"-c", "sleep 30 & echo $! > " + marker + "; echo done"},
+		User: currentUser(t),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "done\n", got.Stdout)
+	assert.Less(t, time.Since(start), 5*time.Second)
+
+	assertGone(t, marker)
+}
+
+// assertGone checks that the process whose pid is in the file has ended.
+func assertGone(t *testing.T, pidFile string) {
+	t.Helper()
+
+	data, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	require.NoError(t, err)
+
+	// A killed child is a zombie until init reaps it, so the check is its
+	// state, not its existence.
+	assert.Eventually(t, func() bool {
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return true
+		}
+
+		fields := strings.Fields(string(stat))
+
+		return len(fields) > 2 && fields[2] == "Z"
+	}, 5*time.Second, 20*time.Millisecond)
 }
 
 func TestLocal_Run_Canceled(t *testing.T) {

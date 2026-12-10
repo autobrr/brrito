@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
@@ -233,4 +234,29 @@ ze0s/demo needs no repair
 		`{"type":"health_wait","owner":"ze0s","name":"demo","url":"http://127.0.0.1:7474/healthz"}`,
 		`{"type":"healthy","owner":"ze0s","name":"demo","url":"http://127.0.0.1:7474/healthz"}`,
 	}, lines(mustRun(t, a, "repair", "demo", "--output=json")))
+}
+
+// A hook shows in a dry run and an install as what it does, and doctor names
+// one that has not run, such as one a newer recipe added.
+func TestDoctor_HookToRun(t *testing.T) {
+	a, f := newTestApp(t)
+
+	assert.Contains(t, mustRun(t, a, "install", "hooked", "--owner=ze0s", "--name=demo", "--dry-run"), "\nrun hook post_install\n")
+	assert.Contains(t, mustRun(t, a, "install", "hooked", "--owner=ze0s", "--name=demo"), "\nrun hook post_install\n")
+	assert.Equal(t, "ze0s/demo: ok\n", mustRun(t, a, "doctor"))
+
+	repo := state.NewRepo(f, stateDir)
+
+	instance, err := repo.FindByKey(state.Key{Owner: "ze0s", Name: "demo"})
+	require.NoError(t, err)
+
+	instance.Resources = slices.DeleteFunc(instance.Resources, func(r state.Resource) bool { return r.Kind == "hook" })
+	require.NoError(t, repo.Store(instance))
+
+	out, err := run(t, a, "doctor")
+	require.EqualError(t, err, "found problems with 1 of 1 instances")
+	assert.Equal(t, "ze0s/demo: needs repair\n  hook post_install is still to run\n", out)
+
+	mustRun(t, a, "repair", "demo")
+	assert.Equal(t, "ze0s/demo: ok\n", mustRun(t, a, "doctor"))
 }

@@ -587,3 +587,11 @@ func TestConformance_Lock(t *testing.T) {
 		assert.ErrorIs(t, err, syscall.EISDIR)
 	})
 }
+
+func TestConformance_Run_UnknownUser(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, _ string) {
+		_, err := h.Run(t.Context(), Command{Name: "true", User: "bale-test-no-such-user"})
+		require.ErrorIs(t, err, ErrUserNotFound)
+		assert.EqualError(t, err, "could not run command true as user: bale-test-no-such-user: user not found")
+	})
+}

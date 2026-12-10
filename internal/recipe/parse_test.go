@@ -1266,3 +1266,155 @@ func TestParse_Secrets_Errors(t *testing.T) {
 		})
 	}
 }
+
+const testHookScript = `#!/bin/bash
+set -euo pipefail
+echo "$USERNAME"
+`
+
+func withHook() map[string]string {
+	files := withSecret()
+	files["recipe.toml"] += `
+[hooks.post_install]
+script = "hooks/set-login.sh"
+
+[hooks.post_install.env]
+PORT     = "{{inputs.port}}"
+USERNAME = "{{owner}}"
+PASSWORD = "{{secrets.password}}"
+`
+	files["hooks/set-login.sh"] = testHookScript
+
+	return files
+}
+
+func TestParse_Hooks(t *testing.T) {
+	got, err := Parse(toFS(withHook()))
+	require.NoError(t, err)
+
+	// A hook's env can hold a secret, which no other text outside a
+	// template can.
+	assert.Equal(t, map[string]*Hook{
+		HookPostInstall: {
+			Script: "hooks/set-login.sh",
+			Env: map[string]string{
+				"PORT":     "{{inputs.port}}",
+				"USERNAME": "{{owner}}",
+				"PASSWORD": "{{secrets.password}}",
+			},
+		},
+	}, got.Hooks.Each())
+	assert.Equal(t, map[string]string{"hooks/set-login.sh": testHookScript}, got.Scripts)
+}
+
+func TestParse_Hooks_None(t *testing.T) {
+	got, err := Parse(toFS(newTestFS()))
+	require.NoError(t, err)
+
+	assert.Empty(t, got.Hooks.Each())
+	assert.Empty(t, got.Scripts)
+}
+
+func TestParse_Hooks_Errors(t *testing.T) {
+	replace := func(file, from, to string) func(t *testing.T, files map[string]string) {
+		return func(t *testing.T, files map[string]string) {
+			t.Helper()
+
+			require.Contains(t, files[file], from, "the test recipe changed and this case no longer breaks it")
+
+			files[file] = strings.Replace(files[file], from, to, 1)
+		}
+	}
+
+	tests := []struct {
+		name    string
+		edit    func(t *testing.T, files map[string]string)
+		wantErr string
+	}{
+		{
+			name:    "no_script",
+			edit:    replace("recipe.toml", `script = "hooks/set-login.sh"`+"\n", ""),
+			wantErr: "invalid recipe autobrr: hook post_install has no script",
+		},
+		{
+			name:    "script_missing",
+			edit:    replace("recipe.toml", `script = "hooks/set-login.sh"`, `script = "hooks/missing.sh"`),
+			wantErr: "invalid recipe autobrr: could not read script of hook post_install",
+		},
+		{
+			// fs.FS keeps a script inside the recipe, as it does a template.
+			name:    "script_outside_the_recipe",
+			edit:    replace("recipe.toml", `script = "hooks/set-login.sh"`, `script = "../hooks/set-login.sh"`),
+			wantErr: "invalid recipe autobrr: could not read script of hook post_install",
+		},
+		{
+			name: "script_outside_hooks",
+			edit: func(t *testing.T, files map[string]string) {
+				t.Helper()
+
+				files["templates/set-login.sh"] = files["hooks/set-login.sh"]
+				replace("recipe.toml", `script = "hooks/set-login.sh"`, `script = "templates/set-login.sh"`)(t, files)
+			},
+			wantErr: "hook post_install: script templates/set-login.sh must be in hooks/",
+		},
+		{
+			name:    "script_not_bash",
+			edit:    replace("hooks/set-login.sh", "#!/bin/bash\n", "#!/bin/sh\n"),
+			wantErr: "hook post_install: script hooks/set-login.sh must start with #!/bin/bash, since bale runs it with bash",
+		},
+		{
+			name: "no_health",
+			edit: func(t *testing.T, files map[string]string) {
+				t.Helper()
+
+				replace("recipe.toml", "[health]\nhttp = \"/api/healthz/liveness\"\nport = \"{{inputs.port}}\"\n", "")(t, files)
+			},
+			wantErr: "hook post_install needs a health check, to run once the app answers",
+		},
+		{
+			name:    "invalid_env_name",
+			edit:    replace("recipe.toml", "PORT     = ", "PO-RT = "),
+			wantErr: "invalid hook post_install env name 'PO-RT': must be letters, digits and underscores",
+		},
+		{
+			name:    "env_path",
+			edit:    replace("recipe.toml", "PORT     = ", "PATH = "),
+			wantErr: "hook post_install env PATH is one bale sets",
+		},
+		{
+			name:    "env_home",
+			edit:    replace("recipe.toml", "PORT     = ", "HOME = "),
+			wantErr: "hook post_install env HOME is one bale sets",
+		},
+		{
+			name:    "env_of_two_lines",
+			edit:    replace("recipe.toml", `USERNAME = "{{owner}}"`, `USERNAME = "{{owner}}\nx"`),
+			wantErr: "hook post_install env USERNAME must be one line",
+		},
+		{
+			name:    "env_unknown_variable",
+			edit:    replace("recipe.toml", `USERNAME = "{{owner}}"`, `USERNAME = "{{inputs.user}}"`),
+			wantErr: "hook post_install env USERNAME: unknown variable 'inputs.user'",
+		},
+		{
+			name:    "unknown_hook",
+			edit:    replace("recipe.toml", "[hooks.post_install]\n", "[hooks.pre_install]\n"),
+			wantErr: "could not parse recipe.toml: unknown key",
+		},
+		{
+			name:    "unknown_key",
+			edit:    replace("recipe.toml", `script = "hooks/set-login.sh"`, `script = "hooks/set-login.sh"`+"\nuser = \"root\""),
+			wantErr: "could not parse recipe.toml: unknown key",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := withHook()
+			tt.edit(t, files)
+
+			got, err := Parse(toFS(files))
+			assert.Nil(t, got)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

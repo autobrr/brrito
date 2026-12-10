@@ -53,9 +53,14 @@ type Command struct {
 	Name string
 	Args []string
 	// Env holds extra variables as KEY=value, added to bale's own environment.
+	// A command with a User gets Env alone.
 	Env []string
 	// Dir is the working directory. Empty means bale's own.
 	Dir string
+	// User runs the command as this user, with its groups, in a process
+	// group of its own: what the command starts ends with it, and with ctx.
+	// Empty means bale's own user.
+	User string
 }
 
 func (c Command) String() string {

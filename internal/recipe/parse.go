@@ -3,7 +3,9 @@ package recipe
 import (
 	"bytes"
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 
 	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/pkg/errors"
@@ -38,25 +40,12 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		}
 	}
 
-	r.Templates = make(map[string]string, len(r.Files))
+	if err := r.loadTemplates(fsys); err != nil {
+		return nil, err
+	}
 
-	for n, file := range r.Files {
-		if file.Format == "" {
-			r.Files[n].Format = formatOf(file.Path)
-		}
-
-		if file.Template == "" {
-			continue
-		}
-
-		// fs.FS refuses rooted and dot-dot paths, so a template cannot reach
-		// outside the recipe.
-		content, err := fs.ReadFile(fsys, path.Clean(file.Template))
-		if err != nil {
-			return nil, errors.Wrap(err, "invalid recipe %s: could not read template of file '%s'", r.Name, file.Path)
-		}
-
-		r.Templates[file.Template] = string(content)
+	if err := r.loadScripts(fsys); err != nil {
+		return nil, err
 	}
 
 	if err := r.validate(); err != nil {
@@ -75,6 +64,56 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 	r.Lock = &lock
 
 	return &r, nil
+}
+
+// loadTemplates reads the template of every file, and fills in the format of
+// a file that names none.
+func (r *Recipe) loadTemplates(fsys fs.FS) error {
+	r.Templates = make(map[string]string, len(r.Files))
+
+	for n, file := range r.Files {
+		if file.Format == "" {
+			r.Files[n].Format = formatOf(file.Path)
+		}
+
+		if file.Template == "" {
+			continue
+		}
+
+		// fs.FS refuses rooted and dot-dot paths, so a template cannot reach
+		// outside the recipe.
+		content, err := fs.ReadFile(fsys, path.Clean(file.Template))
+		if err != nil {
+			return errors.Wrap(err, "invalid recipe %s: could not read template of file '%s'", r.Name, file.Path)
+		}
+
+		r.Templates[file.Template] = string(content)
+	}
+
+	return nil
+}
+
+// loadScripts reads the script of every hook, which fs.FS keeps inside the
+// recipe as it does a template.
+func (r *Recipe) loadScripts(fsys fs.FS) error {
+	hooks := r.Hooks.Each()
+	r.Scripts = make(map[string]string, len(hooks))
+
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		script := hooks[name].Script
+		if script == "" {
+			return errors.New("invalid recipe %s: hook %s has no script", r.Name, name)
+		}
+
+		content, err := fs.ReadFile(fsys, path.Clean(script))
+		if err != nil {
+			return errors.Wrap(err, "invalid recipe %s: could not read script of hook %s", r.Name, name)
+		}
+
+		r.Scripts[script] = string(content)
+	}
+
+	return nil
 }
 
 // decode reads one TOML file strictly: a key the target has no field for is

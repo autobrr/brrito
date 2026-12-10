@@ -184,6 +184,8 @@ func (p *printer) problems(plan *engine.Plan) {
 			problem = "changed"
 		case engine.ActionDelete, engine.ActionKeep:
 			problem = "no longer needed"
+		case engine.ActionRun:
+			problem = "still to run"
 		case engine.ActionNone:
 			continue
 		}

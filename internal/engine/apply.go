@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 )
@@ -22,6 +23,9 @@ const (
 	// rollbackTimeout bounds the undo of a failed apply. The undo runs even
 	// when the apply was canceled, so it needs a limit of its own.
 	rollbackTimeout = 2 * time.Minute
+
+	// hookTimeout bounds one hook. An apply holds the lock while it runs.
+	hookTimeout = 5 * time.Minute
 )
 
 // runner is the resource that runs the app. The engine stops and starts it
@@ -167,6 +171,10 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 	}
 
 	for _, step := range plan.Steps {
+		if isHook(step) {
+			continue
+		}
+
 		if err := e.step(ctx, step, &instance, j); err != nil {
 			return err
 		}
@@ -178,6 +186,16 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 
 	if err := e.waitHealthy(ctx, plan); err != nil {
 		return err
+	}
+
+	for _, step := range plan.Steps {
+		if !isHook(step) {
+			continue
+		}
+
+		if err := e.hook(ctx, step, &instance); err != nil {
+			return err
+		}
 	}
 
 	// A remove takes resources in reverse, so they are kept in the order
@@ -222,6 +240,42 @@ func (e *Engine) step(ctx context.Context, step Step, instance *state.Instance, 
 	}
 
 	if err != nil {
+		return err
+	}
+
+	e.listener(Event{Type: EventStepDone, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
+
+	return nil
+}
+
+// isHook reports whether a step runs a hook, which waits for the app to
+// answer. A hook that state no longer asks for is dropped with the rest.
+func isHook(step Step) bool {
+	return step.Kind == resource.KindHook && step.Action != ActionDelete
+}
+
+// hook runs the hook of a step, and records it once it ran.
+//
+// A hook has nothing to undo, so the journal leaves it out. State records it
+// after the script and not before, as put does with a resource: a kill in
+// between then runs the hook again, and never leaves one that did not run on
+// record as run.
+func (e *Engine) hook(ctx context.Context, step Step, instance *state.Instance) error {
+	key := instance.Key
+
+	recorded := state.Resource{Kind: step.Kind, ID: step.ID, Attrs: jsontext.Value("{}")}
+
+	if step.Action == ActionNone {
+		return e.record(instance, recorded)
+	}
+
+	e.listener(Event{Type: EventStep, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
+
+	if err := step.resource.Apply(ctx); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	if err := e.record(instance, recorded); err != nil {
 		return err
 	}
 
@@ -373,12 +427,15 @@ func (e *Engine) restart(ctx context.Context, plan *Plan, j *journal) error {
 }
 
 // changed reports whether any of the steps changes what the app runs on. A
-// resource that is kept changes in state alone.
+// resource that is kept changes in state alone, and a hook runs against the
+// app once it is up.
 func changed(steps []Step) bool {
 	return slices.ContainsFunc(steps, func(step Step) bool {
 		_, runs := step.resource.(runner)
 
-		return !runs && step.Action != ActionNone && step.Action != ActionKeep
+		// A hook changes the app's data and not what it runs on, whether it
+		// runs or state forgets it.
+		return !runs && step.Kind != resource.KindHook && step.Action != ActionNone && step.Action != ActionKeep
 	})
 }
 

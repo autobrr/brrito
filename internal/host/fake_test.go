@@ -43,6 +43,21 @@ func TestFake_Run(t *testing.T) {
 	assert.Equal(t, []Command{enable, isActive, enable}, f.Commands())
 }
 
+// A command run as a user needs one the machine has, as on a real one.
+func TestFake_Run_User(t *testing.T) {
+	f := NewFake()
+
+	cmd := Command{Name: "true", User: "ze0s"}
+
+	_, err := f.Run(t.Context(), cmd)
+	require.ErrorIs(t, err, ErrUserNotFound)
+
+	f.AddUser(User{Name: "ze0s", UID: 1000, GID: 1000, Home: "/home/ze0s"})
+
+	_, err = f.Run(t.Context(), cmd)
+	require.NoError(t, err)
+}
+
 func TestFake_Run_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

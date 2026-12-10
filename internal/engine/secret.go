@@ -219,3 +219,19 @@ func (e *Engine) Secrets(key state.Key) (map[string]string, error) {
 
 	return values, nil
 }
+
+// secretValues are the instance's secrets in each form a template gets them,
+// which a hook's error leaves out.
+func (i *instance) secretValues() []string {
+	values := make([]string, 0, 2*len(i.secrets))
+
+	for _, s := range i.secrets {
+		values = append(values, s.Value)
+
+		if rendered := s.Rendered(); rendered != s.Value {
+			values = append(values, rendered)
+		}
+	}
+
+	return values
+}

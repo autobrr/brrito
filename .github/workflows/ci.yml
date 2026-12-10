@@ -34,6 +34,13 @@ jobs:
           go-version-file: go.mod
       - name: go test
         run: go test -race -count=1 ./...
+      # A switch to another user needs root, which the run above lacks. The
+      # test binary is built as the runner and run as root on its own.
+      - name: go test as root
+        run: |
+          go test -c -o host.test ./internal/host
+          sudo ./host.test -test.run '^TestLocal_Run_OtherUser$' -test.v -test.count=1 | tee root.out
+          grep --quiet -- '--- PASS: TestLocal_Run_OtherUser' root.out
 
   golangci-lint:
     name: golangci-lint
@@ -74,6 +81,28 @@ jobs:
           ./gitleaks version
       - name: gitleaks scan
         run: ./gitleaks git . --config .gitleaks.toml --redact --exit-code 1
+
+  # A recipe's hooks run as shell, which no Go test reads. shellcheck is
+  # pinned by version and SHA-256, as gitleaks is.
+  shellcheck:
+    name: shellcheck
+    runs-on: monkci-ubuntu-24.04-2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install shellcheck
+        env:
+          SHELLCHECK_VERSION: "0.11.0"
+          SHELLCHECK_SHA256: "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6"
+        run: |
+          curl -sSfL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz" -o shellcheck.tar.gz
+          echo "${SHELLCHECK_SHA256}  shellcheck.tar.gz" | sha256sum -c -
+          tar -xzf shellcheck.tar.gz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          ./shellcheck --version
+      - name: shellcheck hooks
+        run: find recipes -path '*/hooks/*' -type f -print0 | xargs -0 --no-run-if-empty ./shellcheck
 
   govulncheck:
     name: govulncheck
