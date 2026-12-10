@@ -78,51 +78,83 @@ func CheckValue(value string) error {
 	return nil
 }
 
-// position returns where a placeholder stands, from the template's text on
-// its line up to the placeholder. XML has no position that changes the
-// escaping, since one escape serves text and attributes alike.
+// position returns where a placeholder stands, from the template's text up
+// to the placeholder. XML has no position that changes the escaping, since
+// one escape serves text and attributes alike.
 func (f FileFormat) position(before string) position {
 	switch f {
 	case FileFormatTOML:
 		return tomlPosition(before)
 	case FileFormatQtINI:
-		return qtINIPosition(before)
+		return qtINIPosition(lastLine(before))
 	case FileFormatXML:
 	}
 
 	return positionQuoted
 }
 
-// tomlPosition reads a TOML line up to a placeholder. A literal string, in
-// single quotes, can't escape anything, so it counts as bare. A multi-line
-// string reads as one string per line, which is stricter than TOML and never
-// laxer.
+// lastLine returns the text after the last line break.
+func lastLine(text string) string {
+	return text[strings.LastIndexByte(text, '\n')+1:]
+}
+
+// tomlPosition reads a TOML template from its start up to a placeholder. A
+// string can span lines, so the scan can't start at the placeholder's line.
+// A literal string, in single quotes, can't escape anything, so it counts as
+// bare. A basic string, in double quotes, escapes the same on one line or
+// several.
 func tomlPosition(before string) position {
-	// quote is the quote of the string the scan is in, and 0 outside one.
-	var quote byte
+	// delimiter is the quote of the string the scan is in, and "" outside
+	// one.
+	var delimiter string
 
 	for i := 0; i < len(before); i++ {
-		c := before[i]
+		rest := before[i:]
 
 		switch {
-		case quote == '"' && c == '\\':
-			i++
-		case quote != 0:
-			if c == quote {
-				quote = 0
+		case delimiter == "":
+			var skip int
+
+			delimiter, skip = tomlOpen(rest)
+			if skip < 0 {
+				return positionComment
 			}
-		case c == '#':
-			return positionComment
-		case c == '"' || c == '\'':
-			quote = c
+
+			i += skip
+		case delimiter[0] == '"' && rest[0] == '\\':
+			i++
+		case strings.HasPrefix(rest, delimiter):
+			i += len(delimiter) - 1
+			delimiter = ""
+		case rest[0] == '\n' && len(delimiter) == 1:
+			// A string on one line ends with it, whatever TOML makes of
+			// what is left.
+			delimiter = ""
 		}
 	}
 
-	if quote == '"' {
+	if delimiter == `"` || delimiter == `"""` {
 		return positionQuoted
 	}
 
 	return positionBare
+}
+
+// tomlOpen reads TOML outside a string, at the start of rest. It returns the
+// quote of a string that opens there, and how many more bytes the scan skips:
+// the rest of a quote, or a comment up to its line break. A comment that runs
+// to the end of rest gives -1.
+func tomlOpen(rest string) (string, int) {
+	switch {
+	case strings.HasPrefix(rest, `"""`) || strings.HasPrefix(rest, "'''"):
+		return rest[:3], 2
+	case rest[0] == '"' || rest[0] == '\'':
+		return rest[:1], 0
+	case rest[0] == '#':
+		return "", strings.IndexByte(rest, '\n')
+	}
+
+	return "", 0
 }
 
 // qtINIPosition reads a QSettings line up to a placeholder. QSettings takes a
@@ -161,7 +193,7 @@ func qtINIPosition(before string) position {
 // in key="{{x}}". QSettings reads a value that starts with @ as a typed one,
 // such as @ByteArray(...), so there a leading @ is doubled.
 func qtINIValueStart(before string) bool {
-	rest, ok := strings.CutSuffix(strings.TrimRight(before, " \t"), `"`)
+	rest, ok := strings.CutSuffix(strings.TrimRight(lastLine(before), " \t"), `"`)
 
 	return ok && strings.HasSuffix(strings.TrimRight(rest, " \t"), "=")
 }
@@ -176,8 +208,7 @@ var (
 )
 
 // escape returns value as text that reads back as value where it stands in
-// a file of the format. before is the template's text on the line up to the
-// placeholder.
+// a file of the format. before is the template's text up to the placeholder.
 func (f FileFormat) escape(value, before string) (string, error) {
 	if err := CheckValue(value); err != nil {
 		return "", err
@@ -238,9 +269,8 @@ func RenderFile(text string, format FileFormat, values map[string]string) (strin
 	for _, loc := range rxpExpression.FindAllStringIndex(text, -1) {
 		start, end := loc[0], loc[1]
 		name := strings.TrimSpace(text[start+2 : end-2])
-		lineStart := strings.LastIndexByte(text[:start], '\n') + 1
 
-		value, err := format.escape(values[name], text[lineStart:start])
+		value, err := format.escape(values[name], text[:start])
 		if err != nil {
 			return "", errors.Wrap(err, "could not render {{%s}}", name)
 		}
@@ -259,8 +289,9 @@ func RenderFile(text string, format FileFormat, values map[string]string) (strin
 // checkPlacements holds a template to where its values can be escaped. In
 // TOML and QSettings a value that can hold any text has to stand inside
 // double quotes, or in a comment, since outside them no escape exists. In XML
-// a value can't stand in a comment or a CDATA section, where no escape
-// exists either. plain says which variables only ever hold a plain value.
+// a value can't stand in a comment, a CDATA section or a processing
+// instruction, where no escape exists either. plain says which variables only
+// ever hold a plain value.
 func (f FileFormat) checkPlacements(text string, plain func(name string) bool) error {
 	for _, loc := range rxpExpression.FindAllStringIndex(text, -1) {
 		start, end := loc[0], loc[1]
@@ -268,8 +299,8 @@ func (f FileFormat) checkPlacements(text string, plain func(name string) bool) e
 		line := strings.Count(text[:start], "\n") + 1
 
 		if f == FileFormatXML {
-			if xmlInside(text[:start], "<!--", "-->") || xmlInside(text[:start], "<![CDATA[", "]]>") {
-				return errors.New("line %d: {{%s}} stands in a comment or a CDATA section, where it can't be escaped", line, name)
+			if xmlInside(text[:start], "<!--", "-->") || xmlInside(text[:start], "<![CDATA[", "]]>") || xmlInside(text[:start], "<?", "?>") {
+				return errors.New("line %d: {{%s}} stands in a comment, a CDATA section or a processing instruction, where it can't be escaped", line, name)
 			}
 
 			continue
@@ -279,8 +310,7 @@ func (f FileFormat) checkPlacements(text string, plain func(name string) bool) e
 			continue
 		}
 
-		lineStart := strings.LastIndexByte(text[:start], '\n') + 1
-		if f.position(text[lineStart:start]) == positionBare {
+		if f.position(text[:start]) == positionBare {
 			return errors.New("line %d: {{%s}} can hold any text, so it has to stand between double quotes", line, name)
 		}
 	}

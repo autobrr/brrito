@@ -72,6 +72,24 @@ func TestRenderFile_TOML(t *testing.T) {
 	assert.Equal(t, "x"+tricky+"y", got.Table["key"])
 }
 
+// A value in a basic string that spans lines reads back the same, with what
+// looks like a comment or another string around it.
+func TestRenderFile_TOMLMultiline(t *testing.T) {
+	text := "key = \"\"\"\nsay 'hi' # {{inputs.free}}\n\"\"\"\nother = \"{{inputs.free}}\"\n"
+	value := tricky + ` """ '''`
+
+	out, err := RenderFile(text, FileFormatTOML, map[string]string{"inputs.free": value})
+	require.NoError(t, err)
+
+	var got struct {
+		Key   string `toml:"key"`
+		Other string `toml:"other"`
+	}
+	require.NoError(t, toml.Unmarshal([]byte(out), &got))
+	assert.Equal(t, "say 'hi' # "+value+"\n", got.Key)
+	assert.Equal(t, value, got.Other)
+}
+
 // A value read back by an XML parser is the value that went in, in text and
 // in an attribute.
 func TestRenderFile_XML(t *testing.T) {
@@ -213,14 +231,22 @@ func TestCheckPlacements(t *testing.T) {
 		{name: "toml_bare", format: FileFormatTOML, text: "a = 1\nkey = {{inputs.free}}\n", wantErr: "line 2: {{inputs.free}} can hold any text, so it has to stand between double quotes"},
 		{name: "toml_literal", format: FileFormatTOML, text: "key = '{{inputs.free}}'\n", wantErr: "line 1: {{inputs.free}}"},
 		{name: "toml_hash_in_a_string", format: FileFormatTOML, text: "key = \"#\" {{inputs.free}}\n", wantErr: "line 1: {{inputs.free}}"},
+		// A string can span lines, and so can what it is.
+		{name: "toml_multiline_basic", format: FileFormatTOML, text: "key = \"\"\"\nsay \"hi\" # {{inputs.free}}\n\"\"\"\n"},
+		{name: "toml_multiline_literal", format: FileFormatTOML, text: "key = '''\na \" {{inputs.free}}\n'''\n", wantErr: "line 2: {{inputs.free}}"},
+		{name: "toml_after_a_multiline_string", format: FileFormatTOML, text: "key = \"\"\"\na\n\"\"\"\nother = {{inputs.free}}\n", wantErr: "line 4: {{inputs.free}}"},
+		{name: "toml_after_a_comment", format: FileFormatTOML, text: "# \"\nkey = {{inputs.free}}\n", wantErr: "line 2: {{inputs.free}}"},
+		{name: "toml_quoted_after_a_comment", format: FileFormatTOML, text: "# '\nkey = \"{{inputs.free}}\"\n"},
 		{name: "qt_ini_quoted", format: FileFormatQtINI, text: "[S]\nKey=\"{{inputs.free}}\"\n"},
 		{name: "qt_ini_comment", format: FileFormatQtINI, text: "; {{inputs.free}}\n"},
 		{name: "qt_ini_plain_bare", format: FileFormatQtINI, text: "Port={{inputs.port}}\n"},
 		{name: "qt_ini_bare", format: FileFormatQtINI, text: "[S]\nKey={{inputs.free}}\n", wantErr: "line 2: {{inputs.free}} can hold any text"},
 		{name: "qt_ini_after_a_closed_quote", format: FileFormatQtINI, text: "Key=\"a\\\"\"{{inputs.free}}\n", wantErr: "line 1: {{inputs.free}}"},
 		{name: "xml_anywhere", format: FileFormatXML, text: "<a b=\"{{inputs.free}}\">{{inputs.free}}</a>\n<!-- c -->{{inputs.free}}\n"},
-		{name: "xml_comment", format: FileFormatXML, text: "<a>\n<!-- {{inputs.port}} -->\n</a>\n", wantErr: "line 2: {{inputs.port}} stands in a comment or a CDATA section, where it can't be escaped"},
-		{name: "xml_cdata", format: FileFormatXML, text: "<a><![CDATA[{{inputs.free}}]]></a>\n", wantErr: "line 1: {{inputs.free}} stands in a comment or a CDATA section"},
+		{name: "xml_comment", format: FileFormatXML, text: "<a>\n<!-- {{inputs.port}} -->\n</a>\n", wantErr: "line 2: {{inputs.port}} stands in a comment, a CDATA section or a processing instruction, where it can't be escaped"},
+		{name: "xml_cdata", format: FileFormatXML, text: "<a><![CDATA[{{inputs.free}}]]></a>\n", wantErr: "line 1: {{inputs.free}} stands in a comment"},
+		{name: "xml_instruction", format: FileFormatXML, text: "<?app {{inputs.free}}?>\n<a/>\n", wantErr: "line 1: {{inputs.free}} stands in a comment"},
+		{name: "xml_after_a_comment", format: FileFormatXML, text: "<!-- c -->\n<a>{{inputs.free}}</a>\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
