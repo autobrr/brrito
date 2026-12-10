@@ -1,0 +1,369 @@
+package resource
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"strconv"
+	"testing"
+
+	"github.com/autobrr/bale/internal/host"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var _ resource = (*Package)(nil)
+
+// newAptHost returns a machine whose distro offers jq, which depends on
+// libjq1, and tree. apt has not fetched its lists yet.
+func newAptHost() *host.Fake {
+	f := host.NewFake()
+	f.AddMirrorPackage("jq", "libjq1")
+	f.AddMirrorPackage("libjq1")
+	f.AddMirrorPackage("tree")
+
+	return f
+}
+
+func findPackage(t *testing.T, f *host.Fake, name string) host.Package {
+	t.Helper()
+
+	found, err := f.Packages(t.Context(), []string{name})
+	require.NoError(t, err)
+
+	return found[0]
+}
+
+func TestPackage_Apply_Missing(t *testing.T) {
+	f := newAptHost()
+	lists := NewPackageLists(f)
+	p := NewPackage(f, lists, "jq", false)
+
+	change, err := p.Diff(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Change{Action: ActionCreate}, change)
+	assert.True(t, p.InstalledByBale, "Apply installs it")
+
+	require.NoError(t, p.Apply(t.Context()))
+
+	assert.Equal(t, host.Package{Name: "jq", Installed: true}, findPackage(t, f, "jq"))
+	assert.Equal(t, host.Package{Name: "libjq1", Installed: true, Auto: true}, findPackage(t, f, "libjq1"))
+
+	change, err = p.Diff(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Change{Action: ActionNone}, change)
+
+	// The lists are fetched once for the packages of an apply, so what the
+	// mirror offers after that is not seen.
+	f.AddMirrorPackage("curl")
+
+	err = NewPackage(f, lists, "curl", false).Apply(t.Context())
+	assert.ErrorContains(t, err, "could not install package: curl")
+	assert.ErrorContains(t, err, "Unable to locate package curl")
+
+	require.NoError(t, NewPackage(f, NewPackageLists(f), "curl", false).Apply(t.Context()))
+}
+
+func TestPackage_Apply_ListsLocked(t *testing.T) {
+	f := newAptHost()
+	lists := NewPackageLists(f)
+	p := NewPackage(f, lists, "jq", true)
+
+	f.LockAptLists(true)
+
+	err := p.Apply(t.Context())
+	assert.ErrorContains(t, err, "could not install package: jq")
+	assert.ErrorContains(t, err, "could not update package lists")
+	assert.False(t, findPackage(t, f, "jq").Installed)
+
+	// Lists that could not be fetched are fetched on the next try.
+	f.LockAptLists(false)
+
+	require.NoError(t, p.Apply(t.Context()))
+	assert.True(t, findPackage(t, f, "jq").Installed)
+}
+
+func TestPackage_Apply_InstallFails(t *testing.T) {
+	f := newAptHost()
+	p := NewPackage(f, NewPackageLists(f), "jq", false)
+
+	f.LockApt(true)
+
+	err := p.Apply(t.Context())
+	assert.ErrorContains(t, err, "could not install package: jq")
+	assert.ErrorContains(t, err, "Unable to acquire the dpkg frontend lock")
+}
+
+func TestPackage_Apply_HeldForAnother(t *testing.T) {
+	f := newAptHost()
+	f.PutPackage("libjq1", true)
+
+	p := NewPackage(f, NewPackageLists(f), "libjq1", false)
+
+	change, err := p.Diff(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Change{
+		Action:      ActionUpdate,
+		Differences: []Difference{{Field: "mark", Have: "auto", Want: "manual"}},
+	}, change)
+	assert.True(t, p.InstalledByBale, "Apply installs it by name")
+
+	// A package that is there needs no lists.
+	f.LockAptLists(true)
+
+	require.NoError(t, p.Apply(t.Context()))
+	assert.Equal(t, host.Package{Name: "libjq1", Installed: true}, findPackage(t, f, "libjq1"))
+}
+
+func TestPackage_Apply_InstalledByHand(t *testing.T) {
+	f := newAptHost()
+	f.PutPackage("tree", false)
+
+	p := NewPackage(f, NewPackageLists(f), "tree", false)
+
+	change, err := p.Diff(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Change{Action: ActionNone}, change)
+	assert.False(t, p.InstalledByBale, "it was there before bale")
+
+	// Nothing runs, so a held lock is no matter.
+	f.LockApt(true)
+
+	require.NoError(t, p.Apply(t.Context()))
+}
+
+func TestPackage_Apply_Recorded(t *testing.T) {
+	f := newAptHost()
+
+	p, err := LoadPackage(f, "jq", jsontext.Value(`{"installed_by_bale":true}`))
+	require.NoError(t, err)
+
+	assert.ErrorContains(t, p.Apply(t.Context()), "could not install package jq: it is one state keeps, and no recipe asks for it")
+	assert.False(t, findPackage(t, f, "jq").Installed)
+}
+
+func TestPackage_Attrs(t *testing.T) {
+	f := newAptHost()
+
+	attrs, err := NewPackage(f, nil, "jq", true).Attrs()
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"installed_by_bale":true}`, string(attrs))
+
+	// One that was there before bale says nothing.
+	attrs, err = NewPackage(f, nil, "jq", false).Attrs()
+	require.NoError(t, err)
+	assert.Equal(t, `{}`, string(attrs))
+
+	p, err := LoadPackage(f, "jq", jsontext.Value(`{"installed_by_bale":true}`))
+	require.NoError(t, err)
+	assert.Equal(t, "jq", p.ID())
+	assert.Equal(t, KindPackage, p.Kind())
+	assert.True(t, p.InstalledByBale)
+
+	_, err = LoadPackage(f, "jq", jsontext.Value(`{"installed_by_bale":"yes"}`))
+	assert.ErrorContains(t, err, "could not read package from state: jq")
+}
+
+func TestPackage_Delete(t *testing.T) {
+	tests := []struct {
+		name string
+		// put installs the package before the test, held for another's sake
+		// when auto is set.
+		put             bool
+		auto            bool
+		installedByBale bool
+		shared          bool
+		want            host.Package
+	}{
+		{
+			name:            "installed_by_bale",
+			put:             true,
+			installedByBale: true,
+			want:            host.Package{Name: "jq", Installed: true, Auto: true},
+		},
+		{
+			name: "installed_before_bale",
+			put:  true,
+			want: host.Package{Name: "jq", Installed: true},
+		},
+		{
+			name:            "another_instance_needs_it",
+			put:             true,
+			installedByBale: true,
+			shared:          true,
+			want:            host.Package{Name: "jq", Installed: true},
+		},
+		{
+			name:            "marked_already",
+			put:             true,
+			auto:            true,
+			installedByBale: true,
+			want:            host.Package{Name: "jq", Installed: true, Auto: true},
+		},
+		{
+			name:            "gone",
+			installedByBale: true,
+			want:            host.Package{Name: "jq"},
+		},
+	}
+	for _, tt := range tests {
+		for _, purge := range []bool{false, true} {
+			t.Run(tt.name+"/purge_"+strconv.FormatBool(purge), func(t *testing.T) {
+				f := newAptHost()
+				if tt.put {
+					f.PutPackage("jq", tt.auto)
+				}
+
+				p := NewPackage(f, nil, "jq", tt.installedByBale)
+				p.Share(tt.shared)
+
+				// bale never removes a package.
+				assert.True(t, p.Stays(purge))
+
+				require.NoError(t, p.Delete(t.Context(), purge))
+				assert.Equal(t, tt.want, findPackage(t, f, "jq"))
+
+				// A second delete has nothing left to do, so it runs nothing.
+				f.LockApt(true)
+				require.NoError(t, p.Delete(t.Context(), purge))
+			})
+		}
+	}
+}
+
+func TestPackage_Delete_MarkFails(t *testing.T) {
+	f := newAptHost()
+	f.PutPackage("jq", false)
+	f.LockApt(true)
+
+	err := NewPackage(f, nil, "jq", true).Delete(t.Context(), false)
+	assert.ErrorContains(t, err, "could not hand back package: jq")
+	assert.Equal(t, host.Package{Name: "jq", Installed: true}, findPackage(t, f, "jq"))
+}
+
+func TestPackage_Restore(t *testing.T) {
+	tests := []struct {
+		name string
+		// before is how the package was when the snapshot was taken, and
+		// change what the apply did to it after.
+		before func(f *host.Fake)
+		change func(t *testing.T, p *Package)
+		want   host.Package
+	}{
+		{
+			// bale cannot take away what it installed, and hands it back.
+			name:   "installed",
+			before: func(*host.Fake) {},
+			change: func(t *testing.T, p *Package) { require.NoError(t, p.Apply(t.Context())) },
+			want:   host.Package{Name: "jq", Installed: true, Auto: true},
+		},
+		{
+			name:   "marked_by_hand",
+			before: func(f *host.Fake) { f.PutPackage("jq", true) },
+			change: func(t *testing.T, p *Package) { require.NoError(t, p.Apply(t.Context())) },
+			want:   host.Package{Name: "jq", Installed: true, Auto: true},
+		},
+		{
+			name:   "handed_back",
+			before: func(f *host.Fake) { f.PutPackage("jq", false) },
+			change: func(t *testing.T, p *Package) { require.NoError(t, p.Delete(t.Context(), false)) },
+			want:   host.Package{Name: "jq", Installed: true},
+		},
+		{
+			name:   "unchanged",
+			before: func(f *host.Fake) { f.PutPackage("jq", false) },
+			change: func(*testing.T, *Package) {},
+			want:   host.Package{Name: "jq", Installed: true},
+		},
+		{
+			name:   "unchanged_auto",
+			before: func(f *host.Fake) { f.PutPackage("jq", true) },
+			change: func(*testing.T, *Package) {},
+			want:   host.Package{Name: "jq", Installed: true, Auto: true},
+		},
+		{
+			// Someone removed it since. There is nothing to put a mark on.
+			name:   "removed_since",
+			before: func(f *host.Fake) { f.PutPackage("jq", true) },
+			change: func(t *testing.T, p *Package) {
+				require.NoError(t, p.Apply(t.Context()))
+				p.apt.(*host.Fake).RemovePackage("jq")
+			},
+			want: host.Package{Name: "jq"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAptHost()
+			tt.before(f)
+
+			p := NewPackage(f, NewPackageLists(f), "jq", true)
+
+			snapshot, err := p.Snapshot(t.Context())
+			require.NoError(t, err)
+
+			tt.change(t, p)
+
+			require.NoError(t, p.Restore(t.Context(), snapshot))
+			assert.Equal(t, tt.want, findPackage(t, f, "jq"))
+
+			// Restored, it has nothing left to do, so it runs nothing.
+			f.LockApt(true)
+			require.NoError(t, p.Restore(t.Context(), snapshot))
+		})
+	}
+}
+
+func TestPackage_Restore_Fails(t *testing.T) {
+	tests := []struct {
+		name     string
+		snapshot string
+		auto     bool
+	}{
+		{name: "mark_by_hand", snapshot: `{"installed":true}`, auto: true},
+		{name: "mark_auto", snapshot: `{"installed":false}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAptHost()
+			f.PutPackage("jq", tt.auto)
+			f.LockApt(true)
+
+			err := NewPackage(f, nil, "jq", true).Restore(t.Context(), jsontext.Value(tt.snapshot))
+			assert.ErrorContains(t, err, "could not restore package: jq")
+			assert.Equal(t, tt.auto, findPackage(t, f, "jq").Auto)
+		})
+	}
+
+	f := newAptHost()
+	err := NewPackage(f, nil, "jq", true).Restore(t.Context(), jsontext.Value(`[]`))
+	assert.ErrorContains(t, err, "could not read snapshot of package: jq")
+}
+
+// TestPackage_Unanswered covers every call when dpkg and apt can't be asked.
+func TestPackage_Unanswered(t *testing.T) {
+	f := newAptHost()
+	f.PutPackage("jq", false)
+
+	p := NewPackage(f, NewPackageLists(f), "jq", true)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	calls := map[string]func() error{
+		"diff":     func() error { _, err := p.Diff(ctx); return err },
+		"apply":    func() error { return p.Apply(ctx) },
+		"delete":   func() error { return p.Delete(ctx, false) },
+		"snapshot": func() error { _, err := p.Snapshot(ctx); return err },
+		"restore":  func() error { return p.Restore(ctx, jsontext.Value(`{"installed":false}`)) },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			err := call()
+			assert.ErrorIs(t, err, context.Canceled)
+			assert.ErrorContains(t, err, "could not check package: jq")
+		})
+	}
+
+	assert.Equal(t, host.Package{Name: "jq", Installed: true}, findPackage(t, f, "jq"))
+}
