@@ -1,0 +1,310 @@
+package cli
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/pkg/errors"
+
+	"github.com/spf13/cobra"
+)
+
+const (
+	outputText = "text"
+	outputJSON = "json"
+)
+
+func addOutputFlag(command *cobra.Command, output *string) {
+	command.Flags().StringVarP(output, "output", "o", outputText, "output as text or json")
+}
+
+// printer writes what a command has to say, for a person or for a program.
+type printer struct {
+	w    io.Writer
+	json bool
+}
+
+func newPrinter(w io.Writer, output string) (*printer, error) {
+	switch output {
+	case outputText, "":
+		return &printer{w: w}, nil
+	case outputJSON:
+		return &printer{w: w, json: true}, nil
+	default:
+		return nil, errors.New("unsupported output '%s': must be text or json", output)
+	}
+}
+
+// line writes one line of text. A program that reads JSON gets none of them.
+func (p *printer) line(format string, args ...any) {
+	if p.json {
+		return
+	}
+
+	fmt.Fprintf(p.w, format+"\n", args...)
+}
+
+// value writes one JSON value on a line of its own.
+func (p *printer) value(v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return errors.Wrap(err, "could not encode output")
+	}
+
+	fmt.Fprintf(p.w, "%s\n", data)
+
+	return nil
+}
+
+type eventJSON struct {
+	Type   string `json:"type"`
+	Owner  string `json:"owner"`
+	Name   string `json:"name"`
+	Action string `json:"action,omitzero"`
+	Kind   string `json:"kind,omitzero"`
+	ID     string `json:"id,omitzero"`
+	URL    string `json:"url,omitzero"`
+	Error  string `json:"error,omitzero"`
+}
+
+// event writes what the engine does while it does it. As JSON every event
+// is a line, which is the stream a provisioning tool follows.
+func (p *printer) event(event engine.Event) {
+	if p.json {
+		line := eventJSON{
+			Type:   event.Type.String(),
+			Owner:  event.Instance.Owner,
+			Name:   event.Instance.Name,
+			Action: event.Action.String(),
+			Kind:   event.Kind,
+			ID:     event.ID,
+			URL:    event.URL,
+		}
+
+		if event.Err != nil {
+			line.Error = event.Err.Error()
+		}
+
+		// The listener has no way to fail. A line that cannot be written
+		// shows up as a failed write of whatever the command prints last.
+		_ = p.value(line)
+
+		return
+	}
+
+	switch event.Type {
+	case engine.EventStep:
+		p.line("%s %s %s", event.Action, event.Kind, event.ID)
+	case engine.EventRestart:
+		p.line("restart %s %s", event.Kind, event.ID)
+	case engine.EventHealthWait:
+		p.line("wait for %s", event.URL)
+	case engine.EventRollback:
+		p.line("failed, undoing the changes")
+	case engine.EventStepDone, engine.EventHealthy:
+	}
+}
+
+// planJSON is a plan. Recipe, version and inputs are left out only in a
+// doctor report for an instance that could not be planned.
+type planJSON struct {
+	Owner   string            `json:"owner"`
+	Name    string            `json:"name"`
+	Recipe  string            `json:"recipe,omitzero"`
+	Version string            `json:"version,omitzero"`
+	Inputs  map[string]string `json:"inputs,omitzero"`
+	Health  string            `json:"health,omitzero"`
+	Changes bool              `json:"changes"`
+	Steps   []stepJSON        `json:"steps"`
+}
+
+type stepJSON struct {
+	Action      string           `json:"action"`
+	Kind        string           `json:"kind"`
+	ID          string           `json:"id"`
+	Differences []differenceJSON `json:"differences,omitempty"`
+}
+
+type differenceJSON struct {
+	Field string `json:"field"`
+	Have  string `json:"have"`
+	Want  string `json:"want"`
+}
+
+func newPlanJSON(plan *engine.Plan) planJSON {
+	out := planJSON{
+		Owner:   plan.Instance.Owner,
+		Name:    plan.Instance.Name,
+		Recipe:  plan.Instance.Recipe,
+		Version: plan.Instance.Version,
+		Inputs:  plan.Instance.Inputs,
+		Health:  plan.Health,
+		Changes: plan.Changes(),
+		Steps:   make([]stepJSON, 0, len(plan.Steps)),
+	}
+
+	for _, step := range plan.Steps {
+		line := stepJSON{
+			Action: step.Action.String(),
+			Kind:   step.Kind,
+			ID:     step.ID,
+		}
+
+		for _, difference := range step.Differences {
+			line.Differences = append(line.Differences, differenceJSON(difference))
+		}
+
+		out.Steps = append(out.Steps, line)
+	}
+
+	return out
+}
+
+// plan writes what an apply would do. In text the steps that need nothing
+// are left out.
+func (p *printer) plan(plan *engine.Plan) error {
+	if p.json {
+		return p.value(newPlanJSON(plan))
+	}
+
+	if !plan.Changes() {
+		p.line("%s %s is up to date", plan.Instance.Key, plan.Instance.Version)
+
+		return nil
+	}
+
+	p.steps(plan, "")
+
+	return nil
+}
+
+// steps writes the steps of a plan that change something, each followed by
+// what differs.
+func (p *printer) steps(plan *engine.Plan, indent string) {
+	for _, step := range plan.Steps {
+		if step.Action == engine.ActionNone {
+			continue
+		}
+
+		p.line("%s%s %s %s", indent, step.Action, step.Kind, step.ID)
+
+		for _, difference := range step.Differences {
+			p.line("%s  %s: %s -> %s", indent, difference.Field, difference.Have, difference.Want)
+		}
+	}
+}
+
+type statusJSON struct {
+	Owner   string            `json:"owner"`
+	Name    string            `json:"name"`
+	Recipe  string            `json:"recipe"`
+	Version string            `json:"version"`
+	Inputs  map[string]string `json:"inputs"`
+	Unit    string            `json:"unit,omitzero"`
+	Enabled bool              `json:"enabled"`
+	Active  string            `json:"active,omitzero"`
+	Health  *healthJSON       `json:"health,omitzero"`
+}
+
+type healthJSON struct {
+	URL    string `json:"url"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitzero"`
+}
+
+func newStatusJSON(status *engine.Status) statusJSON {
+	out := statusJSON{
+		Owner:   status.Instance.Owner,
+		Name:    status.Instance.Name,
+		Recipe:  status.Instance.Recipe,
+		Version: status.Instance.Version,
+		Inputs:  status.Instance.Inputs,
+		Unit:    status.Unit,
+		Enabled: status.Enabled,
+		Active:  status.Active,
+	}
+
+	if status.Health != nil {
+		out.Health = &healthJSON{
+			URL:    status.Health.URL,
+			OK:     status.Health.OK,
+			Detail: status.Health.Detail,
+		}
+	}
+
+	return out
+}
+
+func (p *printer) status(status *engine.Status) error {
+	if p.json {
+		return p.value(newStatusJSON(status))
+	}
+
+	p.line("Instance: %s", status.Instance.Key)
+	p.line("Recipe:   %s", status.Instance.Recipe)
+	p.line("Version:  %s", status.Instance.Version)
+
+	if status.Unit != "" {
+		enabled := "enabled"
+		if !status.Enabled {
+			enabled = "disabled"
+		}
+
+		p.line("Unit:     %s, %s, %s", status.Unit, status.Active, enabled)
+	}
+
+	switch {
+	case status.Health == nil:
+	case status.Health.OK:
+		p.line("Health:   healthy at %s", status.Health.URL)
+	default:
+		p.line("Health:   unhealthy, %s", status.Health.Detail)
+	}
+
+	if len(status.Instance.Inputs) > 0 {
+		p.line("Inputs:")
+
+		for _, name := range slices.Sorted(maps.Keys(status.Instance.Inputs)) {
+			p.line("  %s = %s", name, status.Instance.Inputs[name])
+		}
+	}
+
+	return nil
+}
+
+func (p *printer) list(statuses []engine.Status) error {
+	if p.json {
+		out := make([]statusJSON, 0, len(statuses))
+		for _, status := range statuses {
+			out = append(out, newStatusJSON(&status))
+		}
+
+		return p.value(out)
+	}
+
+	table := tabwriter.NewWriter(p.w, 0, 0, 2, ' ', 0)
+
+	fmt.Fprintln(table, "NAME\tOWNER\tRECIPE\tVERSION\tSTATE")
+
+	for _, status := range statuses {
+		fmt.Fprintln(table, strings.Join([]string{
+			status.Instance.Name,
+			status.Instance.Owner,
+			status.Instance.Recipe,
+			status.Instance.Version,
+			status.Active,
+		}, "\t"))
+	}
+
+	if err := table.Flush(); err != nil {
+		return errors.Wrap(err, "could not write output")
+	}
+
+	return nil
+}

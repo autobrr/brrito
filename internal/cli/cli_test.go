@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"testing/fstest"
+
+	"github.com/autobrr/bale/internal/catalog"
+	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/internal/store"
+
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	testHome    = "/home/ze0s"
+	testConfig  = testHome + "/.config/demo"
+	testUnit    = "bale-demo.service"
+	testUnitDir = "/etc/systemd/system"
+	testLink    = "/var/lib/bale/instances/ze0s/demo/current"
+	testHealth  = "http://127.0.0.1:7474/healthz"
+)
+
+const testRecipe = `
+schema      = 1
+name        = "demo"
+description = "A demo app"
+homepage    = "https://example.com"
+
+[inputs.port]
+type    = "port"
+default = 7474
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["demo"]
+
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+[[file]]
+path     = "{{config_dir}}/config.toml"
+template = "templates/config.toml"
+mode     = "seed"
+perm     = "0600"
+
+[[file]]
+path     = "{{config_dir}}/managed.conf"
+template = "templates/managed.conf"
+mode     = "managed"
+
+[service]
+exec = "{{bin}}/demo --config={{config_dir}}"
+
+[health]
+http = "/healthz"
+port = "{{inputs.port}}"
+`
+
+// testArchive is a release of the demo app: a tar.gz with its one program.
+func testArchive(t *testing.T) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+
+	program := []byte("#!/bin/sh\n")
+
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "demo", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(program))}))
+
+	_, err := tw.Write(program)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	require.NoError(t, zw.Close())
+
+	return buf.Bytes()
+}
+
+// releases serves the demo release, whatever the URL.
+type releases struct {
+	archive []byte
+}
+
+func (r *releases) Do(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		Status:     "200 OK",
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader(r.archive)),
+	}, nil
+}
+
+// newTestApp returns the commands' app on a fake machine that has one user
+// and nothing installed. The engine, the store and the catalog are the real
+// ones, so a command runs here as it does on a machine.
+func newTestApp(t *testing.T) (*app, *host.Fake) {
+	t.Helper()
+
+	f := host.NewFake()
+	f.AddUser(host.User{Name: "ze0s", UID: 1000, GID: 1000, Home: testHome})
+	require.NoError(t, f.MkdirAll(testHome, 0o755))
+	require.NoError(t, f.Chown(testHome, 1000, 1000))
+	require.NoError(t, f.MkdirAll(testUnitDir, 0o755))
+
+	// An app answers for as long as its unit runs. The tests install a
+	// second instance, which gets the next port up.
+	f.OnHTTP(func(url string) (int, error) {
+		unit := testUnit
+		if strings.Contains(url, ":7475/") {
+			unit = "bale-second.service"
+		}
+
+		if f.Unit(unit).Active != host.UnitActive {
+			return 0, syscall.ECONNREFUSED
+		}
+
+		return http.StatusOK, nil
+	})
+
+	archive := testArchive(t)
+	sum := sha256.Sum256(archive)
+
+	lock := `
+schema = 1
+
+[[version]]
+version = "2.0.0"
+
+[version.prebuilt.` + runtime.GOARCH + `]
+url    = "https://example.com/demo_2.0.0.tar.gz"
+sha256 = "` + hex.EncodeToString(sum[:]) + `"
+`
+
+	recipes, err := catalog.NewCatalog(fstest.MapFS{
+		"demo/recipe.toml":            {Data: []byte(testRecipe)},
+		"demo/versions.lock":          {Data: []byte(lock)},
+		"demo/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
+		"demo/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
+	})
+	require.NoError(t, err)
+
+	artifacts := store.NewStore(f, &releases{archive: archive}, storeDir, cacheDir)
+	e := engine.NewEngine(f, recipes, state.NewRepo(f, stateDir), artifacts)
+
+	return &app{
+		engine: func() (engineService, error) { return e, nil },
+	}, f
+}
+
+// run runs bale with the arguments and returns what it printed.
+func run(t *testing.T, a *app, args ...string) (string, error) {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	command := newRootCommand(a)
+	command.SetOut(&out)
+	command.SetErr(io.Discard)
+	command.SetArgs(args)
+
+	err := command.ExecuteContext(t.Context())
+
+	return out.String(), err
+}
+
+// mustRun runs a command that has to succeed.
+func mustRun(t *testing.T, a *app, args ...string) string {
+	t.Helper()
+
+	out, err := run(t, a, args...)
+	require.NoError(t, err)
+
+	return out
+}
+
+// lines splits what a command printed into its lines.
+func lines(out string) []string {
+	return strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+}

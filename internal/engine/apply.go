@@ -84,7 +84,18 @@ func (e *Engine) install(ctx context.Context, req Request) (*Plan, error) {
 
 // Doctor plans an instance as state holds it and applies nothing. Every step
 // of the plan that is not a no-op is something wrong on the machine.
+//
+// It takes the lock, so that it never looks while an apply runs. The journal
+// of an apply in progress would read as one that a kill cut short, and an
+// instance halfway through a change would read as broken.
 func (e *Engine) Doctor(ctx context.Context, key state.Key) (*Plan, error) {
+	unlock, err := e.state.Lock()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not check instance: %s", key)
+	}
+
+	defer func() { _ = unlock() }()
+
 	req, err := e.request(key)
 	if err != nil {
 		return nil, err

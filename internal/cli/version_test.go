@@ -48,7 +48,7 @@ func TestCommandVersion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			command := newRootCommand()
+			command := newRootCommand(newApp())
 			command.SetOut(&out)
 			command.SetErr(io.Discard)
 			command.SetArgs(tt.args.args)

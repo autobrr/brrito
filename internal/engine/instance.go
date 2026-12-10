@@ -65,7 +65,7 @@ type instance struct {
 func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 	r, err := e.recipes.FindByName(req.Recipe)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not find recipe: %s", req.Recipe)
+		return nil, err //nolint:wrapcheck // The catalog's error names the recipe, and a wrap would say it twice.
 	}
 
 	if r.Source.Prebuilt == nil {
@@ -77,6 +77,10 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		return nil, errors.Wrap(err, "could not use instance name")
 	}
 
+	if err := e.nameFree(key); err != nil {
+		return nil, err
+	}
+
 	recorded, err := e.recorded(key, r)
 	if err != nil {
 		return nil, err
@@ -85,6 +89,10 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 	owner, err := e.host.LookupUser(key.Owner)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not find owner of instance: %s", key)
+	}
+
+	if owner.UID == 0 {
+		return nil, errors.New("instance %s would run as root, and apps do not run as root", key)
 	}
 
 	// The config directory is made from the home, and bale works as root. A
@@ -123,6 +131,23 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 	}
 
 	return i, nil
+}
+
+// nameFree refuses a name that another owner's instance has. The unit is
+// named after the instance alone, so the two would share one unit file.
+func (e *Engine) nameFree(key state.Key) error {
+	keys, err := e.state.List()
+	if err != nil {
+		return errors.Wrap(err, "could not list instances")
+	}
+
+	for _, other := range keys {
+		if other.Name == key.Name && other.Owner != key.Owner {
+			return errors.New("instance name '%s' is taken by %s, and a name can be used once on a machine", key.Name, other)
+		}
+	}
+
+	return nil
 }
 
 // recorded returns what state holds of the instance, or nil for a new one.

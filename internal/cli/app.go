@@ -1,0 +1,77 @@
+package cli
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/autobrr/bale/internal/catalog"
+	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/internal/store"
+	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/bale/recipes"
+)
+
+const (
+	stateDir = "/var/lib/bale"
+	storeDir = "/opt/bale/store"
+	cacheDir = stateDir + "/cache"
+
+	// A download may take as long as it needs. A server that accepts the
+	// connection and then says nothing may not.
+	downloadHeaderTimeout = 30 * time.Second
+)
+
+type engineService interface {
+	OnEvent(listener func(engine.Event))
+
+	Plan(ctx context.Context, req engine.Request) (*engine.Plan, error)
+	Install(ctx context.Context, req engine.Request) (*engine.Plan, error)
+	Repair(ctx context.Context, key state.Key) (*engine.Plan, error)
+	Doctor(ctx context.Context, key state.Key) (*engine.Plan, error)
+	Remove(ctx context.Context, key state.Key, purge bool) error
+
+	Find(name string) (state.Key, error)
+	List(ctx context.Context) ([]engine.Status, error)
+	Status(ctx context.Context, key state.Key) (*engine.Status, error)
+	Logs(ctx context.Context, key state.Key, lines int) (string, error)
+}
+
+// app is what the commands share.
+type app struct {
+	// engine builds the engine when a command first needs it. A command
+	// that needs none, such as version, then runs as any user.
+	engine func() (engineService, error)
+	// sudoUser is who ran bale through sudo, empty when nobody did.
+	sudoUser string
+}
+
+func newApp() *app {
+	return &app{
+		engine:   newEngine,
+		sudoUser: os.Getenv("SUDO_USER"),
+	}
+}
+
+// newEngine builds the engine for the machine bale runs on.
+func newEngine() (engineService, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("bale manages system services and has to run as root, so run it with sudo")
+	}
+
+	recipeCatalog, err := catalog.NewCatalog(recipes.FS)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not load recipes")
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // The default transport is an *http.Transport.
+	transport.ResponseHeaderTimeout = downloadHeaderTimeout
+
+	local := host.NewLocal()
+	artifacts := store.NewStore(local, &http.Client{Transport: transport}, storeDir, cacheDir)
+
+	return engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts), nil
+}
