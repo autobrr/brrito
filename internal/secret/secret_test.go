@@ -93,8 +93,8 @@ func TestSecret_Valid(t *testing.T) {
 			secret: Secret{Value: "adminadmin", Form: FormQBittorrentPBKDF2, Derived: "ARQ77eY1NUZaQsuDHbIMCA=="},
 		},
 		{
-			name:   "qbittorrent_short_salt",
-			secret: Secret{Value: "adminadmin", Form: FormQBittorrentPBKDF2, Derived: "ARQ77eY1NUZaQsuDHbIM:0WMRkYTUWVT9wVvdDtHAjU9b3b7uB8NR1Gur2hmQCvCDpm39Q+PsJRJPaCU51dEiz+dTzh8qbPsL8WkFljQYFQ=="},
+			name:   "qbittorrent_three_parts",
+			secret: Secret{Value: "adminadmin", Form: FormQBittorrentPBKDF2, Derived: "ARQ77eY1NUZaQsuDHbIMCA==:0WMRkYTUWVT9wVvdDtHAjU9b3b7uB8NR1Gur2hmQCvCDpm39Q+PsJRJPaCU51dEiz+dTzh8qbPsL8WkFljQYFQ==:x"},
 		},
 		{
 			name:   "qbittorrent_salt_not_base64",

@@ -32,8 +32,8 @@ const (
 	// password in WebUI\Password_PBKDF2: base64 of the salt and of the key,
 	// with a colon between.
 	FormQBittorrentPBKDF2 Form = "qbittorrent-pbkdf2"
-	// FormBcrypt is a bcrypt hash, the one hash nginx and Apache both check
-	// a basic auth password against.
+	// FormBcrypt is a bcrypt hash, which nginx and Apache check a basic auth
+	// password against.
 	FormBcrypt Form = "bcrypt"
 )
 
@@ -121,23 +121,22 @@ func qbittorrentKey(value string, salt []byte) ([]byte, error) {
 }
 
 // Valid reports whether Derived is the form of Value. It is unless someone
-// changed the one and not the other.
+// changed the one and not the other. A hash is checked the way the app checks
+// a password against it, so one the app takes is valid.
 func (s Secret) Valid() bool {
 	switch s.Form {
 	case FormPlain:
 		return s.Derived == ""
 	case FormQBittorrentPBKDF2:
-		encodedSalt, encodedKey, ok := strings.Cut(s.Derived, ":")
-		if !ok {
+		// Without a colon the key is empty, and no key matches that.
+		encodedSalt, encodedKey, _ := strings.Cut(s.Derived, ":")
+
+		salt, err := base64.StdEncoding.DecodeString(encodedSalt)
+		if err != nil {
 			return false
 		}
 
-		salt, err := base64.StdEncoding.Strict().DecodeString(encodedSalt)
-		if err != nil || len(salt) != qbittorrentSaltSize {
-			return false
-		}
-
-		want, err := base64.StdEncoding.Strict().DecodeString(encodedKey)
+		want, err := base64.StdEncoding.DecodeString(encodedKey)
 		if err != nil {
 			return false
 		}
@@ -177,8 +176,8 @@ func Encode(secrets map[string]Secret) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// Decode reads the file that keeps secrets. The error never holds what the
-// file does.
+// Decode reads the file that keeps secrets. An error may name a secret, and
+// never holds its value or its hash.
 func Decode(data []byte) (map[string]Secret, error) {
 	// The schema number is read on its own first, as for state: a newer bale
 	// may give the other fields another shape.

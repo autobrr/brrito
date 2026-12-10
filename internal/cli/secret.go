@@ -88,11 +88,6 @@ type secretsJSON struct {
 // secrets writes each secret as name = value, in name order.
 func (p *printer) secrets(key state.Key, secrets map[string]string) error {
 	if p.json {
-		// An instance without secrets has an empty object, not null.
-		if secrets == nil {
-			secrets = map[string]string{}
-		}
-
 		return p.value(secretsJSON{Owner: key.Owner, Name: key.Name, Secrets: secrets})
 	}
 

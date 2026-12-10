@@ -27,9 +27,10 @@ another one or --version picks one the recipe pins.
 Secrets, such as the password of an app's web UI, are made at the first
 install and kept for root, and bale secret prints them. To give one yourself,
 put it in a file for --secret-file, or in the environment as
-BALE_SECRET_<NAME>, as BALE_SECRET_WEBUI_PASSWORD for webui_password. A secret
-is never an argument, which every user can read in ps. An instance keeps its
-secrets as they are.`
+BALE_SECRET_<NAME>, as BALE_SECRET_WEBUI_PASSWORD for webui_password. sudo
+leaves the environment behind unless --preserve-env names the variable. A
+secret is never an argument, which every user can read in ps. An instance
+keeps its secrets as they are.`
 
 func CommandInstall(a *app) *cobra.Command {
 	var command = &cobra.Command{

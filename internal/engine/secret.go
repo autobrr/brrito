@@ -26,11 +26,12 @@ func SecretEnv(name string) string {
 }
 
 // resolveSecrets picks the value of each secret the recipe declares: what
-// the instance keeps, then what the request gives, then a new one. It puts
-// the form each template gets into the values.
+// the instance keeps, or else what the request gives, or else a new one. It
+// puts the form each template gets into the values.
 //
-// A secret the instance keeps does not change. Its config is seeded with the
-// form the secret had, and a new hash would never reach the app.
+// A secret the instance keeps does not change, and a request that gives
+// another value is refused. A seeded config may hold a hash of the value,
+// and a new value would never reach the app.
 func (e *Engine) resolveSecrets(i *instance, req Request) error {
 	for _, name := range slices.Sorted(maps.Keys(req.Secrets)) {
 		if _, ok := i.recipe.Secrets[name]; !ok {
@@ -183,7 +184,9 @@ func (e *Engine) secretsFile(i *instance) (*resource.File, error) {
 	return resource.NewFile(e.host, e.state.SecretsPath(i.key), data, resource.ModeKeep, secretsPerm, resource.Owner{}), nil
 }
 
-// Secrets returns the value of each secret an instance keeps, by name.
+// Secrets returns the value of each secret an instance keeps, by name. The
+// map is empty and not nil for an instance that keeps none, so it reads as
+// an empty object in JSON.
 func (e *Engine) Secrets(key state.Key) (map[string]string, error) {
 	instance, err := e.state.FindByKey(key)
 	if err != nil {

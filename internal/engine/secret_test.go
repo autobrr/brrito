@@ -160,6 +160,8 @@ func TestInstall_Secrets(t *testing.T) {
 		assert.Len(t, s.Value, 26, name)
 	}
 
+	assert.NotEqual(t, secrets["password"].Value, secrets["token"].Value)
+
 	assert.Equal(t, secret.FormQBittorrentPBKDF2, secrets["password"].Form)
 	assert.Equal(t, secret.FormPlain, secrets["token"].Form)
 	assert.Equal(t, secret.FormBcrypt, secrets["basic"].Form)
@@ -416,6 +418,43 @@ func TestInstall_Secrets_RolledBack(t *testing.T) {
 
 	_, err = repo.FindByKey(keeperKey)
 	require.ErrorIs(t, err, state.ErrNotFound)
+}
+
+// A value someone wrote into the file is held to what a given one is.
+func TestInstall_Secrets_KeptInvalid(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		wantErr string
+	}{
+		{
+			name:    "control_character",
+			value:   "a\nb",
+			wantErr: "could not use secret 'token' that instance ze0s/keeper keeps: value has a control character, such as a line break or a tab, at byte 1",
+		},
+		{
+			name:    "empty",
+			wantErr: "could not use secret 'token' that instance ze0s/keeper keeps: value is empty",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, _ := newKeeperEngine(t)
+
+			_, err := e.Install(t.Context(), keeperRequest)
+			require.NoError(t, err)
+
+			secrets := readSecrets(t, f)
+			secrets["token"] = secret.Secret{Value: tt.value, Form: secret.FormPlain}
+
+			data, err := secret.Encode(secrets)
+			require.NoError(t, err)
+			require.NoError(t, f.WriteFile(keeperSecrets, data, 0o600))
+
+			_, err = e.Install(t.Context(), keeperRequest)
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
 }
 
 // A secret whose recipe now names another form gets that form of the value
