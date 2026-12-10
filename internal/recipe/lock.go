@@ -113,7 +113,7 @@ func (l *Lock) validate(r *Recipe) error {
 			return errors.New("version %s has no prebuilt artifact", v.Version)
 		}
 
-		if err := v.validateArtifacts(r.Variants); err != nil {
+		if err := v.validateArtifacts(r); err != nil {
 			return errors.Wrap(err, "version %s", v.Version)
 		}
 	}
@@ -121,11 +121,11 @@ func (l *Lock) validate(r *Recipe) error {
 	return l.validateOrder()
 }
 
-func (v LockVersion) validateArtifacts(variants map[string]Variant) error {
+func (v LockVersion) validateArtifacts(r *Recipe) error {
 	seen := make(map[string]struct{}, len(v.Prebuilt))
 
 	for _, a := range v.Prebuilt {
-		if err := a.validate(variants); err != nil {
+		if err := a.validate(r); err != nil {
 			return err
 		}
 
@@ -184,14 +184,14 @@ func versionNumbers(version string) ([]uint64, bool) {
 	return numbers, true
 }
 
-func (a Artifact) validate(variants map[string]Variant) error {
+func (a Artifact) validate(r *Recipe) error {
 	if !slices.Contains(architectures, a.Arch) {
 		return errors.New("unknown architecture '%s': must be amd64 or arm64", a.Arch)
 	}
 
 	label := a.label()
 
-	if err := a.validateVariants(variants); err != nil {
+	if err := a.validateVariants(r.Variants); err != nil {
 		return errors.Wrap(err, "%s artifact", label)
 	}
 
@@ -207,6 +207,13 @@ func (a Artifact) validate(variants map[string]Variant) error {
 
 	if strings.Trim(u.Path, "/") == "" {
 		return errors.New("%s url '%s' names no file", label, a.URL)
+	}
+
+	// The store takes the format from the recipe and not from the URL. A
+	// recipe that left the format out for a bare binary would fail at
+	// install, so the lock is held to the suffix the format has.
+	if r.Source.Prebuilt != nil && r.Source.Prebuilt.Format == FormatTarGz && !isTarGz(u.Path) {
+		return errors.New("%s url '%s' is not a .tar.gz or .tgz: set format = \"binary\" in source.prebuilt for a download that is the program itself", label, a.URL)
 	}
 
 	if !rxpSHA256.MatchString(a.SHA256) {
@@ -238,6 +245,10 @@ func (a Artifact) validateVariants(variants map[string]Variant) error {
 	}
 
 	return nil
+}
+
+func isTarGz(urlPath string) bool {
+	return strings.HasSuffix(urlPath, ".tar.gz") || strings.HasSuffix(urlPath, ".tgz")
 }
 
 // label names the artifact in an error, such as "amd64" or

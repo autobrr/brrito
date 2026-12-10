@@ -1,0 +1,55 @@
+schema      = 1
+name        = "qbittorrent"
+description = "BitTorrent client with a web UI, from static builds"
+homepage    = "https://www.qbittorrent.org"
+
+[inputs.host]
+type        = "string"
+description = "Address the web UI listens on. It is written into the config at the first install only. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+default     = "127.0.0.1"
+
+[inputs.webui_port]
+type        = "port"
+description = "Port the web UI listens on"
+default     = 8080
+
+[inputs.peer_port]
+type        = "port"
+description = "Port qBittorrent takes incoming peer connections on, on every address"
+
+[variants.libtorrent]
+description = "libtorrent line qBittorrent is built against. Some private trackers allow 1.2 only"
+values      = ["1.2", "2.1"]
+default     = "2.1"
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+format = "binary"
+bins   = ["qbittorrent-nox"]
+
+# The config, the resume data and the logs live in here, and the config holds
+# the web UI password.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# qBittorrent writes this file back whenever it saves its settings, so bale
+# writes it once and leaves it to the app. The service's umask gives the file
+# qBittorrent writes 0644, so the directory's 0700 keeps the password private.
+[[file]]
+path     = "{{config_dir}}/qBittorrent/config/qBittorrent.conf"
+template = "templates/qBittorrent.conf"
+mode     = "seed"
+perm     = "0600"
+
+# Both ports go on the command line, which bale rewrites on every apply, so a
+# change reaches an installed instance. The web UI address has no flag.
+[service]
+exec = "{{bin}}/qbittorrent-nox --profile={{config_dir}} --webui-port={{inputs.webui_port}} --torrenting-port={{inputs.peer_port}} --confirm-legal-notice"
+
+# Every API path needs a login. The login page answers without one.
+[health]
+http = "/"
+port = "{{inputs.webui_port}}"

@@ -26,6 +26,10 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, err
 	}
 
+	if r.Source.Prebuilt != nil && r.Source.Prebuilt.Format == "" {
+		r.Source.Prebuilt.Format = FormatTarGz
+	}
+
 	r.Templates = make(map[string]string, len(r.Files))
 
 	for _, file := range r.Files {

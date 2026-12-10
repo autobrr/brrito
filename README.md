@@ -5,7 +5,7 @@ A seedbox app installer for Debian and Ubuntu. bale installs, upgrades, repairs 
 bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, written in Go.
 
 > [!WARNING]
-> bale is in early development. It installs one app, autobrr, and its commands and file layout will still change.
+> bale is in early development. It installs two apps, autobrr and qBittorrent, and its commands and file layout will still change.
 
 ## Goals
 
@@ -36,6 +36,12 @@ A second instance of an app takes a name of its own, and bale picks a free port 
 
 ```sh
 sudo bale install autobrr --name autobrr2
+```
+
+Some apps come in variants, such as the libtorrent line qBittorrent is built against. `--set` picks one, and `--version` picks the version.
+
+```sh
+sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set libtorrent=1.2
 ```
 
 An install that fails puts back everything it changed. Every command runs without a terminal, and `--output=json` prints JSON in place of text.

@@ -70,6 +70,17 @@ type httpClient interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
+// Format is how a download holds the app.
+type Format string
+
+const (
+	// FormatTarGz is a gzipped tar archive, unpacked into the artifact.
+	FormatTarGz Format = "tar.gz"
+	// FormatBinary is a download that is the program itself, such as a
+	// static build. It goes into the artifact under the name of its one bin.
+	FormatBinary Format = "binary"
+)
+
 // Artifact is one download for one version of an app.
 type Artifact struct {
 	// App is the name of the recipe.
@@ -77,8 +88,9 @@ type Artifact struct {
 	Version string
 	URL     string
 	SHA256  string
+	Format  Format
 	// Bins are the executables inside the download, as paths relative to
-	// its root.
+	// its root. A binary download has one, which is the name it gets.
 	Bins []string
 }
 
@@ -90,7 +102,16 @@ func (a Artifact) ID() string {
 	// The order a recipe lists its bins in changes nothing in the directory.
 	// A line break keeps them apart, which validate refuses inside a bin.
 	bins := slices.Sorted(slices.Values(a.Bins))
-	sum := sha256.Sum256([]byte(a.SHA256 + "\n" + strings.Join(bins, "\n")))
+	input := a.SHA256 + "\n" + strings.Join(bins, "\n")
+
+	// A tar.gz hashes as it did before formats existed, so its directory
+	// keeps its name. Anything else starts with its format, which is no hex
+	// digest, so the two never hash the same text.
+	if a.Format != FormatTarGz {
+		input = string(a.Format) + "\n" + input
+	}
+
+	sum := sha256.Sum256([]byte(input))
 
 	return a.Version + "-" + hex.EncodeToString(sum[:])[:12]
 }
@@ -110,8 +131,14 @@ func (a Artifact) validate() error {
 		return errors.New("sha256 must be 64 lowercase hex characters")
 	}
 
-	if !isTarGz(a.URL) {
-		return errors.New("url '%s' is not a .tar.gz or .tgz, the only format supported", a.URL)
+	switch a.Format {
+	case FormatTarGz:
+	case FormatBinary:
+		if len(a.Bins) != 1 || strings.Contains(a.Bins[0], "/") {
+			return errors.New("a binary download has one bin, the file name it gets: %v", a.Bins)
+		}
+	default:
+		return errors.New("unknown format '%s': must be tar.gz or binary", a.Format)
 	}
 
 	names := make(map[string]struct{}, len(a.Bins))
@@ -133,15 +160,6 @@ func (a Artifact) validate() error {
 	}
 
 	return nil
-}
-
-func isTarGz(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-
-	return strings.HasSuffix(u.Path, ".tar.gz") || strings.HasSuffix(u.Path, ".tgz")
 }
 
 // Store keeps artifacts below one directory, /opt/bale/store on a real

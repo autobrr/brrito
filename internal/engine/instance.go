@@ -13,6 +13,7 @@ import (
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -56,6 +57,7 @@ type instance struct {
 	version  string
 	variants map[string]string
 	artifact recipe.Artifact
+	format   store.Format
 	// bins are the executables in the artifact, from the recipe or, for a
 	// version its lock no longer lists, from what state recorded.
 	bins   []string
@@ -312,6 +314,7 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 	version, listed := i.recipe.Lock.Find(i.version)
 	if artifact, built := version.Artifact(e.arch, i.variants); listed && built {
 		i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
+		i.format = store.Format(i.recipe.Source.Prebuilt.Format)
 
 		return nil
 	}
@@ -345,7 +348,7 @@ func (e *Engine) resolveRunning(i *instance) error {
 
 		if running != nil {
 			i.artifact = recipe.Artifact{URL: running.URL, SHA256: running.SHA256}
-			i.bins = running.Bins
+			i.bins, i.format = running.Bins, running.Format
 
 			return nil
 		}

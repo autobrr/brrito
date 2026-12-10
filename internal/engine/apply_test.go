@@ -62,7 +62,7 @@ func noInstances() map[string]string {
 }
 
 func storeDir(version string) string {
-	return testStoreDir + "/demo/" + store.Artifact{Version: version, SHA256: testSHA256, Bins: []string{"demo"}}.ID()
+	return testStoreDir + "/demo/" + store.Artifact{Version: version, SHA256: testSHA256, Format: store.FormatTarGz, Bins: []string{"demo"}}.ID()
 }
 
 // healthy makes the demo app answer for as long as its unit runs.

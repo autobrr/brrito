@@ -46,6 +46,7 @@ func release(version string) store.Artifact {
 		Version: version,
 		URL:     "https://example.com/autobrr_" + version + "_linux_x86_64.tar.gz",
 		SHA256:  "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420",
+		Format:  store.FormatTarGz,
 		Bins:    []string{"autobrr", "autobrrctl"},
 	}
 }
@@ -228,6 +229,7 @@ func TestArtifact_State(t *testing.T) {
 		"version": "1.92.0",
 		"url": "https://example.com/autobrr_1.92.0_linux_x86_64.tar.gz",
 		"sha256": "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420",
+		"format": "tar.gz",
 		"bins": ["autobrr", "autobrrctl"],
 		"dir": "/opt/bale/store/autobrr/1.92.0"
 	}`, string(attrs))
@@ -235,6 +237,12 @@ func TestArtifact_State(t *testing.T) {
 	loaded, err := LoadArtifact(f, s, a.ID(), attrs)
 	require.NoError(t, err)
 	assert.Equal(t, a, loaded)
+
+	// State written before formats existed holds a tar.gz.
+	old, err := LoadArtifact(f, s, a.ID(), []byte(`{"app":"autobrr","version":"1.92.0","url":"https://example.com/autobrr.tar.gz",`+
+		`"sha256":"ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420","bins":["autobrr"],"dir":"/opt/bale/store/autobrr/1.92.0"}`))
+	require.NoError(t, err)
+	assert.Equal(t, store.FormatTarGz, old.Format)
 
 	_, err = LoadArtifact(f, s, a.ID(), []byte(`{"bins":"autobrr"}`))
 	assert.ErrorContains(t, err, "could not read artifact from state: "+testLink)

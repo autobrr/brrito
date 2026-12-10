@@ -21,6 +21,7 @@ The app runs as the owner, under systemd. A second instance of an app needs a
 name of its own. An install that fails puts back everything it changed.`,
 		Example: `  bale install autobrr --owner ze0s
   bale install autobrr --owner ze0s --name autobrr2 --set port=7475
+  bale install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
   bale install autobrr --owner ze0s --dry-run`,
 		Args: cobra.ExactArgs(1),
 	}

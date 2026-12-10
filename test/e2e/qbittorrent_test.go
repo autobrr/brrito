@@ -1,0 +1,222 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/hex"
+	"encoding/json/v2"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/autobrr/bale/internal/catalog"
+	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/bale/recipes"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	qbittorrentConfig = ownerHome + "/.config/qbittorrent"
+	racingLink        = "/var/lib/bale/instances/" + owner + "/qbittorrent-racing/current"
+)
+
+// variantStatus is the part of `bale status` that says which build runs.
+type variantStatus struct {
+	Version  string            `json:"version"`
+	Variants map[string]string `json:"variants"`
+	Inputs   map[string]string `json:"inputs"`
+}
+
+// lockedSHA256 returns the sha256 the shipped lock pins for a qBittorrent
+// build on the instance's arch.
+func lockedSHA256(t *testing.T, instance *incus.Instance, version, libtorrent string) string {
+	t.Helper()
+
+	shipped, err := catalog.NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := shipped.FindByName("qbittorrent")
+	require.NoError(t, err)
+
+	locked, ok := r.Lock.Find(version)
+	require.True(t, ok, "the lock has no %s", version)
+
+	arch := sh(t, instance, "dpkg --print-architecture")
+
+	artifact, ok := locked.Artifact(arch, map[string]string{"libtorrent": libtorrent})
+	require.True(t, ok, "the lock has no %s build of %s on libtorrent %s", arch, version, libtorrent)
+
+	return artifact.SHA256
+}
+
+// assertBuild checks that an instance runs the build it asked for. The web
+// API that reports the libtorrent version needs a login, so the program's
+// own hash stands in for it: the lock pins one per libtorrent line.
+func assertBuild(t *testing.T, instance *incus.Instance, name, version, libtorrent string) {
+	t.Helper()
+
+	var got variantStatus
+	require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", name, "--output=json")), &got))
+
+	assert.Equal(t, version, got.Version, "version of %s", name)
+	assert.Equal(t, map[string]string{"libtorrent": libtorrent}, got.Variants, "variants of %s", name)
+
+	program := "/var/lib/bale/instances/" + owner + "/" + name + "/current/files/qbittorrent-nox"
+
+	assert.Equal(t, lockedSHA256(t, instance, version, libtorrent), strings.Fields(sh(t, instance, "sha256sum "+program))[0], "build of %s", name)
+	// Even --version makes qBittorrent write a config, a cache and a log
+	// into the home of whoever runs it. A home of its own keeps root's clean.
+	assert.Equal(t, "qBittorrent v"+version, sh(t, instance, `home=$(mktemp -d) && HOME="$home" `+program+` --version && rm -rf "$home"`), "version %s reports", name)
+}
+
+// saved waits for a new instance's first save of its settings, which
+// qBittorrent makes five seconds after it first starts. The save deletes the
+// config and then moves a new one in, and a bale command that checks the
+// config in between finds it missing. The first save records that the legal
+// notice was accepted. A stop saves the same way, and bale waits for a stop.
+func saved(t *testing.T, instance *incus.Instance, name string) {
+	t.Helper()
+
+	config := ownerHome + "/.config/" + name + "/qBittorrent/config/qBittorrent.conf"
+
+	sh(t, instance, `
+for _ in $(seq 300); do
+	grep -qsF '[LegalNotice]' `+config+` && exit 0
+	sleep 0.1
+done
+
+echo "qBittorrent never saved its settings to `+config+`" >&2
+exit 1
+`)
+}
+
+// listening returns every address that listens for TCP, as host:port. It
+// reads the kernel's tables, so the image needs no tools for it.
+func listening(t *testing.T, instance *incus.Instance) []string {
+	t.Helper()
+
+	var addrs []string
+
+	for line := range strings.Lines(sh(t, instance, "cat /proc/net/tcp /proc/net/tcp6")) {
+		fields := strings.Fields(line)
+		// The fourth field is the state, and 0A is LISTEN.
+		if len(fields) < 4 || fields[3] != "0A" {
+			continue
+		}
+
+		hexIP, hexPort, ok := strings.Cut(fields[1], ":")
+		require.True(t, ok, line)
+
+		raw, err := hex.DecodeString(hexIP)
+		require.NoError(t, err, line)
+
+		// The kernel prints each 32-bit word of the address in host order,
+		// which is little endian on every arch bale runs on.
+		for word := 0; word+4 <= len(raw); word += 4 {
+			slices.Reverse(raw[word : word+4])
+		}
+
+		port, err := strconv.ParseUint(hexPort, 16, 16)
+		require.NoError(t, err, line)
+
+		addrs = append(addrs, net.JoinHostPort(net.IP(raw).String(), strconv.FormatUint(port, 10)))
+	}
+
+	return addrs
+}
+
+// TestQbittorrent runs two qBittorrent instances side by side on different
+// versions and libtorrent lines, moves one to another line, and removes both.
+func TestQbittorrent(t *testing.T) {
+	instance := launch(t)
+	online(t, instance)
+
+	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+
+	before := files(t, instance)
+
+	step(t, "install", func(t *testing.T) {
+		bale(t, instance, "install", "qbittorrent", "--owner", owner)
+		saved(t, instance, "qbittorrent")
+
+		assertUp(t, instance, "qbittorrent")
+		assertBuild(t, instance, "qbittorrent", "5.3.1", "2.1")
+
+		// The seeded config keeps the web UI off every address but loopback.
+		// The peer port is meant to be reached from outside.
+		got := status(t, instance, "qbittorrent")
+		webui, peer := got.Inputs["webui_port"], got.Inputs["peer_port"]
+		assert.Equal(t, "8080", webui)
+
+		addrs := listening(t, instance)
+		assert.Contains(t, addrs, "127.0.0.1:"+webui)
+
+		// qBittorrent binds the peer port to each address of the machine,
+		// and the web UI to loopback alone.
+		on := func(port string, outside bool) bool {
+			return slices.ContainsFunc(addrs, func(addr string) bool {
+				host, have, err := net.SplitHostPort(addr)
+
+				return err == nil && have == port && !net.ParseIP(host).IsLoopback() == outside
+			})
+		}
+
+		assert.False(t, on(webui, true), "the web UI listens beyond loopback: %v", addrs)
+		assert.True(t, on(peer, true), "the peer port listens on loopback alone: %v", addrs)
+
+		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+qbittorrentConfig))
+
+		// With no password set, qBittorrent prints one for the session.
+		assert.Contains(t, bale(t, instance, "logs", "qbittorrent", "--lines=1000"), "temporary password")
+
+		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner), "is up to date")
+	})
+
+	step(t, "second_instance_on_another_line", func(t *testing.T) {
+		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
+			"--version", "5.3.0", "--set", "libtorrent=1.2")
+		saved(t, instance, "qbittorrent-racing")
+
+		assertUp(t, instance, "qbittorrent")
+		assertUp(t, instance, "qbittorrent-racing")
+
+		assertBuild(t, instance, "qbittorrent", "5.3.1", "2.1")
+		assertBuild(t, instance, "qbittorrent-racing", "5.3.0", "1.2")
+
+		assert.Equal(t, "8081", status(t, instance, "qbittorrent-racing").Inputs["webui_port"])
+		assert.NotEqual(t, sh(t, instance, "readlink "+racingLink),
+			sh(t, instance, "readlink /var/lib/bale/instances/"+owner+"/qbittorrent/current"))
+
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "change_line", func(t *testing.T) {
+		before := sh(t, instance, "readlink "+racingLink)
+
+		// The instance keeps its version and moves to the other build of it.
+		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing", "--set", "libtorrent=2.1")
+
+		assertUp(t, instance, "qbittorrent-racing")
+		assertBuild(t, instance, "qbittorrent-racing", "5.3.0", "2.1")
+		assert.NotEqual(t, before, sh(t, instance, "readlink "+racingLink))
+
+		// The build it left stays in the store for a move back.
+		sh(t, instance, "test -d "+before)
+
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "remove", func(t *testing.T) {
+		bale(t, instance, "remove", "qbittorrent-racing", "--purge")
+		bale(t, instance, "remove", "qbittorrent", "--purge")
+
+		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
+		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'bale-*'"))
+
+		assertNoStrays(t, before, files(t, instance))
+	})
+}
