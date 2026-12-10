@@ -350,8 +350,13 @@ func TestFake_Units_CrashLoop(t *testing.T) {
 	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
 
 	// A program that exits cleanly leaves the unit at rest.
+	f.SetUnitActive(testUnit, UnitActive)
+	assert.Equal(t, run(3), fakeUnitState(t, f).InvocationID)
+
 	f.SetUnitActive(testUnit, UnitInactive)
 	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
+
+	// None of it was a start of bale's.
 	assert.Equal(t, 1, f.Unit(testUnit).Starts)
 }
 

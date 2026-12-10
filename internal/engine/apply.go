@@ -427,20 +427,19 @@ type healthWatch struct {
 	key  state.Key
 	unit string
 	url  string
-	// run is the run of the unit the check before found active, and running
-	// says that check found one.
-	run     string
-	running bool
+	// run is the run of the unit the last check found active.
+	run string
 }
 
 // checkHealth checks the unit and asks the app once. It returns whether the
 // app is up, and what the check got when it is not. A check the deadline cut
 // off says nothing about the app, and returns no result.
 //
-// An answer counts only once the run of the unit that gave it has lasted from
-// one check to the next. A program that crashes at once is active for a
-// moment after each start, and another program on its port answers in that
-// moment. Waiting for the run to last one interval keeps that answer out.
+// An answer counts only once an earlier check found the same run of the unit
+// active, so the run has lasted at least one interval. A program that crashes
+// at once is active for a moment after each start, and another program on its
+// port answers in that moment. systemd names every run, so a crash and a
+// restart between two checks still make a new one.
 func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, string, error) {
 	unit, err := e.host.UnitState(ctx, watch.unit)
 	if err != nil {
@@ -454,21 +453,29 @@ func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, str
 	switch unit.Active {
 	case host.UnitActive:
 	case host.UnitInactive, host.UnitFailed:
-		// The unit restarts a program that fails, so one at rest is not
-		// coming back.
+		// The unit restarts a program that crashes. One that exited
+		// cleanly, or that systemd gave up on, is not coming back.
 		return false, "", errors.New("instance %s stopped before it became healthy: unit %s is %s", watch.key, watch.unit, unit.Active)
 	default:
-		watch.running = false
-
 		return false, "unit " + watch.unit + " is " + unit.Active, nil
 	}
 
-	same := watch.running && unit.InvocationID == watch.run
-	watch.run, watch.running = unit.InvocationID, true
+	before := watch.run
+	watch.run = unit.InvocationID
 
 	status, err := e.host.HTTPStatus(ctx, watch.url)
 	if err == nil && status >= 200 && status < 300 {
-		return same, "", nil
+		switch {
+		// A systemd that named no runs would get the one check bale made
+		// before. Every systemd bale supports names them.
+		case unit.InvocationID == before:
+			return true, "", nil
+		case before != "":
+			return false, "unit " + watch.unit + " restarted between two checks", nil
+		default:
+			// The first check that finds the unit active waits for the next.
+			return false, "", nil
+		}
 	}
 
 	if ctx.Err() != nil {

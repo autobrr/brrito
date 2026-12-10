@@ -120,7 +120,8 @@ func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifa
 
 // SetHealthInterval sets the time between two checks of an app the engine
 // started. An app counts as up once a second check finds the same run of its
-// unit, so an apply waits at least this long. Tests shorten it.
+// unit, so an apply of an app with a health check waits at least this long.
+// Tests shorten it.
 func (e *Engine) SetHealthInterval(interval time.Duration) {
 	e.healthInterval = interval
 }

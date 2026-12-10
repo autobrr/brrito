@@ -518,6 +518,73 @@ func TestInstall_HealthWait(t *testing.T) {
 		})
 	})
 
+	t.Run("restarts_between_checks", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// A drop-in made RestartSec shorter than the time between two
+			// checks. The app dies and is back by the next check, and every
+			// check finds another run while another program answers.
+			f.OnHTTP(func(string) (int, error) {
+				f.SetUnitActive(demoUnit, host.UnitActive)
+
+				return 200, nil
+			})
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: unit bale-demo.service restarted between two checks")
+
+			assertNotInstalled(t, f, repo)
+		})
+	})
+
+	t.Run("cut_off", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// The app answers 503, and then hangs past the deadline. A check
+			// the deadline cut off says nothing about the app.
+			checks := 0
+
+			f.OnHTTP(func(string) (int, error) {
+				checks++
+				if checks == 1 {
+					return 503, nil
+				}
+
+				time.Sleep(time.Minute)
+
+				return 0, syscall.ETIMEDOUT
+			})
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: http://127.0.0.1:7474/healthz answered 503")
+		})
+	})
+
+	t.Run("unit_unreadable", func(t *testing.T) {
+		e, f, repo := newEngine(t)
+
+		h := &unitStateFails{Fake: f}
+		e.host = h
+
+		// systemd can't say what the unit does during the wait, after the
+		// app was asked once.
+		f.OnHTTP(func(string) (int, error) {
+			h.fail = true
+
+			return 503, nil
+		})
+
+		_, err := e.Install(t.Context(), demoRequest)
+		require.ErrorIs(t, err, syscall.EIO)
+		require.ErrorContains(t, err, "could not wait for instance to become healthy: ze0s/demo")
+
+		assertNotInstalled(t, f, repo)
+	})
+
 	t.Run("stops", func(t *testing.T) {
 		for _, active := range []string{host.UnitInactive, host.UnitFailed} {
 			t.Run(active, func(t *testing.T) {
@@ -1240,6 +1307,24 @@ func TestInstall_RecordsInPlanOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, want, recorded(t, repo))
+}
+
+// unitStateFails is a machine on which systemd fails to say what a unit
+// does, once, after fail is set.
+type unitStateFails struct {
+	*host.Fake
+
+	fail bool
+}
+
+func (h *unitStateFails) UnitState(ctx context.Context, name string) (host.UnitState, error) {
+	if h.fail {
+		h.fail = false
+
+		return host.UnitState{}, errors.Wrap(syscall.EIO, "could not read state of unit: %s", name)
+	}
+
+	return h.Fake.UnitState(ctx, name)
 }
 
 // stuckHost is a machine on which one path cannot be removed.
