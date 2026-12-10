@@ -32,6 +32,11 @@ func SecretEnv(name string) string {
 // A secret the instance keeps does not change, and a request that gives
 // another value is refused. A seeded config may hold a hash of the value,
 // and a new value would never reach the app.
+//
+// For the same reason a secret the recipe no longer declares, such as one it
+// renamed, stays with the instance. No template gets it, and bale secret
+// still prints it. The file is the one copy of a value whose hash a config
+// may still hold.
 func (e *Engine) resolveSecrets(i *instance, req Request) error {
 	for _, name := range slices.Sorted(maps.Keys(req.Secrets)) {
 		if _, ok := i.recipe.Secrets[name]; !ok {
@@ -39,16 +44,13 @@ func (e *Engine) resolveSecrets(i *instance, req Request) error {
 		}
 	}
 
-	if len(i.recipe.Secrets) == 0 {
-		return nil
-	}
-
 	kept, err := e.keptSecrets(i.key, i.recorded)
 	if err != nil {
 		return err
 	}
 
-	i.secrets = make(map[string]secret.Secret, len(i.recipe.Secrets))
+	i.secrets = make(map[string]secret.Secret, len(kept)+len(i.recipe.Secrets))
+	maps.Copy(i.secrets, kept)
 
 	for _, name := range slices.Sorted(maps.Keys(i.recipe.Secrets)) {
 		given, isGiven := req.Secrets[name]

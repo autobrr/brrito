@@ -507,8 +507,37 @@ func TestInstall_Secrets_Derived(t *testing.T) {
 	assert.Equal(t, "user = \"ze0s:"+edited.Derived+"\"\n", readFile(t, f, keeperConfig+"/htpasswd.toml"))
 }
 
-// A recipe that drops its secrets leaves the file, as it leaves a seeded
-// config: what the config holds may have been made from them.
+// A secret the recipe renames keeps its value under the old name, since the
+// seeded config still holds it, and the new name gets a value of its own.
+func TestInstall_Secrets_Renamed(t *testing.T) {
+	e, f, _ := newKeeperEngine(t)
+
+	_, err := e.Install(t.Context(), keeperRequest)
+	require.NoError(t, err)
+
+	secrets := readSecrets(t, f)
+
+	renamed := strings.Replace(keeperRecipe, "[secrets.token]\n", "[secrets.api_token]\n", 1)
+	e.recipes = keeperCatalog(t, renamed, strings.Replace(keeperConf, "secrets.token", "secrets.api_token", 1), keeperHtpasswd)
+
+	plan, err := e.Install(t.Context(), keeperRequest)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"api_token", "password", "token"}, plan.Secrets)
+
+	got := readSecrets(t, f)
+	assert.Equal(t, secrets["password"], got["password"])
+	assert.Equal(t, secrets["token"], got["token"])
+	assert.NotEqual(t, secrets["token"].Value, got["api_token"].Value)
+	assert.Contains(t, readFile(t, f, keeperConfig+"/keeper.conf"), secrets["token"].Value)
+
+	values, err := e.Secrets(keeperKey)
+	require.NoError(t, err)
+	assert.Equal(t, secrets["token"].Value, values["token"])
+}
+
+// A recipe that drops all its secrets leaves them with the instance, as it
+// leaves a seeded config: what the config holds may have been made from
+// them. A purge takes them with the rest.
 func TestInstall_Secrets_Dropped(t *testing.T) {
 	e, f, repo := newKeeperEngine(t)
 
@@ -526,15 +555,20 @@ description = "Password of the web UI"
 
 	plan, err := e.Install(t.Context(), keeperRequest)
 	require.NoError(t, err)
-	assert.Empty(t, plan.Secrets)
-	assert.Contains(t, summary(plan), "keep file "+keeperSecrets)
+	assert.Equal(t, []string{"password", "token"}, plan.Secrets)
+	assert.Contains(t, summary(plan), "none file "+keeperSecrets)
 
 	assert.Equal(t, secrets, readSecrets(t, f))
-	assert.NotContains(t, recordedOf(t, repo, keeperKey), "file "+keeperSecrets)
+	assert.Contains(t, recordedOf(t, repo, keeperKey), "file "+keeperSecrets)
 
 	got, err := e.Secrets(keeperKey)
 	require.NoError(t, err)
 	assert.Len(t, got, 2)
+
+	require.NoError(t, e.Remove(t.Context(), keeperKey, true))
+
+	_, err = f.ReadFile(keeperSecrets)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestSecrets(t *testing.T) {
