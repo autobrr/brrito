@@ -2,6 +2,7 @@ package engine
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/autobrr/bale/internal/resource"
@@ -20,7 +21,8 @@ var rxpReleasePart = regexp.MustCompile(`^[a-z0-9._-]+$`)
 //
 // A package another instance records as installed by bale stays so here,
 // though it is installed by hand by now. The last instance that needs it
-// then hands it back, whichever installed it.
+// then hands it back, whichever installed it. handOver covers an instance
+// planned before another installed the package.
 func (e *Engine) packages(i *instance) ([]managed, error) {
 	if i.recipe.Apt == nil {
 		return nil, nil
@@ -152,29 +154,104 @@ func (e *Engine) recordedPackages(instance *state.Instance) (map[string]bool, er
 }
 
 // sharePackages tells each package among resources whether another instance
-// needs it, so that dropping it here leaves it to that one. It reads the
-// other instances only when there is a package to tell.
+// needs it, so that dropping it here, or undoing what an apply did to it,
+// leaves it to that one. It reads the other instances only when there is a
+// package to tell.
 func (e *Engine) sharePackages(key state.Key, resources []managed) error {
-	var packages []*resource.Package
-
-	for _, r := range resources {
-		if p, ok := r.(*resource.Package); ok {
-			packages = append(packages, p)
-		}
-	}
-
-	if len(packages) == 0 {
+	if !slices.ContainsFunc(resources, isPackage) {
 		return nil
 	}
 
 	others, err := e.otherPackages(key)
 	if err != nil {
+		// Without the others to go by, every package stays as it is.
+		for _, r := range resources {
+			if p, ok := r.(*resource.Package); ok {
+				p.Share(true)
+			}
+		}
+
 		return err
 	}
 
-	for _, p := range packages {
+	for _, r := range resources {
+		share(r, others)
+	}
+
+	return nil
+}
+
+// recordsPackage says whether recorded holds an apt package.
+func recordsPackage(recorded []state.Resource) bool {
+	return slices.ContainsFunc(recorded, func(r state.Resource) bool { return r.Kind == resource.KindPackage })
+}
+
+// share tells r, when it is a package, whether one of others needs it.
+func share(r managed, others map[string]bool) {
+	if p, ok := r.(*resource.Package); ok {
 		_, needed := others[p.Name]
 		p.Share(needed)
+	}
+}
+
+func isPackage(r managed) bool {
+	_, ok := r.(*resource.Package)
+
+	return ok
+}
+
+// handOver passes on that bale installed a package to the other instances
+// that record it, when this one lets go of the package. Their records may
+// say the package was there before them: someone removed it since, or held
+// it for another's sake, and bale installed it again. The last of them then
+// hands it back.
+//
+// It writes the other instances' state outside the journal. What it writes
+// holds whatever becomes of this apply or remove.
+func (e *Engine) handOver(key state.Key, r managed) error {
+	p, ok := r.(*resource.Package)
+	if !ok || !p.InstalledByBale {
+		return nil
+	}
+
+	keys, err := e.state.List()
+	if err != nil {
+		return errors.Wrap(err, "could not list instances")
+	}
+
+	for _, other := range keys {
+		if other == key {
+			continue
+		}
+
+		instance, err := e.state.FindByKey(other)
+		if err != nil {
+			return errors.Wrap(err, "could not read instance: %s", other)
+		}
+
+		n := slices.IndexFunc(instance.Resources, func(have state.Resource) bool {
+			return have.Kind == resource.KindPackage && have.ID == p.Name
+		})
+		if n < 0 {
+			continue
+		}
+
+		theirs, err := resource.LoadPackage(e.host, p.Name, instance.Resources[n].Attrs)
+		if err != nil {
+			return errors.Wrap(err, "could not read state of instance: %s", other)
+		}
+
+		// record writes nothing for one that says so already.
+		theirs.InstalledByBale = true
+
+		attrs, err := theirs.Attrs()
+		if err != nil {
+			return err //nolint:wrapcheck // Attrs names the package.
+		}
+
+		if err := e.record(instance, state.Resource{Kind: resource.KindPackage, ID: p.Name, Attrs: attrs}); err != nil {
+			return err
+		}
 	}
 
 	return nil

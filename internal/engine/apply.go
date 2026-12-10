@@ -241,7 +241,14 @@ func (e *Engine) put(ctx context.Context, step Step, instance *state.Instance, r
 		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
 	}
 
-	return nil
+	// Apply can find the machine other than the plan did, such as a package
+	// that someone installed by hand since, and state follows what it did.
+	attrs, err := step.resource.Attrs()
+	if err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+	}
+
+	return e.record(instance, state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: attrs})
 }
 
 // drop takes the resource of a step out of the instance, which no longer
@@ -249,6 +256,10 @@ func (e *Engine) put(ctx context.Context, step Step, instance *state.Instance, r
 // the machine.
 func (e *Engine) drop(ctx context.Context, step Step, instance *state.Instance, recorded state.Resource) error {
 	if err := step.resource.Delete(ctx, false); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+	}
+
+	if err := e.handOver(instance.Key, step.resource); err != nil {
 		return errors.Wrap(err, "could not apply instance: %s", instance.Key)
 	}
 
@@ -499,7 +510,7 @@ func healthResult(url string, status int, err error) string {
 func (e *Engine) rollback(ctx context.Context, j *journal, key state.Key) error {
 	// The journal and state stay when the undo is not complete. They are the
 	// account of what is on the machine, for the next apply or a remove.
-	if err := errors.Join(e.undo(ctx, j)...); err != nil {
+	if err := errors.Join(e.undo(ctx, j, key)...); err != nil {
 		return err
 	}
 
@@ -528,12 +539,23 @@ type undoStep struct {
 	snapshot jsontext.Value
 }
 
+// undone returns the resources of steps.
+func undone(steps []undoStep) []managed {
+	resources := make([]managed, 0, len(steps))
+
+	for _, step := range steps {
+		resources = append(resources, step.resource)
+	}
+
+	return resources
+}
+
 // undo restores every resource in the journal and returns what went wrong.
 //
 // The app stops first and its unit comes back last. The app then never runs
 // while what it runs on moves under it, and it starts once, on what was put
 // back. All else goes in reverse, the last step first.
-func (e *Engine) undo(ctx context.Context, j *journal) []error {
+func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 	var (
 		failures []error
 		steps    []undoStep
@@ -562,6 +584,10 @@ func (e *Engine) undo(ctx context.Context, j *journal) []error {
 		if err := unit.Stop(ctx); err != nil {
 			failures = append(failures, err)
 		}
+	}
+
+	if err := e.sharePackages(key, undone(steps)); err != nil {
+		failures = append(failures, err)
 	}
 
 	// One step that cannot be undone is no reason to leave the others.

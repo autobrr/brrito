@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -295,6 +296,145 @@ func TestInstall_Packages_OthersDisagree(t *testing.T) {
 	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 }
 
+// An instance that records a package as there before bale keeps it when the
+// instance that records it as bale's goes.
+func TestRemove_Packages_SharedWithByHand(t *testing.T) {
+	e, f, repo := newToolEngine(t)
+	f.PutPackage("jq", false)
+
+	_, err := e.Install(t.Context(), toolRequest)
+	require.NoError(t, err)
+
+	f.PutPackage("jq", true)
+
+	_, err = e.Install(t.Context(), tool2Request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{}`, packageAttrs(t, repo, toolKey)["jq"])
+	require.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, tool2Key)["jq"])
+
+	require.NoError(t, e.Remove(t.Context(), tool2Key, false))
+	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
+}
+
+// A package that both instances found installed by hand stays so after both
+// go.
+func TestRemove_Packages_ByHandShared(t *testing.T) {
+	e, f, repo := newToolEngine(t)
+	f.PutPackage("jq", false)
+
+	_, err := e.Install(t.Context(), toolRequest)
+	require.NoError(t, err)
+
+	_, err = e.Install(t.Context(), tool2Request)
+	require.NoError(t, err)
+
+	require.NoError(t, e.Remove(t.Context(), toolKey, false))
+	assert.JSONEq(t, `{}`, packageAttrs(t, repo, tool2Key)["jq"])
+
+	require.NoError(t, e.Remove(t.Context(), tool2Key, false))
+	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
+}
+
+// An instance that records a package as there before bale learns that bale
+// installed it since, when the instance that did goes first. The last one to
+// go then hands it back.
+func TestRemove_Packages_HandedOver(t *testing.T) {
+	dropped := strings.Replace(toolRecipe, `packages = ["jq", "tree"]`, `packages = ["tree"]`, 1)
+
+	tests := []struct {
+		name string
+		// since is what becomes of jq after the first instance planned.
+		since func(f *host.Fake)
+		// goes takes the second instance away from jq.
+		goes func(t *testing.T, e *Engine)
+	}{
+		{
+			name:  "removed_and_installed",
+			since: func(f *host.Fake) { f.RemovePackage("jq") },
+			goes:  func(t *testing.T, e *Engine) { t.Helper(); require.NoError(t, e.Remove(t.Context(), tool2Key, false)) },
+		},
+		{
+			name:  "taken_over",
+			since: func(f *host.Fake) { f.PutPackage("jq", true) },
+			goes:  func(t *testing.T, e *Engine) { t.Helper(); require.NoError(t, e.Remove(t.Context(), tool2Key, false)) },
+		},
+		{
+			name:  "dropped",
+			since: func(f *host.Fake) { f.RemovePackage("jq") },
+			goes: func(t *testing.T, e *Engine) {
+				t.Helper()
+
+				e.recipes = toolCatalog(t, dropped)
+
+				_, err := e.Install(t.Context(), tool2Request)
+				require.NoError(t, err)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, repo := newToolEngine(t)
+			f.PutPackage("jq", false)
+
+			_, err := e.Install(t.Context(), toolRequest)
+			require.NoError(t, err)
+			require.JSONEq(t, `{}`, packageAttrs(t, repo, toolKey)["jq"])
+
+			tt.since(f)
+
+			_, err = e.Install(t.Context(), tool2Request)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, tool2Key)["jq"])
+
+			tt.goes(t, e)
+			assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"), "the first instance needs it")
+			assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["jq"])
+
+			require.NoError(t, e.Remove(t.Context(), toolKey, false))
+			assert.Equal(t, map[string]string{"jq": "auto"}, marks(t, f, "jq"))
+		})
+	}
+}
+
+// handBetween is a machine on which someone installs jq by hand once bale
+// planned, before it applies.
+type handBetween struct {
+	*host.Fake
+
+	asked int
+}
+
+func (h *handBetween) Packages(ctx context.Context, names []string) ([]host.Package, error) {
+	if slices.Contains(names, "jq") {
+		h.asked++
+
+		// The plan asked first.
+		if h.asked == 2 {
+			h.PutPackage("jq", false)
+		}
+	}
+
+	return h.Fake.Packages(ctx, names)
+}
+
+// A package someone installs by hand between the plan and the apply is
+// theirs, and stays when the instance goes.
+func TestInstall_Packages_InstalledByHandSincePlan(t *testing.T) {
+	e, f, repo := newToolEngine(t)
+	e.host = &handBetween{Fake: f}
+
+	plan, err := e.Install(t.Context(), toolRequest)
+	require.NoError(t, err)
+	assert.Equal(t, "create package jq", summary(plan)[0])
+
+	assert.JSONEq(t, `{}`, packageAttrs(t, repo, toolKey)["jq"])
+
+	e.host = f
+
+	require.NoError(t, e.Remove(t.Context(), toolKey, false))
+	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
+}
+
 // A package the recipe dropped goes back to apt, as on a remove.
 func TestInstall_Packages_Dropped(t *testing.T) {
 	dropped := strings.Replace(toolRecipe, `packages = ["jq", "tree"]`, `packages = ["tree"]`, 1)
@@ -531,7 +671,7 @@ func TestInstall_Packages_NotOnTheMirrors(t *testing.T) {
 
 	_, err := e.Install(t.Context(), toolRequest)
 	require.ErrorContains(t, err, "could not apply instance: ze0s/tool: could not install package: nope: could not install packages: nope")
-	require.ErrorContains(t, err, "E: Unable to locate package nope")
+	require.ErrorContains(t, err, "apt has no package named nope")
 
 	assert.Equal(t, map[string]string{"jq": "auto", "nope": "missing"}, marks(t, f, "jq", "nope"))
 
@@ -550,6 +690,117 @@ func TestInstall_Packages_RolledBack_TakenOver(t *testing.T) {
 	require.ErrorContains(t, err, "could not apply unit: "+toolUnit)
 
 	assert.Equal(t, map[string]string{"jq": "auto", "libjq1": "auto", "tree": "auto"}, marks(t, f, "jq", "libjq1", "tree"))
+}
+
+// lockOnStart is a machine on which another apt run takes dpkg's lock just
+// as the unit fails to start, so the undo cannot mark jq as installed for
+// another's sake.
+type lockOnStart struct {
+	*host.Fake
+}
+
+func (h *lockOnStart) StartUnit(_ context.Context, name string) error {
+	h.LockApt(true)
+
+	return errors.New("could not start unit: %s: unit failed to start", name)
+}
+
+// A journal that outlives its apply, after a kill or an undo that failed,
+// undoes what it did to a package. Another instance that installed since
+// and needs the package keeps it.
+func TestInstall_Packages_RolledBack_Shared(t *testing.T) {
+	tests := []struct {
+		name string
+		// before puts tree on the machine before the first apply.
+		before func(f *host.Fake)
+		// fails cuts the first apply off and leaves its journal.
+		fails func(t *testing.T, e *Engine, f *host.Fake)
+		want  map[string]string
+	}{
+		{
+			name:   "killed",
+			before: func(*host.Fake) {},
+			fails: func(t *testing.T, e *Engine, f *host.Fake) {
+				t.Helper()
+
+				e.host = &installDies{Fake: f}
+
+				assert.PanicsWithValue(t, "killed", func() { _, _ = e.Install(t.Context(), toolRequest) })
+			},
+			want: map[string]string{"jq": "manual", "tree": "manual"},
+		},
+		{
+			name:   "undo_locked",
+			before: func(*host.Fake) {},
+			fails: func(t *testing.T, e *Engine, f *host.Fake) {
+				t.Helper()
+
+				e.host = &lockOnStart{Fake: f}
+
+				_, err := e.Install(t.Context(), toolRequest)
+				require.ErrorContains(t, err, "could not undo the failed apply")
+
+				f.LockApt(false)
+			},
+			want: map[string]string{"jq": "manual", "tree": "manual"},
+		},
+		{
+			name:   "taken_over",
+			before: func(f *host.Fake) { f.PutPackage("tree", true) },
+			fails: func(t *testing.T, e *Engine, f *host.Fake) {
+				t.Helper()
+
+				e.host = &installDies{Fake: f}
+
+				assert.PanicsWithValue(t, "killed", func() { _, _ = e.Install(t.Context(), toolRequest) })
+			},
+			want: map[string]string{"jq": "manual", "tree": "manual"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, repo := newToolEngine(t)
+			tt.before(f)
+			tt.fails(t, e, f)
+
+			e, _, _ = withEngine(t, f)
+			e.recipes = toolCatalog(t, toolRecipe)
+
+			_, err := e.Install(t.Context(), tool2Request)
+			require.NoError(t, err)
+			assert.Contains(t, recordedOf(t, repo, tool2Key), "package jq")
+
+			f.FailUnit(toolUnit)
+
+			_, err = e.Install(t.Context(), toolRequest)
+			require.ErrorContains(t, err, "could not apply unit: "+toolUnit)
+
+			assert.Equal(t, tt.want, marks(t, f, "jq", "tree"))
+
+			// The second instance is as it was installed.
+			plan, err := e.Doctor(t.Context(), tool2Key)
+			require.NoError(t, err)
+			assert.False(t, plan.Changes(), "doctor: %v", summary(plan))
+		})
+	}
+}
+
+// breakOnStart is a machine on which another instance's state goes bad just
+// as the unit fails to start.
+type breakOnStart struct {
+	*host.Fake
+}
+
+func (h *breakOnStart) StartUnit(_ context.Context, name string) error {
+	if err := h.MkdirAll(testStateDir+"/instances/ze0s/broken", 0o755); err != nil {
+		return err
+	}
+
+	if err := h.WriteFile(testStateDir+"/instances/ze0s/broken/state.json", []byte("{"), 0o600); err != nil {
+		return err
+	}
+
+	return errors.New("could not start unit: %s: unit failed to start", name)
 }
 
 // installDies is a machine on which bale dies once apt installed what it was
@@ -699,8 +950,9 @@ func TestPackages_StateErrors(t *testing.T) {
 		err = e.Remove(t.Context(), toolKey, false)
 		require.ErrorContains(t, err, "could not remove instance: ze0s/tool: could not list instances: disk on fire")
 
-		// The remove stopped before it handed back a package.
-		assert.Equal(t, []string{"package jq", "package tree"}, recordedOf(t, repo, toolKey))
+		// The remove stopped before it took anything away.
+		assert.Equal(t, []string{"package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
+		assert.Equal(t, host.UnitActive, f.Unit(toolUnit).Active)
 		assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 	})
 
@@ -715,7 +967,53 @@ func TestPackages_StateErrors(t *testing.T) {
 
 		err = e.Remove(t.Context(), toolKey, false)
 		require.ErrorContains(t, err, "could not remove instance: ze0s/tool: could not read instance: ze0s/broken")
-		assert.Equal(t, []string{"package jq", "package tree"}, recordedOf(t, repo, toolKey))
+		assert.Equal(t, []string{"package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
+		assert.Equal(t, host.UnitActive, f.Unit(toolUnit).Active)
+	})
+
+	// An instance with no package needs no other instance to go.
+	t.Run("remove_without_packages", func(t *testing.T) {
+		e, f, repo := newToolEngine(t)
+		e.recipes = toolCatalog(t, strings.Replace(toolRecipe, "[apt]\npackages = [\"jq\", \"tree\"]\n", "", 1))
+
+		_, err := e.Install(t.Context(), toolRequest)
+		require.NoError(t, err)
+
+		e.state = &listRepo{Repo: repo}
+
+		require.NoError(t, e.Remove(t.Context(), toolKey, false))
+		assert.False(t, f.Unit(toolUnit).Enabled)
+
+		_, err = repo.FindByKey(toolKey)
+		require.ErrorIs(t, err, state.ErrNotFound)
+	})
+
+	// An undo with no package needs no other instance either.
+	t.Run("undo_without_packages", func(t *testing.T) {
+		e, f, repo := newToolEngine(t)
+		e.recipes = toolCatalog(t, strings.Replace(toolRecipe, "[apt]\npackages = [\"jq\", \"tree\"]\n", "", 1))
+		e.host = &breakOnStart{Fake: f}
+
+		_, err := e.Install(t.Context(), toolRequest)
+		require.ErrorContains(t, err, "unit failed to start")
+		assert.NotContains(t, err.Error(), "could not undo")
+
+		_, err = repo.FindByKey(toolKey)
+		require.ErrorIs(t, err, state.ErrNotFound)
+	})
+
+	// An undo that cannot read the other instances leaves every package as
+	// it is, and the journal for the next try.
+	t.Run("undo_unreadable", func(t *testing.T) {
+		e, f, repo := newToolEngine(t)
+		e.host = &breakOnStart{Fake: f}
+
+		_, err := e.Install(t.Context(), toolRequest)
+		require.ErrorContains(t, err, "could not undo the failed apply")
+		require.ErrorContains(t, err, "could not read instance: ze0s/broken")
+
+		assert.Equal(t, map[string]string{"jq": "manual", "tree": "manual"}, marks(t, f, "jq", "tree"))
+		assert.Equal(t, []string{"package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
 	})
 
 	// badPackage is a package as no bale records it.
