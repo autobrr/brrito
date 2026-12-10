@@ -13,6 +13,7 @@ import (
 
 const (
 	instancesDir = "instances"
+	secretsDir   = "secrets"
 	stateFile    = "state.json"
 	lockFile     = "lock"
 
@@ -52,6 +53,13 @@ func NewRepo(files files, dir string) *Repo {
 // engine keeps for the instance.
 func (r *Repo) InstanceDir(key Key) string {
 	return filepath.Join(r.dir, instancesDir, key.Owner, key.Name)
+}
+
+// SecretsPath is the file an instance's secrets are kept in. It lies outside
+// the instance directory, which goes with the instance, since the secrets
+// stay after a remove that does not purge.
+func (r *Repo) SecretsPath(key Key) string {
+	return filepath.Join(r.dir, secretsDir, key.Owner, key.Name+".json")
 }
 
 // Lock takes the one lock that keeps two applies from running at the same
@@ -178,9 +186,16 @@ func (r *Repo) Delete(key Key) error {
 		return errors.Wrap(err, "could not delete directory of instance: %s", key)
 	}
 
-	// The owner's directory goes with its last instance.
+	// The owner's directories go with its last instance, and the one for
+	// secrets with the last file in it. Secrets the instance keeps stay, and
+	// an owner who never had any has no such directory.
 	if err := r.files.Remove(filepath.Dir(dir)); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
 		return errors.Wrap(err, "could not delete directory of owner: %s", key.Owner)
+	}
+
+	err := r.files.Remove(filepath.Dir(r.SecretsPath(key)))
+	if err != nil && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "could not delete secrets directory of owner: %s", key.Owner)
 	}
 
 	return nil

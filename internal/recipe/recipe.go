@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -52,11 +53,14 @@ type Recipe struct {
 	// Variants are build options the user chooses, such as the libtorrent
 	// line of a torrent client. Each value picks another artifact.
 	Variants map[string]Variant `toml:"variants"`
-	Source   Source             `toml:"source"`
-	Dirs     []Dir              `toml:"dir"`
-	Files    []File             `toml:"file"`
-	Service  *Service           `toml:"service"`
-	Health   *Health            `toml:"health"`
+	// Secrets are values bale generates at the first install and keeps for
+	// root alone, such as the password of the app's web UI.
+	Secrets map[string]Secret `toml:"secrets"`
+	Source  Source            `toml:"source"`
+	Dirs    []Dir             `toml:"dir"`
+	Files   []File            `toml:"file"`
+	Service *Service          `toml:"service"`
+	Health  *Health           `toml:"health"`
 
 	// Lock is the recipe's versions.lock.
 	Lock *Lock `toml:"-"`
@@ -109,6 +113,17 @@ type Variant struct {
 	// to a recipe defaults to the build the recipe shipped before: instances
 	// installed until then are taken to run it.
 	Default string `toml:"default"`
+}
+
+// Secret is a value bale generates at the first install, or the user gives
+// it, and that the instance then keeps. A template gets it in the form the
+// app reads, such as the hash of a password, so the value itself need never
+// be in a file the app's user can read.
+type Secret struct {
+	Description string `toml:"description"`
+	// Form is what a template gets. Parse fills in plain when the recipe
+	// names none.
+	Form secret.Form `toml:"form"`
 }
 
 // Source lists the ways to obtain the app and names the one used by default.
@@ -217,7 +232,7 @@ func (p Perm) Or(fallback fs.FileMode) fs.FileMode {
 }
 
 // Variables returns every variable the recipe may use: the engine's own, one
-// per input and one per variant.
+// per input, one per variant and one per secret.
 func (r *Recipe) Variables() []string {
 	names := slices.Clone(engineVariables)
 
@@ -227,6 +242,10 @@ func (r *Recipe) Variables() []string {
 
 	for _, name := range slices.Sorted(maps.Keys(r.Variants)) {
 		names = append(names, VarVariant(name))
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(r.Secrets)) {
+		names = append(names, VarSecret(name))
 	}
 
 	return names
@@ -245,6 +264,7 @@ func (r *Recipe) validate() error {
 		r.validateHomepage,
 		r.validateInputs,
 		r.validateVariants,
+		r.validateSecrets,
 		r.validateSource,
 		r.validateDirs,
 		r.validateFiles,
@@ -365,6 +385,26 @@ func (v Variant) validate() error {
 	return nil
 }
 
+func (r *Recipe) validateSecrets() error {
+	for _, name := range slices.Sorted(maps.Keys(r.Secrets)) {
+		if !rxpInputName.MatchString(name) {
+			return errors.New("invalid secret name '%s': must be lowercase letters, digits and underscores", name)
+		}
+
+		s := r.Secrets[name]
+
+		if strings.ContainsAny(s.Description, "\r\n") {
+			return errors.New("secret %s: description must be one line", name)
+		}
+
+		if err := s.Form.Validate(); err != nil {
+			return errors.Wrap(err, "secret %s", name)
+		}
+	}
+
+	return nil
+}
+
 func (r *Recipe) validateSource() error {
 	if r.Source.Prebuilt == nil {
 		return errors.New("source has no kind: declare [source.prebuilt]")
@@ -451,26 +491,43 @@ func (r *Recipe) validateFiles() error {
 			return errors.New("file '%s' has mode '%s': must be seed or managed", file.Path, file.Mode)
 		}
 
-		content, ok := r.Templates[file.Template]
-		if !ok {
-			return errors.New("file '%s' has no template", file.Path)
+		if err := r.validateFileTemplate(file); err != nil {
+			return err
 		}
+	}
 
-		if err := r.validateText(content); err != nil {
-			return errors.Wrap(err, "template %s", file.Template)
-		}
+	return nil
+}
 
-		switch file.Format {
-		case FileFormatTOML, FileFormatXML, FileFormatQtINI:
-		case "":
-			return errors.New("file '%s' needs a format, since bale takes one only from .toml and .xml: toml, xml or qt-ini", file.Path)
-		default:
-			return errors.New("file '%s' has format '%s': must be toml, xml or qt-ini", file.Path, file.Format)
-		}
+// validateFileTemplate checks what a file is written from: its template, and
+// the format the template's values are escaped for.
+func (r *Recipe) validateFileTemplate(file File) error {
+	content, ok := r.Templates[file.Template]
+	if !ok {
+		return errors.New("file '%s' has no template", file.Path)
+	}
 
-		if err := file.Format.checkPlacements(content, r.plain); err != nil {
-			return errors.Wrap(err, "template %s", file.Template)
-		}
+	names, err := r.validateTemplate(content)
+	if err != nil {
+		return errors.Wrap(err, "template %s", file.Template)
+	}
+
+	// The file belongs to the app's user, and the group can be one that
+	// others are in, such as users.
+	if slices.ContainsFunc(names, isSecret) && (!file.Perm.set || file.Perm.mode&0o077 != 0) {
+		return errors.New("file '%s' holds a secret, so it needs a perm that keeps all but its owner out, such as \"0600\"", file.Path)
+	}
+
+	switch file.Format {
+	case FileFormatTOML, FileFormatXML, FileFormatQtINI:
+	case "":
+		return errors.New("file '%s' needs a format, since bale takes one only from .toml and .xml: toml, xml or qt-ini", file.Path)
+	default:
+		return errors.New("file '%s' has format '%s': must be toml, xml or qt-ini", file.Path, file.Format)
+	}
+
+	if err := file.Format.checkPlacements(content, r.plain); err != nil {
+		return errors.Wrap(err, "template %s", file.Template)
 	}
 
 	return nil
@@ -646,20 +703,41 @@ func (r *Recipe) validatePath(text string) error {
 	return r.validateText(text)
 }
 
-// validateText checks that text only uses variables this recipe has.
+// validateText checks that text only uses variables this recipe has, and no
+// secret. Text that is no template ends up where others can read it: the
+// unit file, the command line in ps, or a path.
 func (r *Recipe) validateText(text string) error {
-	names, err := Variables(text)
+	names, err := r.validateTemplate(text)
 	if err != nil {
 		return err
+	}
+
+	if n := slices.IndexFunc(names, isSecret); n >= 0 {
+		return errors.New("variable '%s' is a secret, which only the template of a file can hold", names[n])
+	}
+
+	return nil
+}
+
+// validateTemplate checks that text only uses variables this recipe has, and
+// returns their names.
+func (r *Recipe) validateTemplate(text string) ([]string, error) {
+	names, err := Variables(text)
+	if err != nil {
+		return nil, err
 	}
 
 	known := r.Variables()
 
 	for _, name := range names {
 		if !slices.Contains(known, name) {
-			return errors.New("unknown variable '%s'", name)
+			return nil, errors.New("unknown variable '%s'", name)
 		}
 	}
 
-	return nil
+	return names, nil
+}
+
+func isSecret(name string) bool {
+	return strings.HasPrefix(name, prefixSecret)
 }

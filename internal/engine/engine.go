@@ -63,6 +63,7 @@ type recipeFinder interface {
 
 type stateRepo interface {
 	InstanceDir(key state.Key) string
+	SecretsPath(key state.Key) string
 	FindByKey(key state.Key) (*state.Instance, error)
 	List() ([]state.Key, error)
 

@@ -114,7 +114,14 @@ func listen(e *Engine) *[]string {
 func recorded(t *testing.T, repo *state.Repo) []string {
 	t.Helper()
 
-	instance, err := repo.FindByKey(demoKey)
+	return recordedOf(t, repo, demoKey)
+}
+
+// recordedOf lists the resources state holds of an instance, one line each.
+func recordedOf(t *testing.T, repo *state.Repo, key state.Key) []string {
+	t.Helper()
+
+	instance, err := repo.FindByKey(key)
 	require.NoError(t, err)
 
 	lines := make([]string, 0, len(instance.Resources))

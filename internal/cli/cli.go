@@ -38,6 +38,7 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandStatus(a))
 	command.AddCommand(CommandList(a))
 	command.AddCommand(CommandLogs(a))
+	command.AddCommand(CommandSecret(a))
 	command.AddCommand(CommandVersion())
 
 	return command

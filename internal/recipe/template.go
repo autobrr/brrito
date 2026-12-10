@@ -28,6 +28,7 @@ const (
 const (
 	prefixInput   = "inputs."
 	prefixVariant = "variants."
+	prefixSecret  = "secrets."
 )
 
 var engineVariables = []string{VarInstance, VarOwner, VarHome, VarConfigDir, VarBin, VarVersion}
@@ -45,6 +46,12 @@ func VarInput(name string) string {
 // VarVariant is the name of the variable that holds a variant's value.
 func VarVariant(name string) string {
 	return prefixVariant + name
+}
+
+// VarSecret is the name of the variable that holds a secret, in the form the
+// recipe names for it.
+func VarSecret(name string) string {
+	return prefixSecret + name
 }
 
 // Variables returns the names text refers to as {{name}}, each once, in

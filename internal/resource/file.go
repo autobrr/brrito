@@ -30,6 +30,11 @@ const (
 	// ModeManaged keeps the file as bale wrote it. A change is drift, which
 	// Diff reports and Apply undoes.
 	ModeManaged Mode = "managed"
+	// ModeKeep is managed as long as the instance lives, and stays after it
+	// unless the remove purges. It holds what the instance's seeded files were
+	// made from, such as the password whose hash a config holds, so that a
+	// later install finds it again next to the config that stayed.
+	ModeKeep Mode = "keep"
 )
 
 func (m Mode) String() string {
@@ -84,7 +89,7 @@ func LoadFile(files fileFiles, id string, attrs jsontext.Value) (*File, error) {
 
 	// A mode this bale does not know says nothing on whether the file is
 	// the user's to keep, and Delete is not the place to guess.
-	if f.Mode != ModeSeed && f.Mode != ModeManaged {
+	if f.Mode != ModeSeed && f.Mode != ModeManaged && f.Mode != ModeKeep {
 		return nil, errors.New("state holds file %s in mode '%s', which this bale does not know", id, f.Mode)
 	}
 
@@ -199,9 +204,10 @@ func (f *File) Apply(ctx context.Context) error {
 }
 
 // Stays reports whether Delete leaves the file on the machine. A seeded file
-// holds what the user made of it, so it goes only on a purge.
+// holds what the user made of it, and a kept one what that was made from, so
+// they go only on a purge.
 func (f *File) Stays(purge bool) bool {
-	return f.Mode == ModeSeed && !purge
+	return (f.Mode == ModeSeed || f.Mode == ModeKeep) && !purge
 }
 
 // Delete removes the file, unless it stays.
@@ -265,8 +271,8 @@ func (f *File) snapshot() (fileSnapshot, error) {
 		return fileSnapshot{Missing: missing}, nil
 	}
 
-	// Apply writes over a managed file and nothing else.
-	if f.Mode != ModeManaged || !info.Mode.IsRegular() {
+	// Apply writes over a managed or a kept file, and over nothing else.
+	if f.Mode == ModeSeed || !info.Mode.IsRegular() {
 		return fileSnapshot{Exists: true, Kept: true}, nil
 	}
 
