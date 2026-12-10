@@ -36,6 +36,9 @@ var (
 	rxpInputName  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	rxpEnvName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	rxpPerm       = regexp.MustCompile(`^0[0-7]{3}$`)
+	// A variant value goes into error messages and templates, such as an
+	// image tag, so it is held to what is safe in either.
+	rxpVariantValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
 )
 
 // Recipe is one app as recipe.toml declares it, with its lock file and its
@@ -46,11 +49,14 @@ type Recipe struct {
 	Description string           `toml:"description"`
 	Homepage    string           `toml:"homepage"`
 	Inputs      map[string]Input `toml:"inputs"`
-	Source      Source           `toml:"source"`
-	Dirs        []Dir            `toml:"dir"`
-	Files       []File           `toml:"file"`
-	Service     *Service         `toml:"service"`
-	Health      *Health          `toml:"health"`
+	// Variants are build options the user chooses, such as the libtorrent
+	// line of a torrent client. Each value picks another artifact.
+	Variants map[string]Variant `toml:"variants"`
+	Source   Source             `toml:"source"`
+	Dirs     []Dir              `toml:"dir"`
+	Files    []File             `toml:"file"`
+	Service  *Service           `toml:"service"`
+	Health   *Health            `toml:"health"`
 
 	// Lock is the recipe's versions.lock.
 	Lock *Lock `toml:"-"`
@@ -92,6 +98,15 @@ func (i Input) DefaultString() (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// Variant is a build option. The lock has an artifact per value, and the
+// user picks one with --set like an input.
+type Variant struct {
+	Description string   `toml:"description"`
+	Values      []string `toml:"values"`
+	// Default is required, so an install never has to ask.
+	Default string `toml:"default"`
 }
 
 // Source lists the ways to obtain the app and names the one used by default.
@@ -183,19 +198,20 @@ func (p Perm) Or(fallback fs.FileMode) fs.FileMode {
 	return p.mode
 }
 
-// Variables returns every variable the recipe may use: the engine's own and
-// one per input.
+// Variables returns every variable the recipe may use: the engine's own, one
+// per input and one per variant.
 func (r *Recipe) Variables() []string {
 	names := slices.Clone(engineVariables)
 
-	inputs := make([]string, 0, len(r.Inputs))
-	for name := range r.Inputs {
-		inputs = append(inputs, prefixInput+name)
+	for _, name := range slices.Sorted(maps.Keys(r.Inputs)) {
+		names = append(names, VarInput(name))
 	}
 
-	slices.Sort(inputs)
+	for _, name := range slices.Sorted(maps.Keys(r.Variants)) {
+		names = append(names, VarVariant(name))
+	}
 
-	return append(names, inputs...)
+	return names
 }
 
 func (r *Recipe) validate() error {
@@ -210,6 +226,7 @@ func (r *Recipe) validate() error {
 	checks := []func() error{
 		r.validateHomepage,
 		r.validateInputs,
+		r.validateVariants,
 		r.validateSource,
 		r.validateDirs,
 		r.validateFiles,
@@ -276,6 +293,51 @@ func (i Input) validate() error {
 		}
 	default:
 		return errors.New("unknown type '%s': must be string or port", i.Type)
+	}
+
+	return nil
+}
+
+func (r *Recipe) validateVariants() error {
+	for _, name := range slices.Sorted(maps.Keys(r.Variants)) {
+		if !rxpInputName.MatchString(name) {
+			return errors.New("invalid variant name '%s': must be lowercase letters, digits and underscores", name)
+		}
+
+		// --set names an input or a variant, so one name cannot be both.
+		if _, ok := r.Inputs[name]; ok {
+			return errors.New("variant '%s' has the name of an input", name)
+		}
+
+		if err := r.Variants[name].validate(); err != nil {
+			return errors.Wrap(err, "variant %s", name)
+		}
+	}
+
+	return nil
+}
+
+func (v Variant) validate() error {
+	if strings.ContainsAny(v.Description, "\r\n") {
+		return errors.New("description must be one line")
+	}
+
+	if len(v.Values) == 0 {
+		return errors.New("lists no values")
+	}
+
+	for i, value := range v.Values {
+		if !rxpVariantValue.MatchString(value) {
+			return errors.New("invalid value '%s': must be letters, digits and any of . _ + -", value)
+		}
+
+		if slices.Contains(v.Values[:i], value) {
+			return errors.New("value '%s' is listed twice", value)
+		}
+	}
+
+	if !slices.Contains(v.Values, v.Default) {
+		return errors.New("default '%s' is not one of the values: %s", v.Default, strings.Join(v.Values, ", "))
 	}
 
 	return nil

@@ -25,7 +25,10 @@ const (
 )
 
 // Prefixes of the variables a recipe declares itself.
-const prefixInput = "inputs."
+const (
+	prefixInput   = "inputs."
+	prefixVariant = "variants."
+)
 
 var engineVariables = []string{VarInstance, VarOwner, VarHome, VarConfigDir, VarBin, VarVersion}
 
@@ -37,6 +40,11 @@ var (
 // VarInput is the name of the variable that holds an input's value.
 func VarInput(name string) string {
 	return prefixInput + name
+}
+
+// VarVariant is the name of the variable that holds a variant's value.
+func VarVariant(name string) string {
+	return prefixVariant + name
 }
 
 // Variables returns the names text refers to as {{name}}, each once, in

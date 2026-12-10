@@ -141,7 +141,8 @@ schema = 1
 [[version]]
 version = "2.0.0"
 
-[version.prebuilt.` + runtime.GOARCH + `]
+[[version.prebuilt]]
+arch   = "` + runtime.GOARCH + `"
 url    = "https://example.com/demo_2.0.0.tar.gz"
 sha256 = "` + hex.EncodeToString(sum[:]) + `"
 `

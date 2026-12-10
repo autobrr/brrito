@@ -52,7 +52,7 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
 	}
 
-	if err := lock.validate(r.Source); err != nil {
+	if err := lock.validate(&r); err != nil {
 		return nil, errors.Wrap(err, "invalid recipe %s: %s", r.Name, lockFile)
 	}
 

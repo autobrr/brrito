@@ -37,7 +37,7 @@ name of its own. An install that fails puts back everything it changed.`,
 	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo)")
 	command.Flags().StringVar(&name, "name", "", "instance name (default: the recipe's name)")
 	command.Flags().StringVar(&version, "version", "", "version to install (default: the one installed, or the newest)")
-	command.Flags().StringArrayVar(&sets, "set", nil, "set an input as name=value, once per input")
+	command.Flags().StringArrayVar(&sets, "set", nil, "set an input or a variant as name=value, once per name")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "print what would change and change nothing")
 	addOutputFlag(command, &output)
 
@@ -47,7 +47,7 @@ name of its own. An install that fails puts back everything it changed.`,
 			return err
 		}
 
-		inputs, err := parseInputs(sets)
+		set, err := parseSet(sets)
 		if err != nil {
 			return err
 		}
@@ -57,7 +57,7 @@ name of its own. An install that fails puts back everything it changed.`,
 			Owner:   cmp.Or(owner, a.sudoUser),
 			Name:    name,
 			Version: version,
-			Inputs:  inputs,
+			Set:     set,
 		}
 
 		// bale never guesses who an app belongs to.
@@ -102,10 +102,10 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 	return nil
 }
 
-// parseInputs reads the --set flags, each a name=value pair. A value may
-// hold an equals sign of its own.
-func parseInputs(sets []string) (map[string]string, error) {
-	inputs := make(map[string]string, len(sets))
+// parseSet reads the --set flags, each a name=value pair. A value may hold
+// an equals sign of its own.
+func parseSet(sets []string) (map[string]string, error) {
+	values := make(map[string]string, len(sets))
 
 	for _, set := range sets {
 		name, value, ok := strings.Cut(set, "=")
@@ -113,12 +113,12 @@ func parseInputs(sets []string) (map[string]string, error) {
 			return nil, errors.New("invalid --set '%s': must be name=value", set)
 		}
 
-		if _, ok := inputs[name]; ok {
-			return nil, errors.New("invalid --set '%s': input '%s' is set twice", set, name)
+		if _, ok := values[name]; ok {
+			return nil, errors.New("invalid --set '%s': '%s' is set twice", set, name)
 		}
 
-		inputs[name] = value
+		values[name] = value
 	}
 
-	return inputs, nil
+	return values, nil
 }

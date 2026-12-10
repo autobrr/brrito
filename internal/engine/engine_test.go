@@ -85,18 +85,21 @@ schema = 1
 [[version]]
 version = "2.0.0"
 
-[version.prebuilt.amd64]
+[[version.prebuilt]]
+arch   = "amd64"
 url    = "https://example.com/demo_2.0.0_linux_x86_64.tar.gz"
 sha256 = "` + testSHA256 + `"
 
-[version.prebuilt.arm64]
+[[version.prebuilt]]
+arch   = "arm64"
 url    = "https://example.com/demo_2.0.0_linux_arm64.tar.gz"
 sha256 = "` + testSHA256 + `"
 
 [[version]]
 version = "1.0.0"
 
-[version.prebuilt.amd64]
+[[version.prebuilt]]
+arch   = "amd64"
 url    = "https://example.com/demo_1.0.0_linux_x86_64.tar.gz"
 sha256 = "` + testSHA256 + `"
 `
@@ -122,6 +125,66 @@ template = "templates/config.toml"
 mode     = "seed"
 `
 
+// torrentRecipe has a variant, and its lock lacks some builds of it.
+const torrentRecipe = `
+schema      = 1
+name        = "torrent"
+description = "A torrent client built against two libtorrent lines"
+
+[inputs.port]
+type    = "port"
+default = 8080
+
+[variants.libtorrent]
+values  = ["1.2", "2.1"]
+default = "2.1"
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["torrent"]
+
+[[file]]
+path     = "{{config_dir}}/build.conf"
+template = "templates/build.conf"
+mode     = "managed"
+
+[service]
+exec = "{{bin}}/torrent --port={{inputs.port}}"
+`
+
+// torrentLock has 2.1 builds of both versions and a 1.2 build of the older
+// one only, as upstream often does for the older line. Each build has a hash
+// of its own, since the store names a directory after it.
+const torrentLock = `
+schema = 1
+
+[[version]]
+version = "5.3.1"
+
+[[version.prebuilt]]
+arch     = "amd64"
+variants = { libtorrent = "2.1" }
+url      = "https://example.com/5.3.1_v2.1/torrent"
+sha256   = "1111111111111111111111111111111111111111111111111111111111111111"
+
+[[version]]
+version = "5.3.0"
+
+[[version.prebuilt]]
+arch     = "amd64"
+variants = { libtorrent = "2.1" }
+url      = "https://example.com/5.3.0_v2.1/torrent"
+sha256   = "2222222222222222222222222222222222222222222222222222222222222222"
+
+[[version.prebuilt]]
+arch     = "amd64"
+variants = { libtorrent = "1.2" }
+url      = "https://example.com/5.3.0_v1.2/torrent"
+sha256   = "3333333333333333333333333333333333333333333333333333333333333333"
+`
+
 func testCatalog(t *testing.T) *catalog.Catalog {
 	t.Helper()
 
@@ -133,6 +196,9 @@ func testCatalog(t *testing.T) *catalog.Catalog {
 		"required/recipe.toml":           {Data: []byte(requiredRecipe)},
 		"required/versions.lock":         {Data: []byte(demoLock)},
 		"required/templates/config.toml": {Data: []byte("token = \"{{inputs.token}}\"\n")},
+		"torrent/recipe.toml":            {Data: []byte(torrentRecipe)},
+		"torrent/versions.lock":          {Data: []byte(torrentLock)},
+		"torrent/templates/build.conf":   {Data: []byte("libtorrent={{variants.libtorrent}}\n")},
 	})
 	require.NoError(t, err)
 

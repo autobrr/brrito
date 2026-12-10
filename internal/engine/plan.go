@@ -94,11 +94,12 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	plan := &Plan{
 		Instance: state.Instance{
-			Key:     i.key,
-			Recipe:  i.recipe.Name,
-			Source:  sourcePrebuilt,
-			Version: i.version,
-			Inputs:  i.inputs,
+			Key:      i.key,
+			Recipe:   i.recipe.Name,
+			Source:   sourcePrebuilt,
+			Version:  i.version,
+			Inputs:   i.inputs,
+			Variants: i.variants,
 		},
 		recorded: i.recorded,
 	}

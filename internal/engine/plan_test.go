@@ -150,7 +150,7 @@ func TestPlan_UnitText_InputStaysOneValue(t *testing.T) {
 	i, err := e.resolve(t.Context(), Request{
 		Recipe: "demo",
 		Owner:  "ze0s",
-		Inputs: map[string]string{"host": "0.0.0.0\" EVIL=1\nExecStartPre=/bin/evil %h \\"},
+		Set:    map[string]string{"host": "0.0.0.0\" EVIL=1\nExecStartPre=/bin/evil %h \\"},
 	})
 	require.NoError(t, err)
 
@@ -265,7 +265,7 @@ func TestPlan_Ports(t *testing.T) {
 				f.OccupyPort(port)
 			}
 
-			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: tt.inputs})
+			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: tt.inputs})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 
@@ -322,7 +322,7 @@ func TestPlan_Recorded(t *testing.T) {
 		Recipe:  "demo",
 		Owner:   "ze0s",
 		Version: "2.0.0",
-		Inputs:  map[string]string{"host": "127.0.0.1", "port": "7474"},
+		Set:     map[string]string{"host": "127.0.0.1", "port": "7474"},
 	})
 	require.NoError(t, err)
 
@@ -357,8 +357,8 @@ func TestPlan_Errors(t *testing.T) {
 		},
 		{
 			name:    "unknown_input",
-			request: Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"prot": "7474"}},
-			wantErr: "recipe demo has no input 'prot'",
+			request: Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"prot": "7474"}},
+			wantErr: "recipe demo has no input or variant 'prot'",
 		},
 		{
 			name:    "unknown_version",
@@ -381,14 +381,14 @@ func TestPlan_Errors(t *testing.T) {
 		{
 			// bale writes as root, so an input must not pick the place.
 			name:    "path_out_of_config_dir",
-			request: Request{Recipe: "required", Owner: "ze0s", Inputs: map[string]string{"token": "../../../../etc/cron.d"}},
+			request: Request{Recipe: "required", Owner: "ze0s", Set: map[string]string{"token": "../../../../etc/cron.d"}},
 			wantErr: "leads out of the config directory: /etc/cron.d/config.toml",
 		},
 		{
 			// The config directory of another instance starts with the same
 			// text, and is still not this one's.
 			name:    "path_into_a_sibling",
-			request: Request{Recipe: "required", Owner: "ze0s", Inputs: map[string]string{"token": "../required-two"}},
+			request: Request{Recipe: "required", Owner: "ze0s", Set: map[string]string{"token": "../required-two"}},
 			wantErr: "leads out of the config directory: /home/ze0s/.config/required-two/config.toml",
 		},
 		{
@@ -396,7 +396,7 @@ func TestPlan_Errors(t *testing.T) {
 			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
 				require.NoError(t, repo.Store(recordedDemo()))
 			},
-			request: Request{Recipe: "required", Owner: "ze0s", Name: "demo", Inputs: map[string]string{"token": "abc"}},
+			request: Request{Recipe: "required", Owner: "ze0s", Name: "demo", Set: map[string]string{"token": "abc"}},
 			wantErr: "instance ze0s/demo is an install of demo and not of required",
 		},
 		{
@@ -537,7 +537,7 @@ func TestPlan_VersionLeftTheLock(t *testing.T) {
 			e.arch = cmp.Or(tt.arch, e.arch)
 			require.NoError(t, repo.Store(runningUnlisted()))
 
-			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: tt.version, Inputs: map[string]string{"host": "127.0.0.1"}})
+			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: tt.version, Set: map[string]string{"host": "127.0.0.1"}})
 			require.NoError(t, err)
 			assert.Equal(t, "0.9.0", plan.Instance.Version)
 			assert.Equal(t, "127.0.0.1", plan.Instance.Inputs["host"])
@@ -636,7 +636,7 @@ func TestPlan_KeptPorts(t *testing.T) {
 
 			require.NoError(t, repo.Store(recorded))
 
-			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: tt.inputs})
+			plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: tt.inputs})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 
@@ -707,7 +707,7 @@ mode     = "managed"
 
 			e.recipes = c
 
-			_, err = e.Plan(t.Context(), Request{Recipe: "paths", Owner: "ze0s", Inputs: map[string]string{"sub": tt.sub}})
+			_, err = e.Plan(t.Context(), Request{Recipe: "paths", Owner: "ze0s", Set: map[string]string{"sub": tt.sub}})
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 
