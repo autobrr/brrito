@@ -149,19 +149,19 @@ jobs:
           go-version-file: go.mod
       - name: load vhost_vsock
         if: matrix.vm
-        # Incus reaches its agent in a VM over vsock and refuses to create one
-        # without the module. It looks once, when its daemon starts.
+        # Incus asks modprobe for vhost_vsock before it creates a VM, once,
+        # when its daemon starts. The Blacksmith runner has the module built
+        # into a kernel that comes without /lib/modules, so modprobe calls it
+        # missing. A modules.builtin that lists it makes modprobe say what is
+        # true. On a runner with a stock kernel the first modprobe succeeds.
         run: |
-          uname -r
-          ls -l /dev/kvm /dev/vsock /dev/vhost-vsock || true
-          if ! sudo modprobe vhost_vsock; then
-            ls "/lib/modules/$(uname -r)" | head -20 || true
-            zgrep -E 'VSOCK|VHOST' /proc/config.gz || grep -E 'VSOCK|VHOST' "/boot/config-$(uname -r)" || true
-            sudo apt-get update
-            sudo apt-get install --yes "linux-modules-extra-$(uname -r)"
-            sudo modprobe vhost_vsock
+          if ! sudo modprobe vhost_vsock && [ -e /dev/vhost-vsock ]; then
+            dir="/lib/modules/$(uname -r)"
+            sudo mkdir -p "$dir"
+            echo kernel/drivers/vhost/vhost_vsock.ko | sudo tee -a "$dir/modules.builtin"
+            sudo depmod
           fi
-          lsmod | grep -E 'vsock|kvm' || true
+          sudo modprobe vhost_vsock
       - name: install incus
         env:
           # Incus looks for QEMU once, when its daemon starts, so a VM job
