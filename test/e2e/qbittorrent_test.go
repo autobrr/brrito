@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	qbittorrentConfig = ownerHome + "/.config/qbittorrent"
-	racingLink        = "/var/lib/bale/instances/" + owner + "/qbittorrent-racing/current"
+	qbittorrentConfig  = ownerHome + "/.config/qbittorrent"
+	qbittorrentSecrets = "/var/lib/bale/secrets/" + owner + "/qbittorrent.json"
+	racingLink         = "/var/lib/bale/instances/" + owner + "/qbittorrent-racing/current"
 )
 
 // variantStatus is the part of `bale status` that says which build runs.
@@ -130,6 +131,46 @@ func listening(t *testing.T, instance *incus.Instance) []string {
 	return addrs
 }
 
+// webUI logs in to the web UI of a qBittorrent on port and returns the
+// version its API reports to the session the login got. A login that gets
+// no session returns its status line. bash speaks the HTTP, so the image
+// needs no curl. The values go into the request as they are, which the
+// letters and digits of a password from bale need no escape for.
+func webUI(t *testing.T, instance *incus.Instance, port, user, password string) string {
+	t.Helper()
+
+	return sh(t, instance, `
+port=`+port+`
+body='username=`+user+`&password=`+password+`'
+
+exec 3<>/dev/tcp/127.0.0.1/$port
+printf 'POST /api/v2/auth/login HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s' "$port" "${#body}" "$body" >&3
+response=$(tr -d '\r' <&3)
+exec 3<&-
+
+# qBittorrent 5 names the cookie after the port, as QBT_SID_8080.
+cookie=$(printf '%s\n' "$response" | sed -n 's/^[Ss]et-[Cc]ookie: *\([^;]*\).*/\1/p' | head -n 1)
+if [ -z "$cookie" ]; then
+	printf '%s\n' "$response" | head -n 1
+	exit 0
+fi
+
+exec 3<>/dev/tcp/127.0.0.1/$port
+printf 'GET /api/v2/app/version HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nCookie: %s\r\n\r\n' "$port" "$cookie" >&3
+tr -d '\r' <&3 | sed -n '$p'
+`)
+}
+
+// password returns the web UI password bale keeps for an instance.
+func password(t *testing.T, instance *incus.Instance, name string) string {
+	t.Helper()
+
+	out := bale(t, instance, "secret", name, "webui_password")
+	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
+
+	return strings.TrimSpace(out)
+}
+
 // TestQbittorrent runs two qBittorrent instances side by side on different
 // versions and libtorrent lines, moves one to another line, and removes both.
 func TestQbittorrent(t *testing.T) {
@@ -141,7 +182,8 @@ func TestQbittorrent(t *testing.T) {
 	before := files(t, instance)
 
 	step(t, "install", func(t *testing.T) {
-		bale(t, instance, "install", "qbittorrent", "--owner", owner)
+		// The output names where the password is, and not the password.
+		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner), "bale secret qbittorrent prints its webui_password\n")
 		saved(t, instance, "qbittorrent")
 
 		assertUp(t, instance, "qbittorrent")
@@ -171,8 +213,17 @@ func TestQbittorrent(t *testing.T) {
 
 		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+qbittorrentConfig))
 
-		// With no password set, qBittorrent prints one for the session.
-		assert.Contains(t, bale(t, instance, "logs", "qbittorrent", "--lines=1000"), "temporary password")
+		// The web UI takes the owner and the password bale made, and only
+		// those. With a password set, qBittorrent prints no temporary one.
+		pw := password(t, instance, "qbittorrent")
+		assert.Equal(t, "v5.3.1", webUI(t, instance, webui, owner, pw))
+		assert.Equal(t, "HTTP/1.1 401 Unauthorized", webUI(t, instance, webui, owner, pw[1:]))
+		assert.Equal(t, "HTTP/1.1 401 Unauthorized", webUI(t, instance, webui, "admin", pw))
+		assert.NotContains(t, bale(t, instance, "logs", "qbittorrent", "--lines=1000"), "temporary password")
+
+		// The password is root's alone, and the config holds its hash.
+		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' "+qbittorrentSecrets))
+		assert.NotContains(t, sh(t, instance, "cat "+qbittorrentConfig+"/qBittorrent/config/qBittorrent.conf"), pw)
 
 		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner), "is up to date")
 	})
@@ -189,6 +240,12 @@ func TestQbittorrent(t *testing.T) {
 		assertBuild(t, instance, "qbittorrent-racing", "5.3.0", "1.2")
 
 		assert.Equal(t, "8081", status(t, instance, "qbittorrent-racing").Inputs["webui_port"])
+
+		// Each instance has a password of its own, and 5.3.0 reads the
+		// config as 5.3.1 does.
+		racing := password(t, instance, "qbittorrent-racing")
+		assert.NotEqual(t, password(t, instance, "qbittorrent"), racing)
+		assert.Equal(t, "v5.3.0", webUI(t, instance, "8081", owner, racing))
 		assert.NotEqual(t, sh(t, instance, "readlink "+racingLink),
 			sh(t, instance, "readlink /var/lib/bale/instances/"+owner+"/qbittorrent/current"))
 
@@ -255,9 +312,26 @@ func TestQbittorrent(t *testing.T) {
 		assert.Empty(t, got.URL)
 	})
 
+	step(t, "remove_keeps_password", func(t *testing.T) {
+		pw := password(t, instance, "qbittorrent")
+
+		// The config stays and holds the hash, so the password stays too.
+		bale(t, instance, "remove", "qbittorrent")
+		sh(t, instance, "test -f "+qbittorrentSecrets)
+
+		bale(t, instance, "install", "qbittorrent", "--owner", owner)
+		assertUp(t, instance, "qbittorrent")
+
+		assert.Equal(t, pw, password(t, instance, "qbittorrent"))
+		assert.Equal(t, "v5.3.1", webUI(t, instance, status(t, instance, "qbittorrent").Inputs["webui_port"], owner, pw))
+	})
+
 	step(t, "remove", func(t *testing.T) {
 		bale(t, instance, "remove", "qbittorrent-racing", "--purge")
 		bale(t, instance, "remove", "qbittorrent", "--purge")
+
+		// The passwords go with the configs that held their hashes.
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/secrets"))
 
 		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
 		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'bale-*'"))

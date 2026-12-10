@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 
 	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/recipes"
 
 	"github.com/stretchr/testify/assert"
@@ -230,12 +231,17 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 		}
 	}
 
+	// The config gets the hash of the web UI password, never the password.
+	assert.Equal(t, secret.FormQBittorrentPBKDF2, r.Secrets["webui_password"].Form)
+
 	values := map[string]string{
-		recipe.VarBin:       "/var/lib/bale/instances/ze0s/qbittorrent/current/bin",
-		recipe.VarConfigDir: "/home/ze0s/.config/qbittorrent",
-		"inputs.host":       "127.0.0.1",
-		"inputs.webui_port": "8080",
-		"inputs.peer_port":  "10000",
+		recipe.VarOwner:          "ze0s",
+		recipe.VarBin:            "/var/lib/bale/instances/ze0s/qbittorrent/current/bin",
+		recipe.VarConfigDir:      "/home/ze0s/.config/qbittorrent",
+		"inputs.host":            "127.0.0.1",
+		"inputs.webui_port":      "8080",
+		"inputs.peer_port":       "10000",
+		"secrets.webui_password": "c2FsdA==:a2V5",
 	}
 
 	// Both ports reach qBittorrent through the service, which bale rewrites
@@ -250,10 +256,15 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 	assert.Equal(t, "{{config_dir}}/qBittorrent/config/qBittorrent.conf", r.Files[0].Path)
 	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
 
-	// QSettings reads the address with its quotes taken off.
+	// QSettings reads each value with its quotes taken off. The hash
+	// follows @ByteArray(, so its own start is no type.
 	assert.Equal(t, recipe.FileFormatQtINI, r.Files[0].Format)
 
 	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
 	require.NoError(t, err)
-	assert.Equal(t, "[WebUI]\nAddress=\"127.0.0.1\"\n", config)
+	assert.Equal(t, `[WebUI]
+Address="127.0.0.1"
+Username="ze0s"
+Password_PBKDF2="@ByteArray(c2FsdA==:a2V5)"
+`, config)
 }

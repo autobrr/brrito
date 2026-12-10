@@ -17,6 +17,12 @@ default     = 8080
 type        = "port"
 description = "Port qBittorrent takes incoming peer connections on, on every address"
 
+# The web UI's user is the owner. The config gets the hash of the password,
+# and bale secret prints the password itself.
+[secrets.webui_password]
+description = "Password of the web UI"
+form        = "qbittorrent-pbkdf2"
+
 [variants.libtorrent]
 description = "libtorrent line qBittorrent is built against. Some private trackers allow 1.2 only"
 values      = ["1.2", "2.1"]
@@ -37,8 +43,8 @@ perm = "0700"
 
 # qBittorrent writes this file back whenever it saves its settings, so bale
 # writes it once and leaves it to the app. The service's umask gives the file
-# qBittorrent writes 0644, so the directory's 0700 keeps the password private.
-# The file is in the INI of Qt's QSettings.
+# qBittorrent writes 0644, so the directory's 0700 keeps the password's hash
+# private. The file is in the INI of Qt's QSettings.
 [[file]]
 path     = "{{config_dir}}/qBittorrent/config/qBittorrent.conf"
 template = "templates/qBittorrent.conf"
