@@ -436,6 +436,11 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 	}
 }
 
+// healthStarts is how many starts of an app the health wait sees before it
+// gives up on one that does not stay up: the first and three restarts. With
+// the unit's RestartSec of 5 seconds that takes about 15.
+const healthStarts = 4
+
 // healthWatch is what the health wait keeps from one check to the next.
 type healthWatch struct {
 	key  state.Key
@@ -443,6 +448,10 @@ type healthWatch struct {
 	url  string
 	// run is the run of the unit the last check found active.
 	run string
+	// last is the run the last check found, active or not, and starts
+	// counts the runs the checks found.
+	last   string
+	starts int
 }
 
 // checkHealth checks the unit and asks the app once. It returns whether the
@@ -464,11 +473,23 @@ func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, str
 		return false, "", errors.Wrap(err, "could not wait for instance to become healthy: %s", watch.key)
 	}
 
+	// Each start of the program is a new run. The unit starts the program
+	// again however it ends, so one that crashes, or exits at once, would
+	// keep the wait going to its deadline.
+	if unit.InvocationID != "" && unit.InvocationID != watch.last {
+		watch.last = unit.InvocationID
+		watch.starts++
+
+		if watch.starts >= healthStarts {
+			return false, "", errors.New("instance %s stopped before it became healthy: unit %s started it %d times", watch.key, watch.unit, watch.starts)
+		}
+	}
+
 	switch unit.Active {
 	case host.UnitActive:
 	case host.UnitInactive, host.UnitFailed:
-		// The unit restarts a program that crashes. One that exited
-		// cleanly, or that systemd gave up on, is not coming back.
+		// The unit starts the program again however it ends, so one at rest
+		// was stopped, or systemd gave up on starting it.
 		return false, "", errors.New("instance %s stopped before it became healthy: unit %s is %s", watch.key, watch.unit, unit.Active)
 	default:
 		return false, "unit " + watch.unit + " is " + unit.Active, nil

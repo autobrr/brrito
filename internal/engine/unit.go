@@ -17,6 +17,11 @@ import (
 // Type=exec makes a start fail when the program cannot be run at all, where
 // the default would report success and fail a moment later. The app runs as
 // its owner and never as root.
+//
+// Restart=always starts the app again after it exits on its own, a clean
+// exit included. Sonarr 4 restarts from its web UI by starting a copy of
+// itself and exiting 0, and systemd stops the copy with the rest of the unit.
+// A stop from systemctl or bale is not restarted.
 const unitTemplate = `# Written by bale. A change made here is undone by the next apply.
 [Unit]
 Description={{description}} ({{instance}})
@@ -27,7 +32,7 @@ Wants=network-online.target
 Type=exec
 User={{owner}}
 {{environment}}ExecStart={{exec}}
-Restart=on-failure
+Restart=always
 RestartSec=5
 
 [Install]
