@@ -132,6 +132,22 @@ type Secret struct {
 	// Form is what a template gets. Parse fills in plain when the recipe
 	// names none.
 	Form secret.Form `toml:"form"`
+	// Length is how many characters bale generates, for an app that wants a
+	// longer value than secret.DefaultLength. A value the user gives is not
+	// held to it. An instance keeps its value, so a secret generated past
+	// secret.MaxBcryptLength cannot move to the bcrypt form later. It is a
+	// pointer so that length = 0 is refused and not read as unset.
+	Length *int `toml:"length"`
+}
+
+// Generate returns a new value for the secret, of the length the recipe
+// names.
+func (s Secret) Generate() string {
+	if s.Length == nil {
+		return secret.Generate(secret.DefaultLength)
+	}
+
+	return secret.Generate(*s.Length)
 }
 
 // Source lists the ways to obtain the app and names the one used by default.
@@ -447,6 +463,22 @@ func (r *Recipe) validateSecrets() error {
 
 		if err := s.Form.Validate(); err != nil {
 			return errors.Wrap(err, "secret %s", name)
+		}
+
+		if s.Length == nil {
+			continue
+		}
+
+		// Fewer characters than the default would hold fewer random bits
+		// than every other secret bale makes. The bcrypt bound comes first,
+		// as the one a bcrypt secret past both has to meet.
+		switch {
+		case *s.Length < secret.DefaultLength:
+			return errors.New("secret %s: length %d must be from %d to %d", name, *s.Length, secret.DefaultLength, secret.MaxLength)
+		case s.Form == secret.FormBcrypt && *s.Length > secret.MaxBcryptLength:
+			return errors.New("secret %s: length %d is more than the %d characters a bcrypt hash takes", name, *s.Length, secret.MaxBcryptLength)
+		case *s.Length > secret.MaxLength:
+			return errors.New("secret %s: length %d must be from %d to %d", name, *s.Length, secret.DefaultLength, secret.MaxLength)
 		}
 	}
 

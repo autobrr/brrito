@@ -341,6 +341,73 @@ func TestInstall_Secrets_Kept(t *testing.T) {
 	}, picture(t, f, testStateDir))
 }
 
+func TestInstall_Secrets_Length(t *testing.T) {
+	e, f, _ := newKeeperEngine(t)
+
+	longer := strings.Replace(keeperRecipe, "[secrets.token]\n", "[secrets.token]\nlength = 64\n", 1)
+	e.recipes = keeperCatalog(t, longer, keeperConf, keeperHtpasswd)
+
+	_, err := e.Install(t.Context(), keeperRequest)
+	require.NoError(t, err)
+
+	// A secret takes the length its recipe names, and one that names none
+	// the default.
+	secrets := readSecrets(t, f)
+	assert.Regexp(t, `^[A-Z2-7]{64}$`, secrets["token"].Value)
+	assert.Regexp(t, `^[A-Z2-7]{26}$`, secrets["password"].Value)
+
+	// A value the user gives is not held to the length.
+	other := state.Key{Owner: "ze0s", Name: "keeper2"}
+
+	_, err = e.Install(t.Context(), Request{Recipe: "keeper", Owner: "ze0s", Name: other.Name, Secrets: map[string]string{"token": "short"}})
+	require.NoError(t, err)
+
+	given, err := e.Secrets(other)
+	require.NoError(t, err)
+	assert.Equal(t, "short", given["token"])
+}
+
+// A recipe that changes the length of a secret leaves the value an instance
+// keeps, since bale does not change a secret.
+func TestInstall_Secrets_LengthChanged(t *testing.T) {
+	e, f, _ := newKeeperEngine(t)
+
+	_, err := e.Install(t.Context(), keeperRequest)
+	require.NoError(t, err)
+
+	before := readSecrets(t, f)
+	require.Len(t, before["token"].Value, 26)
+
+	longer := strings.Replace(keeperRecipe, "[secrets.token]\n", "[secrets.token]\nlength = 64\n", 1)
+	e.recipes = keeperCatalog(t, longer, keeperConf, keeperHtpasswd)
+
+	plan, err := e.Install(t.Context(), keeperRequest)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes(), "%v", summary(plan))
+	assert.Equal(t, before, readSecrets(t, f))
+}
+
+// A value generated longer than bcrypt takes cannot move to that form. The
+// error says it is the kept value against the recipe's new form, which only
+// a purge gets past.
+func TestInstall_Secrets_LengthPastNewForm(t *testing.T) {
+	e, f, _ := newKeeperEngine(t)
+
+	e.recipes = keeperCatalog(t, strings.Replace(keeperRecipe, "[secrets.password]\n", "[secrets.password]\nlength = 100\n", 1), keeperConf, keeperHtpasswd)
+
+	_, err := e.Install(t.Context(), keeperRequest)
+	require.NoError(t, err)
+
+	before := readSecrets(t, f)
+	require.Len(t, before["password"].Value, 100)
+
+	e.recipes = keeperCatalog(t, strings.Replace(keeperRecipe, "[secrets.password]\n", "[secrets.password]\nform = \"bcrypt\"\n", 1), keeperConf, keeperHtpasswd)
+
+	_, err = e.Install(t.Context(), keeperRequest)
+	require.EqualError(t, err, "could not use secret 'password' that instance ze0s/keeper keeps in the form bcrypt its recipe now asks for: a bcrypt hash takes at most 72 bytes of a value, and this one has 100")
+	assert.Equal(t, before, readSecrets(t, f))
+}
+
 func TestInstall_Secrets_Lost(t *testing.T) {
 	e, f, _ := newKeeperEngine(t)
 

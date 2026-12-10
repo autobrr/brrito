@@ -150,19 +150,31 @@ func (i *instance) resolveSecret(name string, kept map[string]secret.Secret, giv
 
 		value = have.Value
 	case !isGiven:
-		value = secret.Generate()
+		value = i.recipe.Secrets[name].Generate()
 	}
 
 	if isKept && have.Form == form && have.Valid() {
 		return have, nil
 	}
 
+	return i.newSecret(name, form, value, isKept && have.Form != form)
+}
+
+// newSecret puts a value into the form the recipe asks for. moved says the
+// instance keeps the value in another form.
+func (i *instance) newSecret(name string, form secret.Form, value string, moved bool) (secret.Secret, error) {
 	s, err := secret.New(form, value)
-	if err != nil {
-		return secret.Secret{}, errors.Wrap(err, "could not use secret '%s'", name)
+	if err == nil {
+		return s, nil
 	}
 
-	return s, nil
+	// A kept value can fail a form the recipe moved it to, such as one
+	// generated longer than bcrypt takes. Only a purge gives it a new one.
+	if moved {
+		return secret.Secret{}, errors.Wrap(err, "could not use secret '%s' that instance %s keeps in the form %s its recipe now asks for", name, i.key, form)
+	}
+
+	return secret.Secret{}, errors.Wrap(err, "could not use secret '%s'", name)
 }
 
 // checkSecret holds a value to what a template can take and a terminal can
