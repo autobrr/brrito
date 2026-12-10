@@ -1,0 +1,66 @@
+schema      = 1
+name        = "qui"
+description = "Web UI for one or more qBittorrent instances"
+homepage    = "https://getqui.com"
+
+# qui makes its one user at the first visit to its web UI, for whoever visits
+# first, so the web UI stays on loopback until the owner has signed up.
+[inputs.host]
+type        = "string"
+description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+default     = "127.0.0.1"
+
+[inputs.port]
+type        = "port"
+description = "Port the web UI listens on"
+default     = 7476
+
+# qui derives the key that encrypts the qBittorrent passwords it stores from
+# this, so a changed secret loses them. qui warns about one under 32
+# characters. Without one in config.toml, qui makes a new one at each start.
+[secrets.session_secret]
+description = "Secret qui encrypts stored qBittorrent passwords with, of 32 characters or more"
+length      = 64
+
+# qui fetches tracker icons and talks to OIDC providers and qBittorrent
+# instances over TLS, and comes with no CA certificates of its own.
+[apt]
+packages = ["ca-certificates"]
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["qui"]
+
+# The database in here holds the passwords of qBittorrent instances.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# qui writes log settings changed in its web UI into this file, so bale
+# writes it once and leaves it to the app.
+[[file]]
+path     = "{{config_dir}}/config.toml"
+template = "templates/config.toml"
+mode     = "seed"
+perm     = "0600"
+
+[service]
+exec = "{{bin}}/qui serve --config-dir={{config_dir}}"
+
+# qui takes these over what config.toml says, so a change to an input reaches
+# an installed instance through here.
+#
+# Versions are bale's to change. The program is in bale's store, which its
+# owner cannot write, so qui's own update fails on it. With these, the web UI
+# offers no update and qui asks no server for one.
+[service.env]
+QUI__HOST                = "{{inputs.host}}"
+QUI__PORT                = "{{inputs.port}}"
+QUI__CHECK_FOR_UPDATES   = "false"
+QUI__DISABLE_SELF_UPDATE = "true"
+
+[health]
+http = "/health"
+port = "{{inputs.port}}"
