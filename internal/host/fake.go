@@ -45,11 +45,12 @@ type Fake struct {
 	// packages is dpkg's database with apt's marks, mirror what the
 	// distro's mirrors offer and lists what apt fetched of it last, each with
 	// what a package depends on.
-	packages    map[string]*fakePackage
-	mirror      map[string][]string
-	lists       map[string][]string
-	dpkgLocked  bool
-	listsLocked bool
+	packages       map[string]*fakePackage
+	mirror         map[string][]string
+	lists          map[string][]string
+	dpkgLocked     bool
+	listsLocked    bool
+	archivesLocked bool
 }
 
 type node struct {

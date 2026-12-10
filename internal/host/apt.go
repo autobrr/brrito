@@ -15,8 +15,8 @@ const (
 	// to finish. unattended-upgrades holds the lock for minutes on a fresh
 	// machine.
 	defaultAptLockWait = 10 * time.Minute
-	// defaultAptRetry is the pause between two updates that found the lock
-	// on apt's lists taken.
+	// defaultAptRetry is the pause between two apt runs that found one of
+	// apt's locks taken.
 	defaultAptRetry = 2 * time.Second
 	// defaultAptStates is where apt keeps which packages it installed for
 	// another one's sake, as apt-mark(8) names it.
@@ -149,21 +149,38 @@ func parseAuto(states, arch string) map[string]bool {
 // an update that finds that lock taken is tried again until the same wait
 // is over.
 func (l *Local) UpdatePackageLists(ctx context.Context) error {
+	err := l.retryLocked(ctx, func(wait time.Duration) error {
+		_, err := l.Run(ctx, l.aptGet(wait, "update"))
+
+		return err
+	})
+	if err != nil {
+		return errors.Wrap(err, "could not update package lists")
+	}
+
+	return nil
+}
+
+// retryLocked runs an apt command until it ends without finding one of
+// apt's locks taken, or until Local has waited as long as it waits for one.
+// run gets the time left of that wait. apt takes its locks before it changes
+// anything, so a run that found one taken left the machine as it was.
+func (l *Local) retryLocked(ctx context.Context, run func(wait time.Duration) error) error {
 	deadline := time.Now().Add(l.aptLockWait)
 
 	for {
-		_, err := l.Run(ctx, l.aptGet("update"))
+		err := run(time.Until(deadline))
 		if err == nil {
 			return nil
 		}
 
 		if !lockTaken(err) || !time.Now().Before(deadline) {
-			return errors.Wrap(err, "could not update package lists")
+			return err
 		}
 
 		select {
 		case <-ctx.Done():
-			return errors.Wrap(ctx.Err(), "could not update package lists")
+			return errors.Wrap(ctx.Err(), "gave up waiting for apt's lock")
 		case <-time.After(l.aptRetry):
 		}
 	}
@@ -178,15 +195,28 @@ func lockTaken(err error) bool {
 
 // InstallPackages installs packages from the distro's repos, and marks each
 // as installed by hand, which also takes one that was there as another's
-// dependency. It upgrades no package that is installed, and refuses an
-// install that would remove one. apt asks nothing, and keeps a config file
-// that the admin changed.
+// dependency. A named package that is installed stays at its version, though
+// apt upgrades a dependency that needs a newer one. apt refuses an install
+// that would remove a package, asks nothing, and keeps a config file that
+// the admin changed.
 //
-// The run goes on to its end whatever ctx says. apt that is killed takes the
+// Each name has to be a package of its own, which checkNames makes sure of
+// first.
+//
+// Another apt run that only downloads holds the lock on apt's archives and
+// not dpkg's, which apt's lock timeout covers. An install that finds that
+// lock taken is tried again until the same wait is over.
+//
+// InstallPackages gives up when ctx ends only before apt starts. The run
+// itself goes on to its end whatever ctx says. apt that is killed takes the
 // dpkg it runs with it, and dpkg cut off in the middle leaves a package half
 // configured. apt then refuses every later run until someone runs dpkg
 // --configure -a.
 func (l *Local) InstallPackages(ctx context.Context, names []string) error {
+	if err := l.checkNames(ctx, names); err != nil {
+		return errors.Wrap(err, "could not install packages: %s", strings.Join(names, ", "))
+	}
+
 	args := append([]string{
 		"--yes",
 		"--no-install-recommends",
@@ -197,11 +227,71 @@ func (l *Local) InstallPackages(ctx context.Context, names []string) error {
 		"install", "--",
 	}, names...)
 
-	if _, err := l.Run(context.WithoutCancel(ctx), l.aptGet(args...)); err != nil {
+	err := l.retryLocked(ctx, func(wait time.Duration) error {
+		_, err := l.Run(context.WithoutCancel(ctx), l.aptGet(wait, args...))
+
+		return err
+	})
+	if err != nil {
 		return errors.Wrap(err, "could not install packages: %s", strings.Join(names, ", "))
 	}
 
 	return nil
+}
+
+// checkNames makes sure apt has a package of each name, in its lists or
+// installed. apt-get installs another package for a name it reads as
+// another's: one that provides it, such as libcurl4t64 for libcurl4 on
+// releases since the 64-bit time move, and tree for tree+, a suffix that
+// asks it to install tree. Packages would then never find the package by
+// its name, and nothing would hand back the one apt installed.
+//
+// apt-cache show prints the record of each package it has, and nothing for
+// such a name.
+func (l *Local) checkNames(ctx context.Context, names []string) error {
+	result, err := l.Run(ctx, Command{
+		Name: "apt-cache",
+		Args: append([]string{"-o", "APT::Cmd::Pattern-Only=true", "show", "--no-all-versions", "--"}, names...),
+		Env:  aptEnv,
+	})
+
+	// apt-cache fails when it has none of them.
+	if exitErr, ok := errors.AsType[*ExitError](err); ok && strings.Contains(exitErr.Result.Stderr, "No packages found") {
+		err = nil
+	}
+
+	if err != nil {
+		return errors.Wrap(err, "could not look up packages")
+	}
+
+	found := make(map[string]bool)
+
+	// A record's fields start their lines, and a description's lines start
+	// with a space.
+	for line := range strings.Lines(result.Stdout) {
+		if name, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "Package: "); ok {
+			found[name] = true
+		}
+	}
+
+	var missing []string
+
+	for _, name := range names {
+		if !found[name] {
+			missing = append(missing, name)
+		}
+	}
+
+	if len(missing) > 0 {
+		return noPackage(missing)
+	}
+
+	return nil
+}
+
+// noPackage is the error for names apt has no package of.
+func noPackage(names []string) error {
+	return errors.New("apt has no package named %s, and a name that only other packages provide does not count", strings.Join(names, ", "))
 }
 
 // MarkPackagesAuto marks installed packages as installed for another one's
@@ -212,25 +302,25 @@ func (l *Local) InstallPackages(ctx context.Context, names []string) error {
 // for the lock as an install does. apt-get no longer lists the command in
 // its help, and every supported release still has it.
 func (l *Local) MarkPackagesAuto(ctx context.Context, names []string) error {
-	if _, err := l.Run(ctx, l.aptGet(append([]string{"markauto", "--"}, names...)...)); err != nil {
+	if _, err := l.Run(ctx, l.aptGet(l.aptLockWait, append([]string{"markauto", "--"}, names...)...)); err != nil {
 		return errors.Wrap(err, "could not mark packages as automatically installed: %s", strings.Join(names, ", "))
 	}
 
 	return nil
 }
 
-// aptGet is an apt-get command that waits for another apt run to finish, for
-// as long as Local waits for one.
+// aptGet is an apt-get command that waits up to wait for dpkg's lock.
 //
-// Pattern-Only keeps apt-get to the names it is given. Without it, a name
-// that is no package but holds a dot or a plus, as package names do, is taken
-// as a regular expression: libjq. installs libjq1 and libjq-dev.
-func (l *Local) aptGet(args ...string) Command {
-	wait := "DPkg::Lock::Timeout=" + strconv.Itoa(int(l.aptLockWait/time.Second))
+// Pattern-Only stops apt-get from taking a name that is no package, but
+// holds a dot or a plus as package names do, as a regular expression:
+// libjq. installs libjq1 and libjq-dev. apt-get still reads other names as
+// another's, which checkNames refuses before an install.
+func (l *Local) aptGet(wait time.Duration, args ...string) Command {
+	seconds := max(0, int(wait.Round(time.Second)/time.Second))
 
 	return Command{
 		Name: "apt-get",
-		Args: append([]string{"-q", "-o", wait, "-o", "APT::Cmd::Pattern-Only=true"}, args...),
+		Args: append([]string{"-q", "-o", "DPkg::Lock::Timeout=" + strconv.Itoa(seconds), "-o", "APT::Cmd::Pattern-Only=true"}, args...),
 		Env:  aptEnv,
 	}
 }

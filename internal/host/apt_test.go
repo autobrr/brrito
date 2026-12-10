@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,8 +26,9 @@ const envAptConformance = "BALE_TEST_APT"
 
 // The locks apt takes, as another apt run holds them.
 const (
-	dpkgLock  = "/var/lib/dpkg/lock-frontend"
-	listsLock = "/var/lib/apt/lists/lock"
+	dpkgLock     = "/var/lib/dpkg/lock-frontend"
+	listsLock    = "/var/lib/apt/lists/lock"
+	archivesLock = "/var/cache/apt/archives/lock"
 )
 
 // aptMachine is the part of a host that installs packages.
@@ -62,10 +64,11 @@ func conformApt(t *testing.T, fn func(t *testing.T, s aptSubject)) {
 		f.AddMirrorPackage("tree")
 
 		fn(t, aptSubject{host: f, hold: func(_ *testing.T, lock string) func() {
-			hold := f.LockApt
-			if lock == listsLock {
-				hold = f.LockAptLists
-			}
+			hold := map[string]func(bool){
+				dpkgLock:     f.LockApt,
+				listsLock:    f.LockAptLists,
+				archivesLock: f.LockAptArchives,
+			}[lock]
 
 			hold(true)
 
@@ -117,6 +120,17 @@ func assertPackages(t *testing.T, h aptMachine, want ...Package) {
 	assert.Equal(t, want, got)
 }
 
+// requireNoPackage checks that an install refused names apt has no package
+// of, before it ran apt-get.
+func requireNoPackage(t *testing.T, err error, names string) {
+	t.Helper()
+
+	require.ErrorContains(t, err, "apt has no package named "+names+",")
+
+	_, ran := errors.AsType[*ExitError](err)
+	assert.False(t, ran, "apt-get ran: %v", err)
+}
+
 // requireAptFailed checks that apt ran and gave up, as it does before it
 // changes anything.
 func requireAptFailed(t *testing.T, err error, stderr string) {
@@ -146,15 +160,16 @@ func TestConformance_Apt(t *testing.T) {
 
 		require.NoError(t, h.UpdatePackageLists(ctx))
 
-		// apt checks every name before it changes anything.
+		// Every name is checked before anything changes.
 		err := h.InstallPackages(ctx, []string{"tree", unknown.Name})
-		requireAptFailed(t, err, "Unable to locate package "+unknown.Name)
+		requireNoPackage(t, err, unknown.Name)
 		assertPackages(t, h, tree)
 
-		// A name is a name, and never a pattern for others.
-		err = h.InstallPackages(ctx, []string{"libjq."})
-		requireAptFailed(t, err, "Unable to locate package libjq.")
-		assertPackages(t, h, jq, libjq1, libonig5)
+		// A name is a name, and never a pattern for others, nor another
+		// package with what apt reads into a suffix: tree+ asks for tree.
+		err = h.InstallPackages(ctx, []string{"libjq.", "tree+"})
+		requireNoPackage(t, err, "libjq., tree+")
+		assertPackages(t, h, jq, libjq1, libonig5, tree)
 
 		// What jq depends on comes in marked as installed for its sake.
 		require.NoError(t, h.InstallPackages(ctx, []string{"jq"}))
@@ -203,20 +218,30 @@ func TestConformance_Apt(t *testing.T) {
 
 		assertPackages(t, h, Package{Name: "jq", Installed: true}, tree)
 
+		// Another run that downloads holds the archives' lock, which apt
+		// does not wait for, and the install tries again until its wait is
+		// over.
+		release = s.hold(t, archivesLock)
+		requireAptFailed(t, h.InstallPackages(ctx, []string{"tree"}), "Could not get lock "+archivesLock)
+		assertPackages(t, h, tree)
+		release()
+
 		release = s.hold(t, listsLock)
 		requireAptFailed(t, h.UpdatePackageLists(ctx), "Could not get lock "+listsLock)
 		release()
 
-		// An install runs to its end when its caller gives up, and a query
-		// does not start.
+		// An install and a query whose caller gave up do not start.
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
 
-		require.NoError(t, h.InstallPackages(canceled, []string{"tree"}))
-		assertPackages(t, h, Package{Name: "tree", Installed: true})
+		require.ErrorIs(t, h.InstallPackages(canceled, []string{"tree"}), context.Canceled)
+		assertPackages(t, h, tree)
 
 		_, err = h.Packages(canceled, []string{"tree"})
-		assert.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, context.Canceled)
+
+		require.NoError(t, h.InstallPackages(ctx, []string{"tree"}))
+		assertPackages(t, h, Package{Name: "tree", Installed: true})
 	})
 }
 
@@ -228,12 +253,12 @@ func TestFake_Apt_Lists(t *testing.T) {
 
 	// apt knows what its lists held when it fetched them last.
 	err := f.InstallPackages(ctx, []string{"tree"})
-	requireAptFailed(t, err, "Unable to locate package tree")
+	requireNoPackage(t, err, "tree")
 
 	require.NoError(t, f.UpdatePackageLists(ctx))
 
 	f.AddMirrorPackage("jq")
-	requireAptFailed(t, f.InstallPackages(ctx, []string{"jq"}), "Unable to locate package jq")
+	requireNoPackage(t, f.InstallPackages(ctx, []string{"jq"}), "jq")
 
 	require.NoError(t, f.InstallPackages(ctx, []string{"tree"}))
 	assertPackages(t, f, Package{Name: "tree", Installed: true})
@@ -330,8 +355,8 @@ func TestParseAuto(t *testing.T) {
 	assert.Empty(t, parseAuto("", "amd64"))
 }
 
-// aptTools puts dpkg, dpkg-query and apt-get of the test's own first in
-// PATH. Each one logs its arguments and its locale to calls, prints
+// aptTools puts dpkg, dpkg-query, apt-get and apt-cache of the test's own
+// first in PATH. Each one logs its arguments and its locale to calls, prints
 // <tool>.out and <tool>.err from dir, and exits with <tool>.exit. A tool
 // whose <tool>.fails holds a number fails that many times and then exits 0.
 func aptTools(t *testing.T) (dir string, calls func() []string) {
@@ -357,7 +382,7 @@ fi
 [ -e "$dir/$tool.err" ] && cat "$dir/$tool.err" >&2
 exit "$(cat "$dir/$tool.exit" 2>/dev/null || echo 0)"
 `
-	for _, tool := range []string{"dpkg", "dpkg-query", "apt-get"} {
+	for _, tool := range []string{"dpkg", "dpkg-query", "apt-get", "apt-cache"} {
 		//nolint:gosec // G306: a program has to be executable.
 		require.NoError(t, os.WriteFile(filepath.Join(dir, tool), []byte(script), 0o700))
 	}
@@ -501,43 +526,56 @@ func TestLocal_Packages_None(t *testing.T) {
 	assert.Empty(t, calls())
 }
 
-// TestLocal_AptGet pins the apt-get commands Local runs. What apt makes of
-// them is for the conformance suite to show on a real machine.
+// TestLocal_AptGet pins the apt commands Local runs. What apt makes of them
+// is for the conformance suite to show on a real machine.
 func TestLocal_AptGet(t *testing.T) {
-	const prefix = "apt-get -q -o DPkg::Lock::Timeout=600 -o APT::Cmd::Pattern-Only=true "
+	const (
+		prefix = "apt-get -q -o DPkg::Lock::Timeout=600 -o APT::Cmd::Pattern-Only=true "
+		env    = " LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none"
+	)
 
 	tests := []struct {
 		name    string
 		call    func(ctx context.Context, l *Local) error
-		want    string
+		want    []string
 		wantErr string
 	}{
 		{
 			name:    "update",
 			call:    func(ctx context.Context, l *Local) error { return l.UpdatePackageLists(ctx) },
-			want:    prefix + "update",
+			want:    []string{prefix + "update"},
 			wantErr: "could not update package lists",
 		},
 		{
 			name: "install",
 			call: func(ctx context.Context, l *Local) error { return l.InstallPackages(ctx, []string{"jq", "tree"}) },
-			want: prefix + "--yes --no-install-recommends --no-remove --no-upgrade " +
-				"-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install -- jq tree",
+			want: []string{
+				"apt-cache -o APT::Cmd::Pattern-Only=true show --no-all-versions -- jq tree",
+				prefix + "--yes --no-install-recommends --no-remove --no-upgrade " +
+					"-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install -- jq tree",
+			},
 			wantErr: "could not install packages: jq, tree",
 		},
 		{
 			name:    "mark_auto",
 			call:    func(ctx context.Context, l *Local) error { return l.MarkPackagesAuto(ctx, []string{"jq", "tree"}) },
-			want:    prefix + "markauto -- jq tree",
+			want:    []string{prefix + "markauto -- jq tree"},
 			wantErr: "could not mark packages as automatically installed: jq, tree",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir, calls := aptTools(t)
+			answer(t, dir, "apt-cache", aptCacheShow, "", 0)
 
 			require.NoError(t, tt.call(t.Context(), NewLocal()))
-			assert.Equal(t, []string{tt.want + " LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none"}, calls())
+
+			want := make([]string, 0, len(tt.want))
+			for _, call := range tt.want {
+				want = append(want, call+env)
+			}
+
+			assert.Equal(t, want, calls())
 
 			answer(t, dir, "apt-get", "", "E: broken\n", 100)
 
@@ -548,8 +586,85 @@ func TestLocal_AptGet(t *testing.T) {
 	}
 }
 
+// aptCacheShow is apt-cache show for jq and tree, as it prints them.
+const aptCacheShow = `Package: jq
+Version: 1.7.1-3build1
+Description-en: lightweight and flexible command-line JSON processor
+ jq is like sed for JSON data.
+
+Package: tree
+Version: 2.1.1-2
+Description-en: displays an indented directory tree, in color
+ Tree is a recursive directory listing program.
+
+`
+
+// An install refuses a name apt has no package of before apt-get runs.
+func TestLocal_InstallPackages_Names(t *testing.T) {
+	tests := []struct {
+		name    string
+		names   []string
+		stdout  string
+		stderr  string
+		code    int
+		wantErr string
+	}{
+		{
+			// apt-cache prints nothing for a name only others provide.
+			name:    "virtual",
+			names:   []string{"jq", "libcurl4"},
+			stdout:  "Package: jq\nVersion: 1.7.1-3build1\n\n",
+			wantErr: "apt has no package named libcurl4,",
+		},
+		{
+			// A description's line is no field.
+			name:    "description",
+			names:   []string{"jq", "tree"},
+			stdout:  "Package: jq\nDescription-en: jq\n Package: tree\n\n",
+			wantErr: "apt has no package named tree,",
+		},
+		{
+			name:    "none",
+			names:   []string{"tree+", "bale-no-such"},
+			stderr:  "N: Unable to locate package tree+\nE: No packages found\n",
+			code:    100,
+			wantErr: "apt has no package named tree+, bale-no-such,",
+		},
+		{
+			name:    "apt_cache_fails",
+			names:   []string{"jq"},
+			stderr:  "E: The package cache file is corrupted\n",
+			code:    100,
+			wantErr: "could not look up packages: ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, calls := aptTools(t)
+			answer(t, dir, "apt-cache", tt.stdout, tt.stderr, tt.code)
+
+			err := NewLocal().InstallPackages(t.Context(), tt.names)
+			require.ErrorContains(t, err, "could not install packages: "+strings.Join(tt.names, ", "))
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.Len(t, calls(), 1, "apt-get ran")
+		})
+	}
+}
+
+// An install whose caller gave up does not start.
+func TestLocal_InstallPackages_Canceled(t *testing.T) {
+	_, calls := aptTools(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, NewLocal().InstallPackages(ctx, []string{"jq"}), context.Canceled)
+	assert.Empty(t, calls())
+}
+
 func TestLocal_InstallPackages_RunsToItsEnd(t *testing.T) {
 	dir, _ := aptTools(t)
+	answer(t, dir, "apt-cache", aptCacheShow, "", 0)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "apt-get.sleep"), []byte("0.5"), 0o600))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -559,13 +674,30 @@ func TestLocal_InstallPackages_RunsToItsEnd(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dir, "apt-get.done"))
 }
 
-func TestLocal_UpdatePackageLists_Lock(t *testing.T) {
-	const locked = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1203 (apt-get)\n"
+// TestLocal_Lock covers the locks apt does not wait for: the lists' for an
+// update, and the archives' for an install.
+func TestLocal_Lock(t *testing.T) {
+	calls := []struct {
+		name   string
+		locked string
+		call   func(ctx context.Context, l *Local) error
+	}{
+		{
+			name:   "update",
+			locked: "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1203 (apt-get)\n",
+			call:   func(ctx context.Context, l *Local) error { return l.UpdatePackageLists(ctx) },
+		},
+		{
+			name:   "install",
+			locked: "E: Could not get lock /var/cache/apt/archives/lock. It is held by process 1203 (apt-get)\n",
+			call:   func(ctx context.Context, l *Local) error { return l.InstallPackages(ctx, []string{"jq"}) },
+		},
+	}
 
 	tests := []struct {
 		name    string
 		fails   int
-		stderr  string
+		other   bool
 		wait    time.Duration
 		wantErr string
 		// wantCalls is the number of tries, or the least of them when
@@ -576,14 +708,12 @@ func TestLocal_UpdatePackageLists_Lock(t *testing.T) {
 		{
 			name:      "lock_given_back",
 			fails:     2,
-			stderr:    locked,
 			wait:      time.Minute,
 			wantCalls: 3,
 		},
 		{
 			name:      "lock_held_past_the_wait",
 			fails:     1000,
-			stderr:    locked,
 			wait:      300 * time.Millisecond,
 			wantErr:   "Could not get lock",
 			wantCalls: 2,
@@ -593,49 +723,86 @@ func TestLocal_UpdatePackageLists_Lock(t *testing.T) {
 			// Only the lock is worth another try.
 			name:      "other_error",
 			fails:     1000,
-			stderr:    "E: The repository 'http://example.com stable Release' does not have a Release file.\n",
+			other:     true,
 			wait:      time.Minute,
 			wantErr:   "does not have a Release file",
 			wantCalls: 1,
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir, calls := aptTools(t)
-			answer(t, dir, "apt-get", "", tt.stderr, 100)
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "apt-get.fails"), []byte(strconv.Itoa(tt.fails)), 0o600))
+	for _, c := range calls {
+		for _, tt := range tests {
+			t.Run(c.name+"/"+tt.name, func(t *testing.T) {
+				dir, calls := aptTools(t)
+				answer(t, dir, "apt-cache", aptCacheShow, "", 0)
 
-			l := &Local{aptLockWait: tt.wait, aptRetry: 50 * time.Millisecond}
+				stderr := c.locked
+				if tt.other {
+					stderr = "E: The repository 'http://example.com stable Release' does not have a Release file.\n"
+				}
 
-			err := l.UpdatePackageLists(t.Context())
-			if tt.wantErr == "" {
-				assert.NoError(t, err)
-			} else {
-				assert.ErrorContains(t, err, tt.wantErr)
-			}
+				answer(t, dir, "apt-get", "", stderr, 100)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "apt-get.fails"), []byte(strconv.Itoa(tt.fails)), 0o600))
 
-			if tt.atLeast {
-				assert.GreaterOrEqual(t, len(calls()), tt.wantCalls)
-			} else {
-				assert.Len(t, calls(), tt.wantCalls)
-			}
-		})
+				l := &Local{aptLockWait: tt.wait, aptRetry: 50 * time.Millisecond}
+
+				err := c.call(t.Context(), l)
+				if tt.wantErr == "" {
+					assert.NoError(t, err)
+				} else {
+					assert.ErrorContains(t, err, tt.wantErr)
+				}
+
+				var tries []string
+
+				for _, call := range calls() {
+					if strings.HasPrefix(call, "apt-get ") {
+						tries = append(tries, call)
+					}
+				}
+
+				if tt.atLeast {
+					assert.GreaterOrEqual(t, len(tries), tt.wantCalls)
+				} else {
+					assert.Len(t, tries, tt.wantCalls)
+				}
+			})
+		}
 	}
 }
 
-func TestLocal_UpdatePackageLists_Canceled(t *testing.T) {
-	dir, calls := aptTools(t)
-	answer(t, dir, "apt-get", "", "E: Could not get lock /var/lib/apt/lists/lock.\n", 100)
+// Each try waits for dpkg's lock only as long as is left of the wait, and
+// never less than not at all.
+func TestLocal_AptGet_Wait(t *testing.T) {
+	l := NewLocal()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
+	assert.Contains(t, l.aptGet(90*time.Second, "update").Args, "DPkg::Lock::Timeout=90")
+	assert.Contains(t, l.aptGet(1400*time.Millisecond, "update").Args, "DPkg::Lock::Timeout=1")
+	assert.Contains(t, l.aptGet(-3*time.Second, "update").Args, "DPkg::Lock::Timeout=0")
+}
 
-	l := &Local{aptLockWait: time.Minute, aptRetry: time.Minute}
+// A caller that gives up while bale waits to try again ends the wait.
+func TestLocal_Lock_Canceled(t *testing.T) {
+	calls := map[string]func(ctx context.Context, l *Local) error{
+		"update":  func(ctx context.Context, l *Local) error { return l.UpdatePackageLists(ctx) },
+		"install": func(ctx context.Context, l *Local) error { return l.InstallPackages(ctx, []string{"jq"}) },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			dir, calls := aptTools(t)
+			answer(t, dir, "apt-cache", aptCacheShow, "", 0)
+			answer(t, dir, "apt-get", "", "E: Could not get lock /var/lib/apt/lists/lock.\n", 100)
 
-	start := time.Now()
-	err := l.UpdatePackageLists(ctx)
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
 
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(start), 10*time.Second)
-	assert.Len(t, calls(), 1)
+			l := &Local{aptLockWait: time.Minute, aptRetry: time.Minute}
+
+			start := time.Now()
+			err := call(ctx, l)
+
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Less(t, time.Since(start), 10*time.Second)
+			assert.Len(t, slices.DeleteFunc(calls(), func(call string) bool { return !strings.HasPrefix(call, "apt-get ") }), 1)
+		})
+	}
 }

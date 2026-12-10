@@ -10,10 +10,11 @@ import (
 )
 
 // What apt says when it gives up on a lock: on dpkg's once it waited its
-// time, and on the lists' at once.
+// time, and on the lists' and the archives' at once.
 const (
-	fakeDpkgLocked  = "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n"
-	fakeListsLocked = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1 (apt-get)\n"
+	fakeDpkgLocked     = "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n"
+	fakeListsLocked    = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1 (apt-get)\n"
+	fakeArchivesLocked = "E: Could not get lock /var/cache/apt/archives/lock. It is held by process 1 (apt-get)\n"
 )
 
 // fakePackage is an installed package as the fake dpkg and apt hold it.
@@ -66,6 +67,17 @@ func (f *Fake) LockAptLists(held bool) {
 	f.listsLocked = held
 }
 
+// LockAptArchives makes another apt run that downloads hold the lock on
+// apt's archives, or let go of it. While it holds the lock, an install that
+// has a package to download fails, as one does on Local once it waited its
+// time.
+func (f *Fake) LockAptArchives(held bool) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.archivesLocked = held
+}
+
 func (f *Fake) Packages(ctx context.Context, names []string) ([]Package, error) {
 	f.m.Lock()
 	defer f.m.Unlock()
@@ -111,12 +123,13 @@ func (f *Fake) UpdatePackageLists(ctx context.Context) error {
 	return nil
 }
 
-// InstallPackages runs whatever ctx says, as it does on Local.
-func (f *Fake) InstallPackages(_ context.Context, names []string) error {
+// InstallPackages gives up when ctx ends before apt starts, and refuses a
+// name apt has no package of, as it does on Local.
+func (f *Fake) InstallPackages(ctx context.Context, names []string) error {
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	if err := f.checkApt("install", names); err != nil {
+	if err := f.checkInstall(ctx, names); err != nil {
 		return errors.Wrap(err, "could not install packages: %s", strings.Join(names, ", "))
 	}
 
@@ -126,6 +139,46 @@ func (f *Fake) InstallPackages(_ context.Context, names []string) error {
 	}
 
 	return nil
+}
+
+// checkInstall fails an install before it changes anything: on a name apt
+// has no package of, on dpkg's lock, and on the archives' lock when there
+// is a package to download.
+func (f *Fake) checkInstall(ctx context.Context, names []string) error {
+	if err := ctx.Err(); err != nil {
+		return err //nolint:wrapcheck // InstallPackages wraps it.
+	}
+
+	var missing []string
+
+	for _, name := range names {
+		if !f.known(name) {
+			missing = append(missing, name)
+		}
+	}
+
+	if len(missing) > 0 {
+		return noPackage(missing)
+	}
+
+	args := append([]string{"install", "--"}, names...)
+
+	if f.dpkgLocked {
+		return aptFailed(args, fakeDpkgLocked)
+	}
+
+	if f.archivesLocked && slices.ContainsFunc(names, func(name string) bool { return f.packages[name] == nil }) {
+		return aptFailed(args, fakeArchivesLocked)
+	}
+
+	return nil
+}
+
+// known says apt knows a package: it is installed, or its lists hold it.
+func (f *Fake) known(name string) bool {
+	_, listed := f.lists[name]
+
+	return listed || f.packages[name] != nil
 }
 
 // install installs a package and what it depends on, the dependencies marked
@@ -150,7 +203,7 @@ func (f *Fake) MarkPackagesAuto(ctx context.Context, names []string) error {
 		return errors.Wrap(err, "could not mark packages as automatically installed: %s", strings.Join(names, ", "))
 	}
 
-	if err := f.checkApt("markauto", names); err != nil {
+	if err := f.checkMark(names); err != nil {
 		return errors.Wrap(err, "could not mark packages as automatically installed: %s", strings.Join(names, ", "))
 	}
 
@@ -163,27 +216,19 @@ func (f *Fake) MarkPackagesAuto(ctx context.Context, names []string) error {
 	return nil
 }
 
-// checkApt fails an install or a mark the way apt does before it changes
-// anything: on dpkg's lock, and on a name it knows nothing of. apt knows a
-// package that is installed, or that its lists hold.
-func (f *Fake) checkApt(command string, names []string) error {
-	args := append([]string{command, "--"}, names...)
+// checkMark fails a mark the way apt does before it changes anything: on
+// dpkg's lock, and on a name it knows nothing of.
+func (f *Fake) checkMark(names []string) error {
+	args := append([]string{"markauto", "--"}, names...)
 
 	if f.dpkgLocked {
 		return aptFailed(args, fakeDpkgLocked)
 	}
 
 	for _, name := range names {
-		if _, listed := f.lists[name]; listed || f.packages[name] != nil {
-			continue
-		}
-
-		// The two commands word it differently.
-		if command == "markauto" {
+		if !f.known(name) {
 			return aptFailed(args, "E: Couldn't find package "+name+"\n")
 		}
-
-		return aptFailed(args, "E: Unable to locate package "+name+"\n")
 	}
 
 	return nil
