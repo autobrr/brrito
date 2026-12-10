@@ -95,9 +95,9 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 	}
 
 	if plan.Changes() {
-		out.line("%s %s is installed", plan.Instance.Key, plan.Instance.Version)
+		out.line("%s %s is installed", plan.Instance.Key, build(plan.Instance))
 	} else {
-		out.line("%s %s is up to date", plan.Instance.Key, plan.Instance.Version)
+		out.line("%s %s is up to date", plan.Instance.Key, build(plan.Instance))
 	}
 
 	return nil

@@ -6,6 +6,7 @@ import (
 
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -104,6 +105,62 @@ Inputs:
   peer_port = 51413
   port = 7474
   user = ze0s
+`, out.String())
+}
+
+// Two instances of one version on other variants run other builds, and the
+// text says which.
+func TestPrinter_Build(t *testing.T) {
+	qbittorrent := state.Instance{
+		Owner:    "ze0s",
+		Name:     "qbittorrent",
+		Recipe:   "qbittorrent",
+		Version:  "5.3.0",
+		Variants: map[string]string{"libtorrent": "1.2"},
+	}
+	autobrr := state.Instance{
+		Owner:   "ze0s",
+		Name:    "autobrr",
+		Recipe:  "autobrr",
+		Version: "1.60.0",
+	}
+
+	var out bytes.Buffer
+
+	p, err := newPrinter(&out, outputText)
+	require.NoError(t, err)
+
+	require.NoError(t, p.list([]engine.Status{
+		{Instance: qbittorrent, Active: host.UnitActive},
+		{Instance: autobrr, Active: host.UnitActive},
+	}))
+	assert.Equal(t, `NAME         OWNER  RECIPE       VERSION               STATE
+qbittorrent  ze0s   qbittorrent  5.3.0 libtorrent=1.2  active
+autobrr      ze0s   autobrr      1.60.0                active
+`, out.String())
+
+	out.Reset()
+
+	require.NoError(t, p.plan(&engine.Plan{Instance: qbittorrent}))
+	assert.Equal(t, "ze0s/qbittorrent 5.3.0 libtorrent=1.2 is up to date\n", out.String())
+
+	out.Reset()
+
+	require.NoError(t, p.plan(&engine.Plan{
+		Instance: qbittorrent,
+		Steps: []engine.Step{{
+			Action: engine.ActionUpdate,
+			Kind:   "artifact",
+			ID:     "/var/lib/bale/instances/ze0s/qbittorrent/current",
+			Differences: []resource.Difference{
+				{Field: "variants.libtorrent", Have: "2.1", Want: "1.2"},
+				{Field: "artifact", Have: "5.3.0-9a2621b84b25", Want: "5.3.0-1cc428e6e557"},
+			},
+		}},
+	}))
+	assert.Equal(t, `update artifact /var/lib/bale/instances/ze0s/qbittorrent/current
+  variants.libtorrent: 2.1 -> 1.2
+  artifact: 5.3.0-9a2621b84b25 -> 5.3.0-1cc428e6e557
 `, out.String())
 }
 

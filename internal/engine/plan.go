@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -118,6 +119,12 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 		wanted[r.Kind()+" "+r.ID()] = struct{}{}
 
+		// The artifact's difference names two store directories, and nothing
+		// in them says which variant each one is.
+		if _, ok := r.(*resource.Artifact); ok && change.Action == resource.ActionUpdate {
+			change.Differences = append(variantChanges(i), change.Differences...)
+		}
+
 		plan.Steps = append(plan.Steps, Step{
 			Action:      Action(change.Action),
 			Kind:        r.Kind(),
@@ -139,6 +146,28 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 	}
 
 	return plan, nil
+}
+
+// variantChanges returns a difference for each variant whose value the
+// instance changes from what state recorded. A variant that state has no
+// value for is new to the recipe, and the instance ran its default.
+func variantChanges(i *instance) []resource.Difference {
+	if i.recorded == nil {
+		return nil
+	}
+
+	var changes []resource.Difference
+
+	for _, name := range slices.Sorted(maps.Keys(i.variants)) {
+		have, ok := i.recorded.Variants[name]
+		if !ok || have == i.variants[name] {
+			continue
+		}
+
+		changes = append(changes, resource.Difference{Field: recipe.VarVariant(name), Have: have, Want: i.variants[name]})
+	}
+
+	return changes
 }
 
 // resume marks the app for a restart when an apply of the instance was cut

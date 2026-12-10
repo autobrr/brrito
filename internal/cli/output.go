@@ -10,6 +10,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/spf13/cobra"
@@ -120,7 +122,7 @@ type planJSON struct {
 	Recipe   string            `json:"recipe,omitzero"`
 	Version  string            `json:"version,omitzero"`
 	Inputs   map[string]string `json:"inputs,omitzero"`
-	Variants map[string]string `json:"variants,omitempty"`
+	Variants map[string]string `json:"variants,omitzero"`
 	Health   string            `json:"health,omitzero"`
 	Changes  bool              `json:"changes"`
 	Steps    []stepJSON        `json:"steps"`
@@ -177,7 +179,7 @@ func (p *printer) plan(plan *engine.Plan) error {
 	}
 
 	if !plan.Changes() {
-		p.line("%s %s is up to date", plan.Instance.Key, plan.Instance.Version)
+		p.line("%s %s is up to date", plan.Instance.Key, build(plan.Instance))
 
 		return nil
 	}
@@ -185,6 +187,16 @@ func (p *printer) plan(plan *engine.Plan) error {
 	p.steps(plan, "")
 
 	return nil
+}
+
+// build names what an instance runs: the version, and the value of each
+// variant. Two instances of one version on other variants run other builds.
+func build(instance state.Instance) string {
+	if len(instance.Variants) == 0 {
+		return instance.Version
+	}
+
+	return instance.Version + " " + recipe.FormatVariants(instance.Variants)
 }
 
 // steps writes the steps of a plan that change something, each followed by
@@ -209,7 +221,7 @@ type statusJSON struct {
 	Recipe   string            `json:"recipe"`
 	Version  string            `json:"version"`
 	Inputs   map[string]string `json:"inputs"`
-	Variants map[string]string `json:"variants,omitempty"`
+	Variants map[string]string `json:"variants,omitzero"`
 	Unit     string            `json:"unit,omitzero"`
 	Enabled  bool              `json:"enabled"`
 	Active   string            `json:"active,omitzero"`
@@ -311,7 +323,7 @@ func (p *printer) list(statuses []engine.Status) error {
 			status.Instance.Name,
 			status.Instance.Owner,
 			status.Instance.Recipe,
-			status.Instance.Version,
+			build(status.Instance),
 			status.Active,
 		}, "\t"))
 	}
