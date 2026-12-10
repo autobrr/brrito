@@ -48,13 +48,18 @@ func (a arr) unit() string {
 // arrAPI asks an arr app's API on port and returns the status code and the
 // body. bash speaks the HTTP, so the image needs no curl. The key goes into
 // the request as it is, which the letters and digits of a key from bale need
-// no escape for.
+// no escape for. With no key, the request carries none.
 func arrAPI(t *testing.T, instance *incus.Instance, method, port, path, key string) (int, string) {
 	t.Helper()
 
+	header := ""
+	if key != "" {
+		header = `X-Api-Key: ` + key + `\r\n`
+	}
+
 	out := sh(t, instance, `
 exec 3<>/dev/tcp/127.0.0.1/`+port+`
-printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nX-Api-Key: %s\r\nContent-Length: 0\r\n\r\n' '`+method+`' '`+path+`' '`+port+`' '`+key+`' >&3
+printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n%bContent-Length: 0\r\n\r\n' '`+method+`' '`+path+`' '`+port+`' '`+header+`' >&3
 tr -d '\r' <&3
 `)
 
@@ -223,6 +228,13 @@ exit 1
 		code, _ = arrAPI(t, instance, "GET", app.port, "/api/v3/system/status", key[1:])
 		assert.Equal(t, 401, code)
 
+		// The web UI asks for the owner's password before it shows anything,
+		// the API key among it. With its login off, it would hand the key to
+		// anyone who asked.
+		code, body = arrAPI(t, instance, "GET", app.port, "/initialize.json", "")
+		assert.Equal(t, 302, code, body)
+		assert.NotContains(t, body, key)
+
 		assert.Contains(t, bale(t, instance, "install", app.name, "--owner", owner), "is up to date")
 		bale(t, instance, "doctor")
 	})
@@ -268,9 +280,9 @@ exit 1
 	})
 
 	step(t, "restart_from_the_web_ui", func(t *testing.T) {
-		// Sonarr 5 restarts inside its own process. The app listens again,
-		// and says so, and the unit keeps its run, so a crash that systemd
-		// started again would not pass.
+		// Sonarr 5 and Radarr 7 restart inside their own process. The app
+		// listens again, and says so, and the unit keeps its run, so a crash
+		// that systemd started again would not pass.
 		unit := "systemctl show " + app.unit() + " --property=InvocationID,NRestarts"
 		run := sh(t, instance, unit)
 
@@ -353,4 +365,8 @@ exit 1
 
 func TestSonarr(t *testing.T) {
 	testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989"})
+}
+
+func TestRadarr(t *testing.T) {
+	testArr(t, arr{name: "radarr", program: "Radarr", port: "7878"})
 }

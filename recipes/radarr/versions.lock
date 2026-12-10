@@ -1,0 +1,14 @@
+schema = 1
+
+[[version]]
+version = "7.0.3.10918"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-x64.tar.gz"
+sha256 = "1737e72150ea991c8f224fcf529c419b7e6c567ba672cbf27a61f11c9a51fe8e"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-arm64.tar.gz"
+sha256 = "79c97999edd13bd34ee0f2cdb82de659f09daffda3be7548e07aedda56204538"
