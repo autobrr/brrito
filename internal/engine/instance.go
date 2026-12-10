@@ -622,8 +622,18 @@ func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, inp
 	}
 
 	if value, ok := asked[name]; ok {
+		if input.Type != recipe.InputTypePort {
+			// The value reaches config files, the unit, and the terminal
+			// that status prints it to.
+			if err := recipe.CheckValue(value); err != nil {
+				return "", errors.Wrap(err, "invalid value for input '%s'", name)
+			}
+
+			return value, nil
+		}
+
 		// The port an instance already has is its own, in use or not.
-		if input.Type != recipe.InputTypePort || (isRecorded && value == recorded) {
+		if isRecorded && value == recorded {
 			return value, nil
 		}
 

@@ -7,15 +7,18 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"testing/synctest"
 	"time"
 
+	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -140,6 +143,59 @@ func withoutStarts(unit host.FakeUnit) host.FakeUnit {
 	unit.Started = ""
 
 	return unit
+}
+
+// A value with quotes and backslashes reaches the config as the value, and
+// one that no file can hold never gets that far.
+func TestInstall_ValueEscaped(t *testing.T) {
+	e, f, _ := newEngine(t)
+	healthy(f)
+
+	host := `@a "b" \c`
+
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"host": host}})
+	require.NoError(t, err)
+
+	data, err := f.ReadFile(demoConfig + "/config.toml")
+	require.NoError(t, err)
+	assert.Equal(t, "host = \"@a \\\"b\\\" \\\\c\"\nport = 7474\n", string(data))
+
+	var config struct {
+		Host string `toml:"host"`
+	}
+	require.NoError(t, toml.Unmarshal(data, &config))
+	assert.Equal(t, host, config.Host)
+
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Name: "second", Set: map[string]string{"host": "a\x1b[2Jb"}})
+	require.EqualError(t, err, "invalid value for input 'host': value has a control character, such as a line break or a tab, at byte 1")
+}
+
+// Each file is escaped for its own format: QSettings reads a leading @ as a
+// type, and TOML does not.
+func TestInstall_ValueEscapedPerFormat(t *testing.T) {
+	e, f, _ := newEngine(t)
+	healthy(f)
+
+	recipes, err := catalog.NewCatalog(fstest.MapFS{
+		"demo/recipe.toml":            {Data: []byte(demoRecipe)},
+		"demo/versions.lock":          {Data: []byte(demoLock)},
+		"demo/templates/config.toml":  {Data: []byte("host = \"{{inputs.host}}\"\n")},
+		"demo/templates/managed.conf": {Data: []byte("host=\"{{inputs.host}}\"\n")},
+	})
+	require.NoError(t, err)
+
+	e.recipes = recipes
+
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"host": "@a"}})
+	require.NoError(t, err)
+
+	data, err := f.ReadFile(demoConfig + "/config.toml")
+	require.NoError(t, err)
+	assert.Equal(t, "host = \"@a\"\n", string(data))
+
+	data, err = f.ReadFile(demoConfig + "/managed.conf")
+	require.NoError(t, err)
+	assert.Equal(t, "host=\"@@a\"\n", string(data))
 }
 
 func TestInstall_New(t *testing.T) {

@@ -258,7 +258,7 @@ func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner, paths
 		return nil, err
 	}
 
-	content, err := recipe.Render(i.recipe.Templates[file.Template], i.values)
+	content, err := recipe.RenderFile(i.recipe.Templates[file.Template], file.Format, i.values)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not render template %s of recipe: %s", file.Template, i.recipe.Name)
 	}

@@ -122,7 +122,7 @@ func TestParse(t *testing.T) {
 	// A recipe that names no format has a tar.gz.
 	assert.Equal(t, Source{Default: "prebuilt", Prebuilt: &Prebuilt{Format: FormatTarGz, Bins: []string{"autobrr", "autobrrctl"}}}, got.Source)
 	assert.Equal(t, []Dir{{Path: "{{config_dir}}", Perm: Perm{mode: 0o700, set: true}}, {Path: "{{config_dir}}/logs"}}, got.Dirs)
-	assert.Equal(t, []File{{Path: "{{config_dir}}/config.toml", Template: "templates/config.toml", Mode: FileModeSeed, Perm: Perm{mode: 0o600, set: true}}}, got.Files)
+	assert.Equal(t, []File{{Path: "{{config_dir}}/config.toml", Template: "templates/config.toml", Format: FileFormatTOML, Mode: FileModeSeed, Perm: Perm{mode: 0o600, set: true}}}, got.Files)
 	assert.Equal(t, &Service{
 		Exec: "{{bin}}/autobrr --config={{config_dir}}",
 		Env:  map[string]string{"AUTOBRR__HOST": "{{inputs.host}}", "AUTOBRR__PORT": "{{inputs.port}}"},
@@ -307,6 +307,11 @@ func TestParse_Errors(t *testing.T) {
 			wantErr: "input port: default 'auto' is not a port",
 		},
 		{
+			name:    "string_default_with_a_line_break",
+			edit:    replace("recipe.toml", `default     = "127.0.0.1"`, `default = "127.0.0.1\nx"`),
+			wantErr: "input host: invalid default: value has a control character, such as a line break or a tab, at byte 9",
+		},
+		{
 			name:    "string_default_is_a_number",
 			edit:    replace("recipe.toml", `default     = "127.0.0.1"`, `default = 1`),
 			wantErr: "input host: default of a string input must be a string",
@@ -470,7 +475,7 @@ func TestParse_Errors(t *testing.T) {
 		},
 		{
 			name:    "file_where_a_dir_is",
-			edit:    replace("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path = "{{config_dir}}/logs"`),
+			edit:    replace("recipe.toml", `path     = "{{config_dir}}/config.toml"`, "path = \"{{config_dir}}/logs\"\nformat = \"toml\""),
 			wantErr: "'{{config_dir}}/logs' is declared as a dir and as a file",
 		},
 		{
@@ -517,6 +522,35 @@ func TestParse_Errors(t *testing.T) {
 			name:    "template_uses_a_condition",
 			edit:    replace("templates/config.toml", `{{inputs.host}}`, `{{ if inputs.host }}`),
 			wantErr: "template templates/config.toml: unsupported template expression",
+		},
+		{
+			name: "file_without_a_format",
+			edit: func(t *testing.T, files map[string]string) {
+				t.Helper()
+				replace("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path = "{{config_dir}}/app.conf"`)(t, files)
+			},
+			wantErr: "file '{{config_dir}}/app.conf' needs a format, since bale takes one only from .toml and .xml: toml, xml or qt-ini",
+		},
+		{
+			name:    "file_with_an_unknown_format",
+			edit:    replace("recipe.toml", `mode     = "seed"`, "format = \"yaml\"\nmode = \"seed\""),
+			wantErr: "file '{{config_dir}}/config.toml' has format 'yaml': must be toml, xml or qt-ini",
+		},
+		{
+			name:    "template_value_outside_quotes",
+			edit:    replace("templates/config.toml", `"{{inputs.host}}"`, `{{inputs.host}}`),
+			wantErr: "template templates/config.toml: line 1: {{inputs.host}} can hold any text, so it has to stand between double quotes",
+		},
+		{
+			// A format the recipe names wins over the extension. A line that
+			// starts with # is a comment in TOML and not in QSettings.
+			name: "format_named_over_the_extension",
+			edit: func(t *testing.T, files map[string]string) {
+				t.Helper()
+				replace("recipe.toml", `mode     = "seed"`, "format = \"qt-ini\"\nmode = \"seed\"")(t, files)
+				replace("templates/config.toml", `host = "{{inputs.host}}"`, `# {{inputs.host}}`)(t, files)
+			},
+			wantErr: "template templates/config.toml: line 1: {{inputs.host}} can hold any text",
 		},
 		{
 			name:    "service_without_exec",
@@ -820,13 +854,18 @@ func TestParse_Accepts(t *testing.T) {
 			name: "version_with_more_numbers",
 			edit: replace("versions.lock", `version = "1.91.0"`, `version = "1.91.0.1"`),
 		},
+		{
+			// Each holds a plain value only.
+			name: "plain_values_outside_quotes",
+			edit: replace("templates/config.toml", "port = {{inputs.port}}", "port = {{inputs.port}}\nversion = {{version}}\ninstance = {{instance}}"),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			files := newTestFS()
-			before := files["recipe.toml"] + files["versions.lock"]
+			before := files["recipe.toml"] + files["versions.lock"] + files["templates/config.toml"]
 			tt.edit(files)
-			require.NotEqual(t, before, files["recipe.toml"]+files["versions.lock"], "the test recipe changed and this case no longer edits it")
+			require.NotEqual(t, before, files["recipe.toml"]+files["versions.lock"]+files["templates/config.toml"], "the test recipe changed and this case no longer edits it")
 
 			_, err := Parse(toFS(files))
 			assert.NoError(t, err)

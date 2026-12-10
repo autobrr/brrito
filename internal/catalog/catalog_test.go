@@ -250,7 +250,10 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 	assert.Equal(t, "{{config_dir}}/qBittorrent/config/qBittorrent.conf", r.Files[0].Path)
 	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
 
-	config, err := recipe.Render(r.Templates[r.Files[0].Template], values)
+	// QSettings reads the address with its quotes taken off.
+	assert.Equal(t, recipe.FileFormatQtINI, r.Files[0].Format)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
 	require.NoError(t, err)
-	assert.Equal(t, "[WebUI]\nAddress=127.0.0.1\n", config)
+	assert.Equal(t, "[WebUI]\nAddress=\"127.0.0.1\"\n", config)
 }

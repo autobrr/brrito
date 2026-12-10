@@ -66,6 +66,7 @@ perm     = "0600"
 [[file]]
 path     = "{{config_dir}}/managed.conf"
 template = "templates/managed.conf"
+format   = "qt-ini"
 mode     = "managed"
 
 [service]
@@ -150,6 +151,7 @@ bins   = ["torrent"]
 [[file]]
 path     = "{{config_dir}}/build.conf"
 template = "templates/build.conf"
+format   = "qt-ini"
 mode     = "managed"
 
 [service]

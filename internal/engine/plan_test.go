@@ -10,6 +10,7 @@ import (
 
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
@@ -147,10 +148,18 @@ WantedBy=multi-user.target
 func TestPlan_UnitText_InputStaysOneValue(t *testing.T) {
 	e, _, _ := newEngine(t)
 
+	// A line break never gets as far as the unit.
+	_, err := e.resolve(t.Context(), Request{
+		Recipe: "demo",
+		Owner:  "ze0s",
+		Set:    map[string]string{"host": "0.0.0.0\nExecStartPre=/bin/evil"},
+	})
+	require.EqualError(t, err, "invalid value for input 'host': value has a control character, such as a line break or a tab, at byte 7")
+
 	i, err := e.resolve(t.Context(), Request{
 		Recipe: "demo",
 		Owner:  "ze0s",
-		Set:    map[string]string{"host": "0.0.0.0\" EVIL=1\nExecStartPre=/bin/evil %h \\"},
+		Set:    map[string]string{"host": "0.0.0.0\" EVIL=1 ExecStartPre=/bin/evil %h \\"},
 	})
 	require.NoError(t, err)
 
@@ -160,6 +169,14 @@ func TestPlan_UnitText_InputStaysOneValue(t *testing.T) {
 	assert.Contains(t, text, `
 Environment="DEMO_HOST=0.0.0.0\" EVIL=1 ExecStartPre=/bin/evil %%h \\"
 ExecStart=`)
+
+	// State from before bale refused line breaks could still hold one, and
+	// the unit keeps it to one line.
+	i.values[recipe.VarInput("host")] = "0.0.0.0\nExecStartPre=/bin/evil"
+
+	text, err = i.unitText()
+	require.NoError(t, err)
+	assert.Contains(t, text, "\nEnvironment=\"DEMO_HOST=0.0.0.0 ExecStartPre=/bin/evil\"\nExecStart=")
 }
 
 // A recipe without an environment gets the unit it always got.
@@ -681,6 +698,7 @@ path = "{{config_dir}}/{{inputs.sub}}"
 [[file]]
 path     = "{{config_dir}}/settings.conf"
 template = "templates/settings.conf"
+format   = "qt-ini"
 mode     = "managed"
 `
 
