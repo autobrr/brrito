@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/autobrr/bale/internal/secret"
@@ -25,6 +26,11 @@ const (
 	// An app runs as its owner, who cannot listen on a port below 1024.
 	lowestPort  = 1024
 	highestPort = 65535
+
+	// One check can take the 5 seconds host.Local gives a request, and an
+	// answer counts once the next check finds the unit on the same run.
+	minHealthTimeout = 10 * time.Second
+	maxHealthTimeout = time.Hour
 )
 
 // configDirPath is how a recipe writes the directory every path starts at.
@@ -198,6 +204,45 @@ type Health struct {
 	HTTP string `toml:"http"`
 	// Port is the port the endpoint is on, usually an input.
 	Port string `toml:"port"`
+	// Timeout is how long the app gets to answer after its unit started. An
+	// app that migrates its database before it listens needs more than the
+	// engine's default on a large one.
+	Timeout Duration `toml:"timeout"`
+}
+
+// Duration is a span of time, written in a recipe as a string such as "5m".
+//
+// It is a struct and not a time.Duration for the reason Perm is one: into a
+// number the decoder would store timeout = 300 as 300 nanoseconds.
+type Duration struct {
+	d    time.Duration
+	text string
+}
+
+func (d *Duration) UnmarshalText(text []byte) error {
+	value, err := time.ParseDuration(string(text))
+	if err != nil {
+		return errors.New("invalid duration '%s': must be a number and a unit in quotes, such as \"5m\"", text)
+	}
+
+	*d = Duration{d: value, text: string(text)}
+
+	return nil
+}
+
+// Or returns the duration, or fallback when the recipe set none.
+func (d Duration) Or(fallback time.Duration) time.Duration {
+	if !d.set() {
+		return fallback
+	}
+
+	return d.d
+}
+
+// set reports whether the recipe gave a duration. A recipe cannot write an
+// empty one, which ParseDuration refuses.
+func (d Duration) set() bool {
+	return d.text != ""
 }
 
 // Perm is a file permission, written in a recipe as an octal string such as
@@ -632,6 +677,12 @@ func (r *Recipe) validateHealth() error {
 	// The engine puts the path into the URL as it is written here.
 	if strings.Contains(r.Health.HTTP, "{{") || strings.ContainsFunc(r.Health.HTTP, isSpaceOrControl) {
 		return errors.New("health http '%s' must be a plain path: no variables and no spaces", r.Health.HTTP)
+	}
+
+	// An install holds the lock for the whole wait, so a slip such as "300h"
+	// is refused.
+	if timeout := r.Health.Timeout; timeout.set() && (timeout.d < minHealthTimeout || timeout.d > maxHealthTimeout) {
+		return errors.New("health timeout '%s' must be between 10s and 1h", timeout.text)
 	}
 
 	return r.validateHealthPort()

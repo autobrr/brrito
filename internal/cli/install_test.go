@@ -30,7 +30,7 @@ func TestInstall(t *testing.T) {
 	_, err := f.Stat(stateDir)
 	require.Error(t, err)
 
-	assert.Equal(t, wantSteps+`wait for http://127.0.0.1:7474/healthz
+	assert.Equal(t, wantSteps+`wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo 2.0.0 is installed
 `, mustRun(t, a, "install", "demo", "--owner=ze0s"))
 
@@ -40,7 +40,7 @@ ze0s/demo 2.0.0 is installed
 	require.NoError(t, err)
 	assert.Equal(t, host.UnitActive, f.Unit(testUnit).Active)
 
-	assert.Equal(t, `wait for http://127.0.0.1:7474/healthz
+	assert.Equal(t, `wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo 2.0.0 is up to date
 `, mustRun(t, a, "install", "demo", "--owner=ze0s"))
 

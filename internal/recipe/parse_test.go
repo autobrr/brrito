@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/autobrr/bale/internal/secret"
 
@@ -655,6 +656,37 @@ func TestParse_Errors(t *testing.T) {
 			wantErr: "health port '{{version}}' must be a port between",
 		},
 		{
+			name:    "health_timeout_too_short",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"9s\""),
+			wantErr: "health timeout '9s' must be between 10s and 1h",
+		},
+		{
+			name:    "health_timeout_too_long",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"61m\""),
+			wantErr: "health timeout '61m' must be between 10s and 1h",
+		},
+		{
+			name:    "health_timeout_zero",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"0s\""),
+			wantErr: "health timeout '0s' must be between 10s and 1h",
+		},
+		{
+			name:    "health_timeout_negative",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"-5m\""),
+			wantErr: "health timeout '-5m' must be between 10s and 1h",
+		},
+		{
+			name:    "health_timeout_without_a_unit",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"300\""),
+			wantErr: "invalid duration '300'",
+		},
+		{
+			// Into a time.Duration the decoder would take this as 300ns.
+			name:    "health_timeout_as_a_number",
+			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = 300"),
+			wantErr: `invalid duration '300': must be a number and a unit in quotes, such as "5m"`,
+		},
+		{
 			name:    "lock_unknown_key",
 			edit:    replace("versions.lock", `version = "1.91.0"`, "version = \"1.91.0\"\nchannel = \"stable\""),
 			wantErr: "could not parse versions.lock: unknown key",
@@ -823,6 +855,14 @@ func TestParse_Accepts(t *testing.T) {
 			edit: replace("recipe.toml", `http = "/api/healthz/liveness"`, `http = "/ping/?format=json"`),
 		},
 		{
+			name: "health_timeout_shortest",
+			edit: replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"10s\""),
+		},
+		{
+			name: "health_timeout_longest",
+			edit: replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"1h\""),
+		},
+		{
 			name: "path_with_an_input",
 			edit: replace("recipe.toml", `path = "{{config_dir}}/logs"`, `path = "{{config_dir}}/{{inputs.api_key}}/logs"`),
 		},
@@ -989,6 +1029,41 @@ func TestPerm_Or(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.want, perm.Or(0o755))
+		})
+	}
+}
+
+func TestParse_HealthTimeout(t *testing.T) {
+	files := newTestFS()
+	files["recipe.toml"] = strings.Replace(files["recipe.toml"], `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"1m30s\"", 1)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+
+	assert.Equal(t, 90*time.Second, got.Health.Timeout.Or(time.Minute))
+}
+
+func TestDuration_Or(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want time.Duration
+	}{
+		{name: "not_set", want: time.Minute},
+		{name: "set", text: "5m", want: 5 * time.Minute},
+		{name: "shorter_than_the_fallback", text: "10s", want: 10 * time.Second},
+		// Zero is a duration, and not the lack of one. The parser refuses it
+		// as a health timeout.
+		{name: "set_to_zero", text: "0s", want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var d Duration
+			if tt.text != "" {
+				require.NoError(t, d.UnmarshalText([]byte(tt.text)))
+			}
+
+			assert.Equal(t, tt.want, d.Or(time.Minute))
 		})
 	}
 }

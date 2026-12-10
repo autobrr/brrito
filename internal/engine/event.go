@@ -1,6 +1,10 @@
 package engine
 
-import "github.com/autobrr/bale/internal/state"
+import (
+	"time"
+
+	"github.com/autobrr/bale/internal/state"
+)
 
 type EventType string
 
@@ -37,8 +41,10 @@ type Event struct {
 	Kind   string
 	ID     string
 
-	// URL is what a health event waits on.
-	URL string
+	// URL is what a health event waits on, and Timeout how long the wait
+	// lasts at most.
+	URL     string
+	Timeout time.Duration
 	// Err is why a rollback began.
 	Err error
 }

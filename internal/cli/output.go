@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/recipe"
@@ -106,7 +107,7 @@ func (p *printer) event(event engine.Event) {
 	case engine.EventRestart:
 		p.line("restart %s %s", event.Kind, event.ID)
 	case engine.EventHealthWait:
-		p.line("wait for %s", event.URL)
+		p.line("wait up to %s for %s", shortDuration(event.Timeout), event.URL)
 	case engine.EventRollback:
 		p.line("failed, undoing the changes")
 	case engine.EventStepDone, engine.EventHealthy:
@@ -341,4 +342,20 @@ func (p *printer) list(statuses []engine.Status) error {
 	}
 
 	return nil
+}
+
+// shortDuration writes a duration the way a recipe does, without the zero
+// units time.Duration adds: 10m and not 10m0s.
+func shortDuration(d time.Duration) string {
+	text := d.String()
+
+	if rest, ok := strings.CutSuffix(text, "m0s"); ok {
+		text = rest + "m"
+	}
+
+	if rest, ok := strings.CutSuffix(text, "h0m"); ok {
+		text = rest + "h"
+	}
+
+	return text
 }
