@@ -65,8 +65,12 @@ type Package struct {
 	// sake, since Apply then installs it.
 	InstalledByBale bool `json:"installed_by_bale,omitzero"`
 
+	// known is what the records said of the package before Diff: whether
+	// bale installed it. Apply goes back to it when someone installed the
+	// package by hand since Diff.
+	known bool
 	// shared says another instance needs the package too, which keeps
-	// Delete from handing it back.
+	// Delete and Restore from handing it back.
 	shared bool
 	lists  *PackageLists
 	// recorded marks a package built from state, which an apply never
@@ -79,6 +83,7 @@ func NewPackage(apt apt, lists *PackageLists, name string, installedByBale bool)
 	return &Package{
 		Name:            name,
 		InstalledByBale: installedByBale,
+		known:           installedByBale,
 		lists:           lists,
 		apt:             apt,
 	}
@@ -153,6 +158,10 @@ func (p *Package) Diff(ctx context.Context) (Change, error) {
 // Apply installs the package when it is missing, after it fetched apt's
 // lists, and marks it as installed by hand when apt holds it for another's
 // sake.
+//
+// A package that someone installed by hand since Diff is left as it is, and
+// is no longer bale's, so Attrs changes. The window between the check here
+// and apt's run stays open.
 func (p *Package) Apply(ctx context.Context) error {
 	if p.recorded {
 		return errors.New("could not install package %s: it is one state keeps, and no recipe asks for it", p.Name)
@@ -164,6 +173,8 @@ func (p *Package) Apply(ctx context.Context) error {
 	}
 
 	if found.Installed && !found.Auto {
+		p.InstalledByBale = p.known
+
 		return nil
 	}
 
@@ -231,8 +242,11 @@ func (p *Package) Snapshot(ctx context.Context) (jsontext.Value, error) {
 }
 
 // Restore puts back the mark the package had. bale never removes a package,
-// so one that the apply installed goes back to apt as installed for
-// another's sake, which is as close to missing as apt autoremove makes it.
+// so one that was missing or held for another's sake goes back to apt as
+// held for another's sake, which is as close to missing as apt autoremove
+// makes it. One that another instance needs by now stays as it is, as in
+// Delete. That happens when a journal outlives its apply, after a kill or an
+// undo that failed, and another instance installs since.
 func (p *Package) Restore(ctx context.Context, data jsontext.Value) error {
 	var snapshot packageSnapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
@@ -256,7 +270,7 @@ func (p *Package) Restore(ctx context.Context, data jsontext.Value) error {
 			return errors.Wrap(err, "could not restore package: %s", p.Name)
 		}
 
-	case !manual && !found.Auto:
+	case !manual && !found.Auto && !p.shared:
 		if err := p.apt.MarkPackagesAuto(ctx, []string{p.Name}); err != nil {
 			return errors.Wrap(err, "could not restore package: %s", p.Name)
 		}

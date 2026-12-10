@@ -59,7 +59,7 @@ func TestPackage_Apply_Missing(t *testing.T) {
 
 	err = NewPackage(f, lists, "curl", false).Apply(t.Context())
 	assert.ErrorContains(t, err, "could not install package: curl")
-	assert.ErrorContains(t, err, "Unable to locate package curl")
+	assert.ErrorContains(t, err, "apt has no package named curl")
 
 	require.NoError(t, NewPackage(f, NewPackageLists(f), "curl", false).Apply(t.Context()))
 }
@@ -130,6 +130,31 @@ func TestPackage_Apply_InstalledByHand(t *testing.T) {
 	f.LockApt(true)
 
 	require.NoError(t, p.Apply(t.Context()))
+}
+
+// A package that someone installs by hand between Diff and Apply is theirs,
+// unless the records say bale installed it before.
+func TestPackage_Apply_InstalledByHandSinceDiff(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run("known_"+strconv.FormatBool(known), func(t *testing.T) {
+			f := newAptHost()
+			p := NewPackage(f, NewPackageLists(f), "jq", known)
+
+			change, err := p.Diff(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, Change{Action: ActionCreate}, change)
+			assert.True(t, p.InstalledByBale)
+
+			f.PutPackage("jq", false)
+
+			// Nothing runs, so a held lock is no matter.
+			f.LockApt(true)
+
+			require.NoError(t, p.Apply(t.Context()))
+			assert.Equal(t, known, p.InstalledByBale)
+			assert.Equal(t, host.Package{Name: "jq", Installed: true}, findPackage(t, f, "jq"))
+		})
+	}
 }
 
 func TestPackage_Apply_Recorded(t *testing.T) {
@@ -248,6 +273,9 @@ func TestPackage_Restore(t *testing.T) {
 		// change what the apply did to it after.
 		before func(f *host.Fake)
 		change func(t *testing.T, p *Package)
+		// shared says another instance needs the package by the time of
+		// the undo.
+		shared bool
 		want   host.Package
 	}{
 		{
@@ -258,10 +286,26 @@ func TestPackage_Restore(t *testing.T) {
 			want:   host.Package{Name: "jq", Installed: true, Auto: true},
 		},
 		{
+			// Handing it back would leave it to apt autoremove under the
+			// other instance.
+			name:   "installed_shared",
+			before: func(*host.Fake) {},
+			change: func(t *testing.T, p *Package) { require.NoError(t, p.Apply(t.Context())) },
+			shared: true,
+			want:   host.Package{Name: "jq", Installed: true},
+		},
+		{
 			name:   "marked_by_hand",
 			before: func(f *host.Fake) { f.PutPackage("jq", true) },
 			change: func(t *testing.T, p *Package) { require.NoError(t, p.Apply(t.Context())) },
 			want:   host.Package{Name: "jq", Installed: true, Auto: true},
+		},
+		{
+			name:   "marked_by_hand_shared",
+			before: func(f *host.Fake) { f.PutPackage("jq", true) },
+			change: func(t *testing.T, p *Package) { require.NoError(t, p.Apply(t.Context())) },
+			shared: true,
+			want:   host.Package{Name: "jq", Installed: true},
 		},
 		{
 			name:   "handed_back",
@@ -303,6 +347,7 @@ func TestPackage_Restore(t *testing.T) {
 			require.NoError(t, err)
 
 			tt.change(t, p)
+			p.Share(tt.shared)
 
 			require.NoError(t, p.Restore(t.Context(), snapshot))
 			assert.Equal(t, tt.want, findPackage(t, f, "jq"))
