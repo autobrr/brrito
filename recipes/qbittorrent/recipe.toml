@@ -36,7 +36,8 @@ path = "{{config_dir}}"
 perm = "0700"
 
 # qBittorrent writes this file back whenever it saves its settings, so bale
-# writes it once and leaves it to the app.
+# writes it once and leaves it to the app. The service's umask gives the file
+# qBittorrent writes 0644, so the directory's 0700 keeps the password private.
 [[file]]
 path     = "{{config_dir}}/qBittorrent/config/qBittorrent.conf"
 template = "templates/qBittorrent.conf"

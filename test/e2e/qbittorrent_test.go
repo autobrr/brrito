@@ -73,6 +73,27 @@ func assertBuild(t *testing.T, instance *incus.Instance, name, version, libtorre
 	assert.Equal(t, "qBittorrent v"+version, sh(t, instance, `home=$(mktemp -d) && HOME="$home" `+program+` --version && rm -rf "$home"`), "version %s reports", name)
 }
 
+// saved waits for a new instance's first save of its settings, which
+// qBittorrent makes five seconds after it first starts. The save deletes the
+// config and then moves a new one in, and a bale command that checks the
+// config in between finds it missing. The first save records that the legal
+// notice was accepted. A stop saves the same way, and bale waits for a stop.
+func saved(t *testing.T, instance *incus.Instance, name string) {
+	t.Helper()
+
+	config := ownerHome + "/.config/" + name + "/qBittorrent/config/qBittorrent.conf"
+
+	sh(t, instance, `
+for _ in $(seq 300); do
+	grep -qsF '[LegalNotice]' `+config+` && exit 0
+	sleep 0.1
+done
+
+echo "qBittorrent never saved its settings to `+config+`" >&2
+exit 1
+`)
+}
+
 // listening returns every address that listens for TCP, as host:port. It
 // reads the kernel's tables, so the image needs no tools for it.
 func listening(t *testing.T, instance *incus.Instance) []string {
@@ -120,6 +141,7 @@ func TestQbittorrent(t *testing.T) {
 
 	step(t, "install", func(t *testing.T) {
 		bale(t, instance, "install", "qbittorrent", "--owner", owner)
+		saved(t, instance, "qbittorrent")
 
 		assertUp(t, instance, "qbittorrent")
 		assertBuild(t, instance, "qbittorrent", "5.3.1", "2.1")
@@ -157,6 +179,7 @@ func TestQbittorrent(t *testing.T) {
 	step(t, "second_instance_on_another_line", func(t *testing.T) {
 		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
 			"--version", "5.3.0", "--set", "libtorrent=1.2")
+		saved(t, instance, "qbittorrent-racing")
 
 		assertUp(t, instance, "qbittorrent")
 		assertUp(t, instance, "qbittorrent-racing")
