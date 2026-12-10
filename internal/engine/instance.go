@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/recipe"
@@ -38,10 +39,12 @@ type Request struct {
 	// Name defaults to the recipe's name. A second instance of an app needs
 	// one of its own.
 	Name string
-	// Version defaults to what the instance runs, or to the newest.
+	// Version defaults to what the instance runs, or to the newest that has
+	// a build for the machine and the variants.
 	Version string
-	// Inputs override the recipe's defaults, by input name.
-	Inputs map[string]string
+	// Set overrides the recipe's defaults by name, for inputs and variants
+	// alike, as --set does. A recipe never uses one name for both.
+	Set map[string]string
 }
 
 // instance is a request resolved against the recipe, the machine and what
@@ -51,6 +54,7 @@ type instance struct {
 	recipe   *recipe.Recipe
 	owner    host.User
 	version  string
+	variants map[string]string
 	artifact recipe.Artifact
 	// bins are the executables in the artifact, from the recipe or, for a
 	// version its lock no longer lists, from what state recorded.
@@ -86,20 +90,9 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		return nil, err
 	}
 
-	owner, err := e.host.LookupUser(key.Owner)
+	owner, err := e.owner(key)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not find owner of instance: %s", key)
-	}
-
-	if owner.UID == 0 {
-		return nil, errors.New("instance %s would run as root, and apps do not run as root", key)
-	}
-
-	// The config directory is made from the home, and bale works as root. A
-	// home that is not a path of its own would put the app's files into the
-	// directory bale runs in, or at the top of the file system.
-	if !filepath.IsAbs(owner.Home) || filepath.Clean(owner.Home) == "/" {
-		return nil, errors.New("owner %s has the home directory '%s', and an instance needs one of its own", key.Owner, owner.Home)
+		return nil, err
 	}
 
 	i := &instance{
@@ -109,11 +102,22 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		recorded: recorded,
 	}
 
+	inputs, variants, err := splitSet(r, req.Set)
+	if err != nil {
+		return nil, err
+	}
+
+	// The variants come first: which version is the newest depends on
+	// which ones upstream built for them.
+	if i.variants, err = i.resolveVariants(variants); err != nil {
+		return nil, err
+	}
+
 	if err := e.resolveVersion(i, req.Version); err != nil {
 		return nil, err
 	}
 
-	if i.inputs, err = e.resolveInputs(ctx, i, req.Inputs); err != nil {
+	if i.inputs, err = e.resolveInputs(ctx, i, inputs); err != nil {
 		return nil, err
 	}
 
@@ -130,7 +134,111 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		i.values[recipe.VarInput(name)] = value
 	}
 
+	for name, value := range i.variants {
+		i.values[recipe.VarVariant(name)] = value
+	}
+
 	return i, nil
+}
+
+// splitSet sorts what the user set into inputs and variants.
+func splitSet(r *recipe.Recipe, set map[string]string) (inputs, variants map[string]string, err error) {
+	inputs = make(map[string]string, len(set))
+	variants = make(map[string]string, len(set))
+
+	// In name order, so a request with two unknown names fails on the same
+	// one each time.
+	for _, name := range slices.Sorted(maps.Keys(set)) {
+		if _, ok := r.Inputs[name]; ok {
+			inputs[name] = set[name]
+
+			continue
+		}
+
+		if _, ok := r.Variants[name]; ok {
+			variants[name] = set[name]
+
+			continue
+		}
+
+		return nil, nil, errors.New("recipe %s has no input or variant '%s'", r.Name, name)
+	}
+
+	return inputs, variants, nil
+}
+
+// resolveVariants picks the value of each variant: what the request sets,
+// and otherwise what the instance keeps.
+func (i *instance) resolveVariants(asked map[string]string) (map[string]string, error) {
+	variants := i.keptVariants()
+
+	// splitSet let through only the variants the recipe declares.
+	for _, name := range slices.Sorted(maps.Keys(asked)) {
+		variant, value := i.recipe.Variants[name], asked[name]
+
+		// The value the instance runs can be named even when the recipe no
+		// longer lists it, as the version it runs can.
+		if !slices.Contains(variant.Values, value) && value != variants[name] {
+			return nil, errors.New("variant '%s' is '%s' and has to be one of %s", name, value, strings.Join(variant.Values, ", "))
+		}
+
+		variants[name] = value
+	}
+
+	return variants, nil
+}
+
+// keptVariants returns the value of each variant when the request leaves it
+// alone: what state recorded, then the recipe's default.
+//
+// A recorded value the recipe no longer lists is kept. The instance then
+// runs on what state recorded of its artifact, as it does for a version the
+// lock no longer lists. An instance installed before the recipe had a
+// variant takes its default, which names the build the recipe shipped until
+// then.
+func (i *instance) keptVariants() map[string]string {
+	if len(i.recipe.Variants) == 0 {
+		return nil // No variants, which state records as none at all.
+	}
+
+	variants := make(map[string]string, len(i.recipe.Variants))
+
+	for name, variant := range i.recipe.Variants {
+		value, ok := "", false
+		if i.recorded != nil {
+			value, ok = i.recorded.Variants[name]
+		}
+
+		if !ok {
+			value = variant.Default
+		}
+
+		variants[name] = value
+	}
+
+	return variants
+}
+
+// owner looks up the user an instance runs as, and refuses one it cannot run
+// as.
+func (e *Engine) owner(key state.Key) (host.User, error) {
+	owner, err := e.host.LookupUser(key.Owner)
+	if err != nil {
+		return host.User{}, errors.Wrap(err, "could not find owner of instance: %s", key)
+	}
+
+	if owner.UID == 0 {
+		return host.User{}, errors.New("instance %s would run as root, and apps do not run as root", key)
+	}
+
+	// The config directory is made from the home, and bale works as root. A
+	// home that is not a path of its own would put the app's files into the
+	// directory bale runs in, or at the top of the file system.
+	if !filepath.IsAbs(owner.Home) || filepath.Clean(owner.Home) == "/" {
+		return host.User{}, errors.New("owner %s has the home directory '%s', and an instance needs one of its own", key.Owner, owner.Home)
+	}
+
+	return owner, nil
 }
 
 // nameFree refuses a name that another owner's instance has. The unit is
@@ -193,22 +301,43 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 	}
 
 	if i.version == "" {
-		i.version = i.recipe.Lock.Latest().Version
+		newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
+		if !ok {
+			return errors.New("recipe %s has no %s build%s", i.recipe.Name, e.arch, withVariants(i.variants))
+		}
+
+		i.version = newest.Version
 	}
 
 	version, listed := i.recipe.Lock.Find(i.version)
-	artifact, built := version.Prebuilt[e.arch]
-
-	if listed && built {
+	if artifact, built := version.Artifact(e.arch, i.variants); listed && built {
 		i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
 
 		return nil
 	}
 
-	// The lock lists what can be installed, and a later bale may no longer
-	// list the version an instance runs. State keeps where that came from,
-	// so the instance can still be changed, repaired and checked on it.
 	if i.recorded != nil && i.version == i.recorded.Version {
+		return e.resolveRunning(i)
+	}
+
+	if !listed {
+		return errors.New("recipe %s has no version %s", i.recipe.Name, i.version)
+	}
+
+	return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+}
+
+// resolveRunning takes the build of the version an instance runs from state,
+// when the lock has no build of it for the machine. A later bale may no
+// longer list it, and the instance can still be changed, repaired and
+// checked on it. Only while the request changes no variant: other variants
+// are another download.
+//
+// The check is against what the instance keeps and not against what state
+// recorded. A recipe that has since added, dropped or renamed a variant
+// changes the names, and the instance still runs the same build.
+func (e *Engine) resolveRunning(i *instance) error {
+	if maps.Equal(i.variants, i.keptVariants()) {
 		running, err := e.recordedArtifact(i.recorded)
 		if err != nil {
 			return err
@@ -220,17 +349,31 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 
 			return nil
 		}
-
-		if !listed {
-			return errors.New("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, i.recipe.Lock.Latest().Version)
-		}
 	}
 
-	if !listed {
-		return errors.New("recipe %s has no version %s", i.recipe.Name, i.version)
+	_, listed := i.recipe.Lock.Find(i.version)
+	newest, hasNewest := i.recipe.Lock.Newest(e.arch, i.variants)
+
+	// The user did not ask for this version, so the error names one to move
+	// to.
+	switch {
+	case !listed && hasNewest:
+		return errors.New("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
+	case !listed:
+		return errors.New("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s build%s", i.key, i.recipe.Name, i.version, e.arch, withVariants(i.variants))
+	default:
+		return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+	}
+}
+
+// withVariants writes variant values for the end of an error message, such
+// as " with libtorrent=2.1".
+func withVariants(variants map[string]string) string {
+	if len(variants) == 0 {
+		return ""
 	}
 
-	return errors.New("recipe %s has no %s build of version %s", i.recipe.Name, e.arch, i.version)
+	return " with " + recipe.FormatVariants(variants)
 }
 
 // recordedArtifact returns the artifact of the version state says the

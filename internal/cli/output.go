@@ -112,16 +112,18 @@ func (p *printer) event(event engine.Event) {
 }
 
 // planJSON is a plan. Recipe, version and inputs are left out only in a
-// doctor report for an instance that could not be planned.
+// doctor report for an instance that could not be planned. Variants are left
+// out for an app that has none.
 type planJSON struct {
-	Owner   string            `json:"owner"`
-	Name    string            `json:"name"`
-	Recipe  string            `json:"recipe,omitzero"`
-	Version string            `json:"version,omitzero"`
-	Inputs  map[string]string `json:"inputs,omitzero"`
-	Health  string            `json:"health,omitzero"`
-	Changes bool              `json:"changes"`
-	Steps   []stepJSON        `json:"steps"`
+	Owner    string            `json:"owner"`
+	Name     string            `json:"name"`
+	Recipe   string            `json:"recipe,omitzero"`
+	Version  string            `json:"version,omitzero"`
+	Inputs   map[string]string `json:"inputs,omitzero"`
+	Variants map[string]string `json:"variants,omitempty"`
+	Health   string            `json:"health,omitzero"`
+	Changes  bool              `json:"changes"`
+	Steps    []stepJSON        `json:"steps"`
 }
 
 type stepJSON struct {
@@ -139,14 +141,15 @@ type differenceJSON struct {
 
 func newPlanJSON(plan *engine.Plan) planJSON {
 	out := planJSON{
-		Owner:   plan.Instance.Owner,
-		Name:    plan.Instance.Name,
-		Recipe:  plan.Instance.Recipe,
-		Version: plan.Instance.Version,
-		Inputs:  plan.Instance.Inputs,
-		Health:  plan.Health,
-		Changes: plan.Changes(),
-		Steps:   make([]stepJSON, 0, len(plan.Steps)),
+		Owner:    plan.Instance.Owner,
+		Name:     plan.Instance.Name,
+		Recipe:   plan.Instance.Recipe,
+		Version:  plan.Instance.Version,
+		Inputs:   plan.Instance.Inputs,
+		Variants: plan.Instance.Variants,
+		Health:   plan.Health,
+		Changes:  plan.Changes(),
+		Steps:    make([]stepJSON, 0, len(plan.Steps)),
 	}
 
 	for _, step := range plan.Steps {
@@ -201,15 +204,16 @@ func (p *printer) steps(plan *engine.Plan, indent string) {
 }
 
 type statusJSON struct {
-	Owner   string            `json:"owner"`
-	Name    string            `json:"name"`
-	Recipe  string            `json:"recipe"`
-	Version string            `json:"version"`
-	Inputs  map[string]string `json:"inputs"`
-	Unit    string            `json:"unit,omitzero"`
-	Enabled bool              `json:"enabled"`
-	Active  string            `json:"active,omitzero"`
-	Health  *healthJSON       `json:"health,omitzero"`
+	Owner    string            `json:"owner"`
+	Name     string            `json:"name"`
+	Recipe   string            `json:"recipe"`
+	Version  string            `json:"version"`
+	Inputs   map[string]string `json:"inputs"`
+	Variants map[string]string `json:"variants,omitempty"`
+	Unit     string            `json:"unit,omitzero"`
+	Enabled  bool              `json:"enabled"`
+	Active   string            `json:"active,omitzero"`
+	Health   *healthJSON       `json:"health,omitzero"`
 }
 
 type healthJSON struct {
@@ -220,14 +224,15 @@ type healthJSON struct {
 
 func newStatusJSON(status *engine.Status) statusJSON {
 	out := statusJSON{
-		Owner:   status.Instance.Owner,
-		Name:    status.Instance.Name,
-		Recipe:  status.Instance.Recipe,
-		Version: status.Instance.Version,
-		Inputs:  status.Instance.Inputs,
-		Unit:    status.Unit,
-		Enabled: status.Enabled,
-		Active:  status.Active,
+		Owner:    status.Instance.Owner,
+		Name:     status.Instance.Name,
+		Recipe:   status.Instance.Recipe,
+		Version:  status.Instance.Version,
+		Inputs:   status.Instance.Inputs,
+		Variants: status.Instance.Variants,
+		Unit:     status.Unit,
+		Enabled:  status.Enabled,
+		Active:   status.Active,
 	}
 
 	if status.Health != nil {
@@ -267,15 +272,24 @@ func (p *printer) status(status *engine.Status) error {
 		p.line("Health:   unhealthy, %s", status.Health.Detail)
 	}
 
-	if len(status.Instance.Inputs) > 0 {
-		p.line("Inputs:")
-
-		for _, name := range slices.Sorted(maps.Keys(status.Instance.Inputs)) {
-			p.line("  %s = %s", name, status.Instance.Inputs[name])
-		}
-	}
+	p.pairs("Variants:", status.Instance.Variants)
+	p.pairs("Inputs:", status.Instance.Inputs)
 
 	return nil
+}
+
+// pairs writes a heading and one line per value, in name order, and
+// nothing when there are no values.
+func (p *printer) pairs(heading string, values map[string]string) {
+	if len(values) == 0 {
+		return
+	}
+
+	p.line("%s", heading)
+
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		p.line("  %s = %s", name, values[name])
+	}
 }
 
 func (p *printer) list(statuses []engine.Status) error {

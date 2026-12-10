@@ -30,25 +30,27 @@ var (
 // exists, which keeps an install reproducible and off rate-limited APIs.
 type Lock struct {
 	Schema int `toml:"schema"`
-	// Versions lists the newest first, so the first one is what `latest` means.
+	// Versions lists the newest first, and Newest takes the first that has a
+	// build.
 	Versions []LockVersion `toml:"version"`
 }
 
 type LockVersion struct {
 	Version string `toml:"version"`
-	// Prebuilt holds one artifact per architecture.
-	Prebuilt map[string]Artifact `toml:"prebuilt"`
+	// Prebuilt holds one artifact per architecture and set of variant
+	// values. A version may lack some: upstream does not build every
+	// variant of every version.
+	Prebuilt []Artifact `toml:"prebuilt"`
 }
 
 // Artifact is one download, pinned by its hash.
 type Artifact struct {
-	URL    string `toml:"url"`
-	SHA256 string `toml:"sha256"`
-}
-
-// Latest returns the newest version.
-func (l *Lock) Latest() LockVersion {
-	return l.Versions[0]
+	Arch string `toml:"arch"`
+	// Variants holds a value for every variant the recipe declares, and is
+	// empty for a recipe without any.
+	Variants map[string]string `toml:"variants"`
+	URL      string            `toml:"url"`
+	SHA256   string            `toml:"sha256"`
 }
 
 // Find returns the entry for an exact version.
@@ -62,7 +64,30 @@ func (l *Lock) Find(version string) (LockVersion, bool) {
 	return LockVersion{}, false
 }
 
-func (l *Lock) validate(source Source) error {
+// Newest returns the newest version that has an artifact for arch and the
+// variant values.
+func (l *Lock) Newest(arch string, variants map[string]string) (LockVersion, bool) {
+	for _, v := range l.Versions {
+		if _, ok := v.Artifact(arch, variants); ok {
+			return v, true
+		}
+	}
+
+	return LockVersion{}, false
+}
+
+// Artifact returns the version's artifact for arch and the variant values.
+func (v LockVersion) Artifact(arch string, variants map[string]string) (Artifact, bool) {
+	for _, a := range v.Prebuilt {
+		if a.Arch == arch && maps.Equal(a.Variants, variants) {
+			return a, true
+		}
+	}
+
+	return Artifact{}, false
+}
+
+func (l *Lock) validate(r *Recipe) error {
 	if len(l.Versions) == 0 {
 		return errors.New("no versions")
 	}
@@ -84,21 +109,40 @@ func (l *Lock) validate(source Source) error {
 
 		seen[v.Version] = struct{}{}
 
-		if source.Prebuilt != nil && len(v.Prebuilt) == 0 {
+		if r.Source.Prebuilt != nil && len(v.Prebuilt) == 0 {
 			return errors.New("version %s has no prebuilt artifact", v.Version)
 		}
 
-		for _, arch := range slices.Sorted(maps.Keys(v.Prebuilt)) {
-			if err := v.Prebuilt[arch].validate(arch); err != nil {
-				return errors.Wrap(err, "version %s", v.Version)
-			}
+		if err := v.validateArtifacts(r.Variants); err != nil {
+			return errors.Wrap(err, "version %s", v.Version)
 		}
 	}
 
 	return l.validateOrder()
 }
 
-// validateOrder holds the lock to newest first, which Latest relies on. It
+func (v LockVersion) validateArtifacts(variants map[string]Variant) error {
+	seen := make(map[string]struct{}, len(v.Prebuilt))
+
+	for _, a := range v.Prebuilt {
+		if err := a.validate(variants); err != nil {
+			return err
+		}
+
+		// The engine takes the first match, so a second one would never be
+		// installed and is most likely a variant value copied wrong.
+		label := a.label()
+		if _, ok := seen[label]; ok {
+			return errors.New("the %s artifact is listed twice", label)
+		}
+
+		seen[label] = struct{}{}
+	}
+
+	return nil
+}
+
+// validateOrder holds the lock to newest first, which Newest relies on. It
 // compares the versions that are numbers and dots, such as 1.92.0, and lets
 // every other one pass: there is no one rule for how those sort.
 func (l *Lock) validateOrder() error {
@@ -140,28 +184,75 @@ func versionNumbers(version string) ([]uint64, bool) {
 	return numbers, true
 }
 
-func (a Artifact) validate(arch string) error {
-	if !slices.Contains(architectures, arch) {
-		return errors.New("unknown architecture '%s': must be amd64 or arm64", arch)
+func (a Artifact) validate(variants map[string]Variant) error {
+	if !slices.Contains(architectures, a.Arch) {
+		return errors.New("unknown architecture '%s': must be amd64 or arm64", a.Arch)
+	}
+
+	label := a.label()
+
+	if err := a.validateVariants(variants); err != nil {
+		return errors.Wrap(err, "%s artifact", label)
 	}
 
 	u, err := url.Parse(a.URL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("%s url '%s' is not an https url", arch, a.URL)
+		return errors.New("%s url '%s' is not an https url", label, a.URL)
 	}
 
 	// The error leaves the URL out, since what it holds is a secret.
 	if u.User != nil {
-		return errors.New("%s url must not hold a user or a password", arch)
+		return errors.New("%s url must not hold a user or a password", label)
 	}
 
 	if strings.Trim(u.Path, "/") == "" {
-		return errors.New("%s url '%s' names no file", arch, a.URL)
+		return errors.New("%s url '%s' names no file", label, a.URL)
 	}
 
 	if !rxpSHA256.MatchString(a.SHA256) {
-		return errors.New("%s sha256 must be 64 lowercase hex characters", arch)
+		return errors.New("%s sha256 must be 64 lowercase hex characters", label)
 	}
 
 	return nil
+}
+
+// validateVariants holds an artifact to one listed value for each variant
+// the recipe declares. The engine looks an artifact up by all of them, so one
+// that names fewer or more would never be found.
+func (a Artifact) validateVariants(variants map[string]Variant) error {
+	for _, name := range slices.Sorted(maps.Keys(a.Variants)) {
+		variant, ok := variants[name]
+		if !ok {
+			return errors.New("names variant '%s', which the recipe does not declare", name)
+		}
+
+		if value := a.Variants[name]; !slices.Contains(variant.Values, value) {
+			return errors.New("has %s '%s', which is not one of the variant's values: %s", name, value, strings.Join(variant.Values, ", "))
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(variants)) {
+		if _, ok := a.Variants[name]; !ok {
+			return errors.New("has no value for variant '%s'", name)
+		}
+	}
+
+	return nil
+}
+
+// label names the artifact in an error, such as "amd64" or
+// "amd64 libtorrent=2.1".
+func (a Artifact) label() string {
+	return strings.TrimSpace(a.Arch + " " + FormatVariants(a.Variants))
+}
+
+// FormatVariants writes variant values as name=value pairs in name order,
+// such as "libtorrent=2.1", and as nothing when there are none.
+func FormatVariants(variants map[string]string) string {
+	pairs := make([]string, 0, len(variants))
+	for _, name := range slices.Sorted(maps.Keys(variants)) {
+		pairs = append(pairs, name+"="+variants[name])
+	}
+
+	return strings.Join(pairs, " ")
 }

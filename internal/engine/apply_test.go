@@ -241,7 +241,7 @@ func TestInstall_Change(t *testing.T) {
 			// The unit is as it should be, and the app has to read its
 			// config again all the same.
 			name: "managed_file",
-			req:  Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}},
+			req:  Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"peer_port": "51413"}},
 			wantEvents: []string{
 				"step update file " + demoConfig + "/managed.conf",
 				"step_done update file " + demoConfig + "/managed.conf",
@@ -264,7 +264,7 @@ func TestInstall_Change(t *testing.T) {
 		{
 			// A unit whose file changed restarts as its own step, and once.
 			name: "unit_and_managed_file",
-			req:  Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"port": "8080", "peer_port": "51413"}},
+			req:  Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"port": "8080", "peer_port": "51413"}},
 			wantEvents: []string{
 				"step update file " + demoConfig + "/managed.conf",
 				"step_done update file " + demoConfig + "/managed.conf",
@@ -311,7 +311,7 @@ func TestInstall_Change_Environment(t *testing.T) {
 
 	events := listen(e)
 
-	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"host": "0.0.0.0"}})
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"host": "0.0.0.0"}})
 	require.NoError(t, err)
 
 	require.Greater(t, len(*events), 2)
@@ -536,7 +536,7 @@ func TestInstall_RolledBack_Change(t *testing.T) {
 		Recipe:  "demo",
 		Owner:   "ze0s",
 		Version: "2.0.0",
-		Inputs:  map[string]string{"port": "8080", "peer_port": "51413"},
+		Set:     map[string]string{"port": "8080", "peer_port": "51413"},
 	}
 
 	tests := []struct {
@@ -570,7 +570,7 @@ func TestInstall_RolledBack_Change(t *testing.T) {
 			// The unit file stayed the same, and the app still started
 			// over on the new config.
 			name:       "app_never_answers_after_restart",
-			req:        Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}},
+			req:        Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"peer_port": "51413"}},
 			fail:       unhealthy,
 			wantStarts: 3,
 		},
@@ -633,7 +633,7 @@ func TestInstall_RolledBack_StopsFirst(t *testing.T) {
 
 	unhealthy(e, f)
 
-	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}})
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"peer_port": "51413"}})
 	require.Error(t, err)
 
 	// The apply writes the file under the running app and restarts it. The
@@ -711,7 +711,7 @@ func TestInstall_StaleResource(t *testing.T) {
 		e, f, _ := install(t)
 		events := listen(e)
 
-		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"port": "8080"}})
+		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"port": "8080"}})
 		require.NoError(t, err)
 
 		// The unit restarted on its new file while the old file was still
@@ -932,7 +932,7 @@ func TestInstall_Killed_BeforeRestart(t *testing.T) {
 			_, err := e.Install(t.Context(), demoRequest)
 			require.NoError(t, err)
 
-			change := Request{Recipe: "demo", Owner: "ze0s", Inputs: tt.inputs}
+			change := Request{Recipe: "demo", Owner: "ze0s", Set: tt.inputs}
 
 			e.host = &restartDies{Fake: f}
 			assert.PanicsWithValue(t, "killed", func() { _, _ = e.Install(t.Context(), change) })
@@ -1015,7 +1015,7 @@ func TestInstall_Killed_Change(t *testing.T) {
 	e.host = &dyingHost{Fake: f, path: demoConfig + "/managed.conf"}
 
 	assert.PanicsWithValue(t, "killed", func() {
-		_, _ = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}})
+		_, _ = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"peer_port": "51413"}})
 	})
 
 	assert.Equal(t, []string{
@@ -1114,7 +1114,7 @@ func TestInstall_RecordsInPlanOrder(t *testing.T) {
 	slices.Reverse(instance.Resources)
 	require.NoError(t, repo.Store(instance))
 
-	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"peer_port": "51413"}})
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"peer_port": "51413"}})
 	require.NoError(t, err)
 
 	assert.Equal(t, want, recorded(t, repo))
@@ -1239,7 +1239,7 @@ func TestRepair(t *testing.T) {
 		Recipe:  "demo",
 		Owner:   "ze0s",
 		Version: "1.0.0",
-		Inputs:  map[string]string{"peer_port": "51413"},
+		Set:     map[string]string{"peer_port": "51413"},
 	})
 	require.NoError(t, err)
 
@@ -1315,7 +1315,7 @@ func TestRepair_AfterRemove(t *testing.T) {
 	e, f, repo := newEngine(t)
 	healthy(f)
 
-	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"port": "8080"}})
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"port": "8080"}})
 	require.NoError(t, err)
 
 	e.state = &racingRepo{Repo: repo, first: func() {
@@ -1458,7 +1458,7 @@ func TestRemove_Reinstall(t *testing.T) {
 	e, f, repo := newEngine(t)
 	healthy(f)
 
-	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Inputs: map[string]string{"host": "0.0.0.0"}})
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"host": "0.0.0.0"}})
 	require.NoError(t, err)
 
 	require.NoError(t, e.Remove(t.Context(), demoKey, false))

@@ -64,18 +64,21 @@ const testLock = `schema = 1
 [[version]]
 version = "1.92.0"
 
-[version.prebuilt.amd64]
+[[version.prebuilt]]
+arch   = "amd64"
 url    = "https://example.com/autobrr_1.92.0_linux_x86_64.tar.gz"
 sha256 = "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420"
 
-[version.prebuilt.arm64]
+[[version.prebuilt]]
+arch   = "arm64"
 url    = "https://example.com/autobrr_1.92.0_linux_arm64.tar.gz"
 sha256 = "fed99e4d4c6d6f9c8f20efa25c6249c666fa7a9567e06366f15e2f3d47d3a481"
 
 [[version]]
 version = "1.91.0"
 
-[version.prebuilt.amd64]
+[[version.prebuilt]]
+arch   = "amd64"
 url    = "https://example.com/autobrr_1.91.0_linux_x86_64.tar.gz"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 `
@@ -127,11 +130,19 @@ func TestParse(t *testing.T) {
 	assert.Equal(t, map[string]string{"templates/config.toml": testTemplate}, got.Templates)
 
 	require.Len(t, got.Lock.Versions, 2)
-	assert.Equal(t, "1.92.0", got.Lock.Latest().Version)
-	assert.Equal(t, Artifact{
-		URL:    "https://example.com/autobrr_1.92.0_linux_arm64.tar.gz",
-		SHA256: "fed99e4d4c6d6f9c8f20efa25c6249c666fa7a9567e06366f15e2f3d47d3a481",
-	}, got.Lock.Latest().Prebuilt["arm64"])
+	assert.Equal(t, "1.92.0", got.Lock.Versions[0].Version)
+	assert.Equal(t, []Artifact{
+		{
+			Arch:   "amd64",
+			URL:    "https://example.com/autobrr_1.92.0_linux_x86_64.tar.gz",
+			SHA256: "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420",
+		},
+		{
+			Arch:   "arm64",
+			URL:    "https://example.com/autobrr_1.92.0_linux_arm64.tar.gz",
+			SHA256: "fed99e4d4c6d6f9c8f20efa25c6249c666fa7a9567e06366f15e2f3d47d3a481",
+		},
+	}, got.Lock.Versions[0].Prebuilt)
 
 	assert.Equal(t, []string{
 		"instance", "owner", "home", "config_dir", "bin", "version",
@@ -661,8 +672,25 @@ func TestParse_Errors(t *testing.T) {
 		},
 		{
 			name:    "lock_unknown_arch",
-			edit:    replace("versions.lock", `[version.prebuilt.arm64]`, `[version.prebuilt.riscv64]`),
+			edit:    replace("versions.lock", `arch   = "arm64"`, `arch   = "riscv64"`),
 			wantErr: "version 1.92.0: unknown architecture 'riscv64'",
+		},
+		{
+			name:    "lock_no_arch",
+			edit:    replace("versions.lock", `arch   = "arm64"`, ``),
+			wantErr: "version 1.92.0: unknown architecture '': must be amd64 or arm64",
+		},
+		{
+			// The engine takes the first match, so the second would never
+			// be installed.
+			name:    "lock_artifact_twice",
+			edit:    replace("versions.lock", `arch   = "arm64"`, `arch   = "amd64"`),
+			wantErr: "version 1.92.0: the amd64 artifact is listed twice",
+		},
+		{
+			name:    "lock_variant_the_recipe_lacks",
+			edit:    replace("versions.lock", `arch   = "arm64"`, "arch     = \"arm64\"\nvariants = { libtorrent = \"2.1\" }"),
+			wantErr: "version 1.92.0: arm64 libtorrent=2.1 artifact: names variant 'libtorrent', which the recipe does not declare",
 		},
 		{
 			name:    "lock_http_url",
@@ -785,14 +813,11 @@ func TestParse_Errors_SameOnEveryRun(t *testing.T) {
 	}
 
 	files = newTestFS()
-	files["versions.lock"] = strings.NewReplacer(
-		`[version.prebuilt.amd64]`, `[version.prebuilt.sparc]`,
-		`[version.prebuilt.arm64]`, `[version.prebuilt.mips]`,
-	).Replace(testLock)
+	files["versions.lock"] = strings.Replace(testLock, `arch   = "amd64"`, "arch     = \"amd64\"\nvariants = { zeta = \"1\", alpha = \"1\" }", 1)
 
 	for range 50 {
 		_, err := Parse(toFS(files))
-		require.ErrorContains(t, err, "unknown architecture 'mips'")
+		require.ErrorContains(t, err, "names variant 'alpha'")
 	}
 }
 
@@ -813,6 +838,25 @@ func TestParse_UnknownKeyShowsTheLine(t *testing.T) {
 
 	_, err := Parse(toFS(files))
 	assert.ErrorContains(t, err, `homepge = "https://autobrr.com"`)
+}
+
+func TestLock_Newest(t *testing.T) {
+	r, err := Parse(toFS(newTestFS()))
+	require.NoError(t, err)
+
+	// 1.92.0 has both arches and 1.91.0 only amd64.
+	got, ok := r.Lock.Newest("amd64", nil)
+	assert.True(t, ok)
+	assert.Equal(t, "1.92.0", got.Version)
+
+	r.Lock.Versions[0].Prebuilt = r.Lock.Versions[0].Prebuilt[1:]
+
+	got, ok = r.Lock.Newest("amd64", nil)
+	assert.True(t, ok)
+	assert.Equal(t, "1.91.0", got.Version, "the newest version has no amd64 build")
+
+	_, ok = r.Lock.Newest("amd64", map[string]string{"libtorrent": "2.1"})
+	assert.False(t, ok, "no artifact has variants")
 }
 
 func TestLock_Find(t *testing.T) {

@@ -126,7 +126,7 @@ func TestInstall_Owner(t *testing.T) {
 		{
 			name:    "unknown_input",
 			args:    []string{"install", "demo", "--owner=ze0s", "--set=colour=blue"},
-			wantErr: "recipe demo has no input 'colour'",
+			wantErr: "recipe demo has no input or variant 'colour'",
 		},
 		{
 			name:    "invalid_set",
@@ -188,7 +188,7 @@ func TestInstall_Fails(t *testing.T) {
 	}`, events[len(events)-1])
 }
 
-func TestParseInputs(t *testing.T) {
+func TestParseSet(t *testing.T) {
 	tests := []struct {
 		name    string
 		sets    []string
@@ -223,12 +223,12 @@ func TestParseInputs(t *testing.T) {
 		{
 			name:    "twice",
 			sets:    []string{"port=8080", "port=8081"},
-			wantErr: "invalid --set 'port=8081': input 'port' is set twice",
+			wantErr: "invalid --set 'port=8081': 'port' is set twice",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseInputs(tt.sets)
+			got, err := parseSet(tt.sets)
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 

@@ -21,9 +21,17 @@ func TestNewCatalog_Shipped(t *testing.T) {
 	list := c.List()
 	require.NotEmpty(t, list)
 
+	// An install that sets nothing has to work on both arches.
 	for _, r := range list {
-		assert.NotEmpty(t, r.Lock.Latest().Prebuilt["amd64"].URL, r.Name)
-		assert.NotEmpty(t, r.Lock.Latest().Prebuilt["arm64"].URL, r.Name)
+		defaults := make(map[string]string, len(r.Variants))
+		for name, variant := range r.Variants {
+			defaults[name] = variant.Default
+		}
+
+		for _, arch := range []string{"amd64", "arm64"} {
+			_, ok := r.Lock.Newest(arch, defaults)
+			assert.True(t, ok, "%s has no %s build of its default variants", r.Name, arch)
+		}
 	}
 }
 
@@ -94,7 +102,8 @@ bins = ["tool"]
 [[version]]
 version = "1.0.0"
 
-[version.prebuilt.amd64]
+[[version.prebuilt]]
+arch   = "amd64"
 url    = "https://example.com/tool.tar.gz"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 `

@@ -85,7 +85,8 @@ func TestPrinter_Status(t *testing.T) {
 			Version: "2.0.0",
 			// No rotation of this order is sorted, so the test fails when the
 			// inputs are printed in the order the map gives them.
-			Inputs: map[string]string{"port": "7474", "host": "127.0.0.1", "user": "ze0s", "peer_port": "51413"},
+			Inputs:   map[string]string{"port": "7474", "host": "127.0.0.1", "user": "ze0s", "peer_port": "51413"},
+			Variants: map[string]string{"libtorrent": "1.2", "crypto": "openssl"},
 		},
 		Unit:   "bale-demo.service",
 		Active: host.UnitInactive,
@@ -95,12 +96,61 @@ func TestPrinter_Status(t *testing.T) {
 Recipe:   demo
 Version:  2.0.0
 Unit:     bale-demo.service, inactive, disabled
+Variants:
+  crypto = openssl
+  libtorrent = 1.2
 Inputs:
   host = 127.0.0.1
   peer_port = 51413
   port = 7474
   user = ze0s
 `, out.String())
+}
+
+// JSON leaves variants out for an app that has none, and lists them for one
+// that has, in a plan as in a status.
+func TestPrinter_JSONVariants(t *testing.T) {
+	tests := []struct {
+		name  string
+		write func(p *printer, instance state.Instance) error
+	}{
+		{
+			name: "plan",
+			write: func(p *printer, instance state.Instance) error {
+				return p.plan(&engine.Plan{Instance: instance})
+			},
+		},
+		{
+			name: "status",
+			write: func(p *printer, instance state.Instance) error {
+				return p.status(&engine.Status{Instance: instance})
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			instance := state.Instance{
+				Owner:   "ze0s",
+				Name:    "demo",
+				Recipe:  "demo",
+				Version: "2.0.0",
+				Inputs:  map[string]string{"port": "7474"},
+			}
+
+			var out bytes.Buffer
+
+			p, err := newPrinter(&out, outputJSON)
+			require.NoError(t, err)
+			require.NoError(t, tt.write(p, instance))
+			assert.NotContains(t, out.String(), "variants")
+
+			out.Reset()
+
+			instance.Variants = map[string]string{"libtorrent": "1.2"}
+			require.NoError(t, tt.write(p, instance))
+			assert.Contains(t, out.String(), `"variants":{"libtorrent":"1.2"}`)
+		})
+	}
 }
 
 func TestList(t *testing.T) {
