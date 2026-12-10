@@ -30,7 +30,8 @@ var (
 // exists, which keeps an install reproducible and off rate-limited APIs.
 type Lock struct {
 	Schema int `toml:"schema"`
-	// Versions lists the newest first, so the first one is what `latest` means.
+	// Versions lists the newest first, and Newest takes the first that has a
+	// build.
 	Versions []LockVersion `toml:"version"`
 }
 
@@ -141,7 +142,7 @@ func (v LockVersion) validateArtifacts(variants map[string]Variant) error {
 	return nil
 }
 
-// validateOrder holds the lock to newest first, which Latest relies on. It
+// validateOrder holds the lock to newest first, which Newest relies on. It
 // compares the versions that are numbers and dots, such as 1.92.0, and lets
 // every other one pass: there is no one rule for how those sort.
 func (l *Lock) validateOrder() error {

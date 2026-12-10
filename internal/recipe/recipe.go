@@ -105,7 +105,9 @@ func (i Input) DefaultString() (string, bool) {
 type Variant struct {
 	Description string   `toml:"description"`
 	Values      []string `toml:"values"`
-	// Default is required, so an install never has to ask.
+	// Default is required, so an install never has to ask. A variant added
+	// to a recipe defaults to the build the recipe shipped before: instances
+	// installed until then are taken to run it.
 	Default string `toml:"default"`
 }
 

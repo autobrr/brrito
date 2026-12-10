@@ -152,11 +152,89 @@ func TestPlan_Variants_BuildLeftTheLock(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"libtorrent": "1.1"}, plan.Instance.Variants)
 
+	// It can be named, as the version can.
+	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.1"}})
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/5.2.0_v1.2/torrent", plannedArtifact(t, plan).URL)
+
 	// With nothing in the lock to move to, the error says so.
 	e.arch = "arm64"
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "2.1"}})
 	require.EqualError(t, err, "instance ze0s/torrent runs torrent 5.2.0, which the recipe no longer lists, and the recipe has no arm64 build with libtorrent=2.1")
+}
+
+// A recipe that added or dropped a variant since the instance was installed
+// still plans, repairs and checks it on a build the lock no longer lists. The
+// instance runs the build it ran.
+func TestPlan_Variants_RecipeChanged(t *testing.T) {
+	// runningUnlistedDemo is a demo instance from when demo had a
+	// libtorrent variant, on a version its lock no longer lists.
+	runningUnlistedDemo := func() *state.Instance {
+		return &state.Instance{
+			Owner:    "ze0s",
+			Name:     "demo",
+			Recipe:   "demo",
+			Source:   "prebuilt",
+			Version:  "0.9.0",
+			Inputs:   map[string]string{"host": "127.0.0.1", "port": "7474", "peer_port": "51413"},
+			Variants: map[string]string{"libtorrent": "1.2"},
+			Resources: []state.Resource{{
+				Kind: "artifact",
+				ID:   "/var/lib/bale/instances/ze0s/demo/current",
+				Attrs: jsontext.Value(`{"app":"demo","version":"0.9.0","url":"https://example.com/demo_0.9.0_v1.2.tar.gz",` +
+					`"sha256":"` + testSHA256 + `","bins":["demo"],"dir":"/opt/bale/store/demo/0.9.0"}`),
+			}},
+		}
+	}
+
+	// From before torrent had the libtorrent variant.
+	addedVariant := runningUnlistedTorrent()
+	addedVariant.Variants = nil
+
+	tests := []struct {
+		name         string
+		recorded     *state.Instance
+		wantURL      string
+		wantVariants map[string]string
+	}{
+		{
+			// It runs the default, which names the build of before.
+			name:         "variant_added",
+			recorded:     addedVariant,
+			wantURL:      "https://example.com/5.2.0_v1.2/torrent",
+			wantVariants: map[string]string{"libtorrent": "2.1"},
+		},
+		{
+			name:     "variant_dropped",
+			recorded: runningUnlistedDemo(),
+			wantURL:  "https://example.com/demo_0.9.0_v1.2.tar.gz",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _, repo := newEngine(t)
+			require.NoError(t, repo.Store(tt.recorded))
+
+			key := state.Key{Owner: "ze0s", Name: tt.recorded.Name}
+
+			plan, err := e.Doctor(t.Context(), key)
+			require.NoError(t, err)
+			assert.Equal(t, tt.recorded.Version, plan.Instance.Version)
+			assert.Equal(t, tt.wantVariants, plan.Instance.Variants)
+			assert.Equal(t, tt.wantURL, plannedArtifact(t, plan).URL)
+
+			_, err = e.Status(t.Context(), key)
+			require.NoError(t, err)
+		})
+	}
+
+	// Another value than the one it is taken to run is another download.
+	e, _, repo := newEngine(t)
+	require.NoError(t, repo.Store(addedVariant))
+
+	_, err := e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}})
+	require.EqualError(t, err, "instance ze0s/torrent runs torrent 5.2.0, which the recipe no longer lists: install a version it lists, such as 5.3.0")
 }
 
 func TestPlan_Variants_Errors(t *testing.T) {

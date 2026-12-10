@@ -112,7 +112,8 @@ func (p *printer) event(event engine.Event) {
 }
 
 // planJSON is a plan. Recipe, version and inputs are left out only in a
-// doctor report for an instance that could not be planned.
+// doctor report for an instance that could not be planned. Variants are left
+// out for an app that has none.
 type planJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`

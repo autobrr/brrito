@@ -168,43 +168,55 @@ func splitSet(r *recipe.Recipe, set map[string]string) (inputs, variants map[str
 }
 
 // resolveVariants picks the value of each variant: what the request sets,
-// then what state recorded, then the recipe's default.
+// and otherwise what the instance keeps.
+func (i *instance) resolveVariants(asked map[string]string) (map[string]string, error) {
+	variants := i.keptVariants()
+
+	// splitSet let through only the variants the recipe declares.
+	for _, name := range slices.Sorted(maps.Keys(asked)) {
+		variant, value := i.recipe.Variants[name], asked[name]
+
+		// The value the instance runs can be named even when the recipe no
+		// longer lists it, as the version it runs can.
+		if !slices.Contains(variant.Values, value) && value != variants[name] {
+			return nil, errors.New("variant '%s' is '%s' and has to be one of %s", name, value, strings.Join(variant.Values, ", "))
+		}
+
+		variants[name] = value
+	}
+
+	return variants, nil
+}
+
+// keptVariants returns the value of each variant when the request leaves it
+// alone: what state recorded, then the recipe's default.
 //
 // A recorded value the recipe no longer lists is kept. The instance then
 // runs on what state recorded of its artifact, as it does for a version the
-// lock no longer lists.
-func (i *instance) resolveVariants(asked map[string]string) (map[string]string, error) {
+// lock no longer lists. An instance installed before the recipe had a
+// variant takes its default, which names the build the recipe shipped until
+// then.
+func (i *instance) keptVariants() map[string]string {
 	if len(i.recipe.Variants) == 0 {
-		return nil, nil //nolint:nilnil // No variants, which state records as none at all.
+		return nil // No variants, which state records as none at all.
 	}
 
 	variants := make(map[string]string, len(i.recipe.Variants))
 
-	for _, name := range slices.Sorted(maps.Keys(i.recipe.Variants)) {
-		variant := i.recipe.Variants[name]
-
-		if value, ok := asked[name]; ok {
-			if !slices.Contains(variant.Values, value) {
-				return nil, errors.New("variant '%s' is '%s' and has to be one of %s", name, value, strings.Join(variant.Values, ", "))
-			}
-
-			variants[name] = value
-
-			continue
-		}
-
+	for name, variant := range i.recipe.Variants {
+		value, ok := "", false
 		if i.recorded != nil {
-			if value, ok := i.recorded.Variants[name]; ok {
-				variants[name] = value
-
-				continue
-			}
+			value, ok = i.recorded.Variants[name]
 		}
 
-		variants[name] = variant.Default
+		if !ok {
+			value = variant.Default
+		}
+
+		variants[name] = value
 	}
 
-	return variants, nil
+	return variants
 }
 
 // owner looks up the user an instance runs as, and refuses one it cannot run
@@ -318,10 +330,14 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 // resolveRunning takes the build of the version an instance runs from state,
 // when the lock has no build of it for the machine. A later bale may no
 // longer list it, and the instance can still be changed, repaired and
-// checked on it. Only while it stays on that build: other variants are
-// another download.
+// checked on it. Only while the request changes no variant: other variants
+// are another download.
+//
+// The check is against what the instance keeps and not against what state
+// recorded. A recipe that has since added, dropped or renamed a variant
+// changes the names, and the instance still runs the same build.
 func (e *Engine) resolveRunning(i *instance) error {
-	if maps.Equal(i.variants, i.recorded.Variants) {
+	if maps.Equal(i.variants, i.keptVariants()) {
 		running, err := e.recordedArtifact(i.recorded)
 		if err != nil {
 			return err

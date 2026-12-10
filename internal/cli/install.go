@@ -36,7 +36,7 @@ name of its own. An install that fails puts back everything it changed.`,
 
 	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo)")
 	command.Flags().StringVar(&name, "name", "", "instance name (default: the recipe's name)")
-	command.Flags().StringVar(&version, "version", "", "version to install (default: the one installed, or the newest)")
+	command.Flags().StringVar(&version, "version", "", "version to install (default: the one installed, or the newest built for the variants)")
 	command.Flags().StringArrayVar(&sets, "set", nil, "set an input or a variant as name=value, once per name")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "print what would change and change nothing")
 	addOutputFlag(command, &output)
