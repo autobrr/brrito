@@ -35,6 +35,8 @@ The e2e suite in `test/e2e` runs bale on real machines. Each test launches a thr
 | `make e2e E2E_VM=1` | Run it in virtual machines, which needs QEMU on the host |
 | `make e2e-clean` | Delete instances an interrupted run left behind |
 
+A test that installs an app downloads its release, so instances need a way out to the internet. On a host that also runs Docker they have none until Docker's firewall rules let them through, which the Incus docs [describe](https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker).
+
 Set `BALE_E2E_KEEP=1` to keep the instance of a failed test. Its name is in the test log, and `incus exec <name> -- bash` opens a shell in it.
 
 ## Submitting a change

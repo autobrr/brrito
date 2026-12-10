@@ -40,6 +40,10 @@ const (
 	// Covers an image download and a VM boot on a CI runner without KVM to spare.
 	launchTimeout = 10 * time.Minute
 	deleteTimeout = time.Minute
+	// An instance has booted before its network is up.
+	onlineTimeout = 2 * time.Minute
+	// Covers a package index and one small package from a slow mirror.
+	packageTimeout = 5 * time.Minute
 
 	balePath = "/usr/local/bin/bale"
 )
@@ -80,4 +84,41 @@ func launch(t *testing.T) *incus.Instance {
 	require.NoError(t, instance.PushFile(ctx, binary, balePath, 0o755))
 
 	return instance
+}
+
+// online waits until the instance reaches the internet and trusts what it
+// finds there, which a test that downloads a release needs. An instance has
+// booted before its network is up, and a minimal image may come without the
+// certificates a TLS download is checked against.
+func online(t *testing.T, instance *incus.Instance) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), onlineTimeout)
+	defer cancel()
+
+	// bash opens the connection itself, so the image needs no curl.
+	const connect = "exec 3<>/dev/tcp/github.com/443"
+
+	for {
+		_, err := instance.Exec(ctx, "timeout", "5", "bash", "-c", connect)
+		if err == nil {
+			break
+		}
+
+		select {
+		case <-ctx.Done():
+			require.NoError(t, err, "instance %s never got online", instance.Name)
+		case <-time.After(time.Second):
+		}
+	}
+
+	if _, err := instance.Exec(ctx, "test", "-s", "/etc/ssl/certs/ca-certificates.crt"); err == nil {
+		return
+	}
+
+	ctx, cancel = context.WithTimeout(t.Context(), packageTimeout)
+	defer cancel()
+
+	_, err := instance.Exec(ctx, "sh", "-c", "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes ca-certificates")
+	require.NoError(t, err)
 }
