@@ -161,6 +161,31 @@ func TestRenderFile_QtINI(t *testing.T) {
 			want:  `Key="" "@@y"`,
 		},
 		{
+			name:  "at_after_text_outside_quotes",
+			text:  `Key=x"{{inputs.free}}"`,
+			value: "@y",
+			want:  `Key=x"@y"`,
+		},
+		{
+			name:  "at_after_a_tab",
+			text:  "Key=\t\"{{inputs.free}}\"",
+			value: "@y",
+			want:  "Key=\t\"@@y\"",
+		},
+		{
+			// \x without a hex digit makes nothing, and \101 makes A.
+			name:  "at_after_an_empty_hex_escape",
+			text:  `Key="\x" "{{inputs.free}}"`,
+			value: "@y",
+			want:  `Key="\x" "@@y"`,
+		},
+		{
+			name:  "at_after_an_octal_escape",
+			text:  `Key="\101" "{{inputs.free}}"`,
+			value: "@y",
+			want:  `Key="\101" "@y"`,
+		},
+		{
 			name:  "at_after_an_escape",
 			text:  `Key="\"{{inputs.free}}"`,
 			value: "@y",
@@ -319,10 +344,13 @@ func TestCheckPlacements(t *testing.T) {
 		{name: "toml_string_left_open", format: FileFormatTOML, text: "key = \"a\nother = {{inputs.free}}\n", wantErr: "line 2: {{inputs.free}}"},
 		// """a"""" holds a", so the string ends after the fourth quote.
 		{name: "toml_quotes_end_a_multiline_string", format: FileFormatTOML, text: "key = [\"\"\"a\"\"\"\", {{inputs.free}}]\n", wantErr: "line 1: {{inputs.free}}"},
+		{name: "toml_five_quotes_end_a_multiline_string", format: FileFormatTOML, text: "key = [\"\"\"a\"\"\"\"\", {{inputs.free}}]\n", wantErr: "line 1: {{inputs.free}}"},
+		{name: "toml_multiline_string_starts_with_a_quote", format: FileFormatTOML, text: "key = [\"\"\"\"a\"\"\", {{inputs.free}}]\n", wantErr: "line 1: {{inputs.free}}"},
 		{name: "toml_quoted_after_quotes_end_a_multiline_string", format: FileFormatTOML, text: "key = [\"\"\"a\"\"\"\", \"{{inputs.free}}\"]\n"},
 		{name: "toml_after_a_backslash", format: FileFormatTOML, text: "key = \"C:\\{{inputs.port}}\"\n", wantErr: "line 1: {{inputs.port}} stands right after a backslash, whose escape would take in the start of the value"},
 		{name: "toml_after_an_open_unicode_escape", format: FileFormatTOML, text: "key = \"\\u00{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
 		{name: "toml_after_an_open_hex_escape", format: FileFormatTOML, text: "key = \"\\x{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
+		{name: "toml_after_three_digits_of_a_unicode_escape", format: FileFormatTOML, text: "key = \"\\u004{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
 		{name: "toml_after_a_unicode_escape", format: FileFormatTOML, text: "key = \"\\u0041{{inputs.free}}\"\n"},
 		{name: "toml_after_a_line_ending_backslash", format: FileFormatTOML, text: "key = \"\"\"a\\\n  {{inputs.free}}\"\"\"\n", wantErr: "line 2: {{inputs.free}} stands right after a backslash"},
 		{name: "toml_after_a_line_ending_backslash_and_text", format: FileFormatTOML, text: "key = \"\"\"a\\\n  b {{inputs.free}}\"\"\"\n"},
@@ -335,6 +363,8 @@ func TestCheckPlacements(t *testing.T) {
 		{name: "qt_ini_bare", format: FileFormatQtINI, text: "[S]\nKey={{inputs.free}}\n", wantErr: "line 2: {{inputs.free}} can hold any text"},
 		{name: "qt_ini_after_a_closed_quote", format: FileFormatQtINI, text: "Key=\"a\\\"\"{{inputs.free}}\n", wantErr: "line 1: {{inputs.free}}"},
 		{name: "qt_ini_after_a_comment", format: FileFormatQtINI, text: "; it's \"\nKey={{inputs.free}}\n", wantErr: "line 2: {{inputs.free}}"},
+		// A comment ends with its line, whatever comes before the break.
+		{name: "qt_ini_backslash_ends_a_comment", format: FileFormatQtINI, text: "; C:\\\nKey={{inputs.free}}\n", wantErr: "line 2: {{inputs.free}}"},
 		{name: "qt_ini_indented_comment", format: FileFormatQtINI, text: "  ; {{inputs.free}}\n"},
 		// A ; outside quotes starts a comment anywhere on a line, and one
 		// between quotes does not.
@@ -343,15 +373,21 @@ func TestCheckPlacements(t *testing.T) {
 		// A key and a section have no quotes: they are part of the name.
 		{name: "qt_ini_quotes_in_a_key", format: FileFormatQtINI, text: "\"{{inputs.free}}\"=1\n", wantErr: "line 1: {{inputs.free}}"},
 		{name: "qt_ini_quotes_in_a_section", format: FileFormatQtINI, text: "[a=\"{{inputs.free}}\"]\n", wantErr: "line 1: {{inputs.free}}"},
+		{name: "qt_ini_section_on_a_later_line", format: FileFormatQtINI, text: "Key=1\n[a=\"{{inputs.free}}\"]\n", wantErr: "line 2: {{inputs.free}}"},
+		{name: "qt_ini_indented_section", format: FileFormatQtINI, text: " \t[a=\"{{inputs.free}}\"]\n", wantErr: "line 1: {{inputs.free}}"},
+		{name: "qt_ini_bracket_in_a_key", format: FileFormatQtINI, text: "a[0]=\"{{inputs.free}}\"\n"},
 		// A backslash escapes outside quotes too.
 		{name: "qt_ini_escaped_quote_outside_quotes", format: FileFormatQtINI, text: "Key=a\\\"{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}}"},
 		{name: "qt_ini_value_over_two_lines", format: FileFormatQtINI, text: "Key=\"a\nb {{inputs.free}}\"\n"},
 		{name: "qt_ini_after_a_value_over_two_lines", format: FileFormatQtINI, text: "Key=\"a\nb\" {{inputs.free}}\n", wantErr: "line 2: {{inputs.free}}"},
 		{name: "qt_ini_joined_lines", format: FileFormatQtINI, text: "Key=a\\\n\"{{inputs.free}}\"\n"},
+		// A backslash joins one line break, and \n\n is two.
+		{name: "qt_ini_blank_line_after_joined_lines", format: FileFormatQtINI, text: "Key=a\\\n\n\"{{inputs.free}}\"\n", wantErr: "line 3: {{inputs.free}}"},
 		{name: "qt_ini_joined_lines_crlf", format: FileFormatQtINI, text: "Key=a\\\r\n\"{{inputs.free}}\"\r\n"},
 		{name: "qt_ini_after_a_backslash", format: FileFormatQtINI, text: "Key=\"C:\\{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
 		{name: "qt_ini_plain_after_a_backslash", format: FileFormatQtINI, text: "Key=a\\{{inputs.port}}\n", wantErr: "line 1: {{inputs.port}} stands right after a backslash"},
 		{name: "qt_ini_after_a_hex_escape", format: FileFormatQtINI, text: "Key=\"\\x41{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
+		{name: "qt_ini_after_a_hex_escape_with_letters", format: FileFormatQtINI, text: "Key=\"\\x4a{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
 		{name: "qt_ini_after_an_octal_escape", format: FileFormatQtINI, text: "Key=\"\\0{{inputs.free}}\"\n", wantErr: "line 1: {{inputs.free}} stands right after a backslash"},
 		{name: "qt_ini_after_a_hex_escape_and_text", format: FileFormatQtINI, text: "Key=\"\\x41 {{inputs.free}}\"\n"},
 		{name: "qt_ini_after_an_escaped_backslash", format: FileFormatQtINI, text: "Key=\"C:\\\\{{inputs.free}}\"\n"},

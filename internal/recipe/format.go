@@ -137,7 +137,7 @@ func (s *tomlScan) step(rest string) int {
 	case s.quote == "":
 		return s.open(rest)
 	case s.quote[0] == '"' && c == '\\':
-		n := tomlEscapeLen(rest[1:], len(s.quote) == 3)
+		n := tomlEscapeLen(rest[1:])
 		if n < 0 {
 			s.escape = true
 
@@ -193,10 +193,9 @@ func (s *tomlScan) position() position {
 var tomlHexEscapes = map[byte]int{'x': 2, 'u': 4, 'U': 8}
 
 // tomlEscapeLen returns how many bytes an escape in a basic string takes
-// after its backslash, and -1 when it runs to the end of rest unfinished. In
-// a string on several lines a backslash at the end of a line takes the
-// spaces and line breaks after it.
-func tomlEscapeLen(rest string, multiline bool) int {
+// after its backslash, and -1 when it runs to the end of rest unfinished. A
+// backslash at the end of a line takes the spaces and line breaks after it.
+func tomlEscapeLen(rest string) int {
 	var n int
 
 	switch {
@@ -209,7 +208,7 @@ func tomlEscapeLen(rest string, multiline bool) int {
 		if n == 1+size {
 			return n
 		}
-	case multiline && strings.IndexByte(" \t\r\n", rest[0]) >= 0:
+	case strings.IndexByte(" \t\r\n", rest[0]) >= 0:
 		n = len(rest) - len(strings.TrimLeft(rest, " \t\r\n"))
 	default:
 		return 1
@@ -223,14 +222,14 @@ func tomlEscapeLen(rest string, multiline bool) int {
 }
 
 // tomlCloseLen returns how many bytes end a string at the start of rest. A
-// string in three quotes takes up to two more quotes as its last
-// characters: """a"""" holds a".
+// string in three quotes ends with the quotes in a row, of which up to two
+// are its last characters: """a"""" holds a".
 func tomlCloseLen(rest, quote string) int {
 	if len(quote) == 1 {
 		return 1
 	}
 
-	return min(len(rest)-len(strings.TrimLeft(rest, quote[:1])), 5)
+	return len(rest) - len(strings.TrimLeft(rest, quote[:1]))
 }
 
 // qtINIScan follows QSettings through a file, the way readIniLine splits it
