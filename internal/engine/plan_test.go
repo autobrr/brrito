@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -778,17 +779,28 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, r := range shipped.List() {
-		for _, arch := range []string{"amd64", "arm64"} {
-			t.Run(r.Name+"_"+arch, func(t *testing.T) {
-				e, _, _ := newEngine(t)
-				e.recipes = shipped
-				e.arch = arch
+		// A recipe with apt packages names some for each release.
+		releases := []string{"debian-13"}
+		if r.Apt != nil {
+			releases = recipe.Releases
+		}
 
-				plan, err := e.Plan(t.Context(), Request{Recipe: r.Name, Owner: "ze0s"})
-				require.NoError(t, err)
-				assert.True(t, plan.Changes())
-				assert.NotEmpty(t, plan.Steps)
-			})
+		for _, arch := range []string{"amd64", "arm64"} {
+			for _, release := range releases {
+				t.Run(r.Name+"_"+arch+"_"+release, func(t *testing.T) {
+					e, f, _ := newEngine(t)
+					e.recipes = shipped
+					e.arch = arch
+
+					id, version, _ := strings.Cut(release, "-")
+					require.NoError(t, f.WriteFile(osRelease, []byte("ID="+id+"\nVERSION_ID=\""+version+"\"\n"), 0o644))
+
+					plan, err := e.Plan(t.Context(), Request{Recipe: r.Name, Owner: "ze0s"})
+					require.NoError(t, err)
+					assert.True(t, plan.Changes())
+					assert.NotEmpty(t, plan.Steps)
+				})
+			}
 		}
 	}
 }

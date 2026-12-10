@@ -1,0 +1,14 @@
+schema = 1
+
+[[version]]
+version = "4.0.20.3014"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-x64.tar.gz"
+sha256 = "1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-arm64.tar.gz"
+sha256 = "bd93f7f06b8cb940da0814106d1293df12bf9199af0514e95b893f0c603fc7b9"

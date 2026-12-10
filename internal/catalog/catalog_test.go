@@ -268,3 +268,53 @@ Username="ze0s"
 Password_PBKDF2="@ByteArray(c2FsdA==:a2V5)"
 `, config)
 }
+
+func TestCatalog_Sonarr(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("sonarr")
+	require.NoError(t, err)
+
+	values := map[string]string{
+		recipe.VarBin:       "/var/lib/bale/instances/ze0s/sonarr/current/bin",
+		recipe.VarConfigDir: "/home/ze0s/.config/sonarr",
+		recipe.VarOwner:     "ze0s",
+		recipe.VarInstance:  "sonarr2",
+		"inputs.host":       "0.0.0.0",
+		"inputs.port":       "8990",
+		"secrets.api_key":   "<key from a file & more>",
+	}
+
+	// Sonarr exits on an error it cannot get past, so that systemd starts it
+	// again, instead of waiting without listening.
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/sonarr/current/bin/Sonarr -nobrowser -exitimmediately -data=/home/ze0s/.config/sonarr", exec)
+
+	// Host, port and the updater reach Sonarr through the service, which bale
+	// rewrites on every apply, and win over what config.xml says.
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"SONARR__SERVER__BINDADDRESS":   "0.0.0.0",
+		"SONARR__SERVER__PORT":          "8990",
+		"SONARR__UPDATE__MECHANISM":     "External",
+		"SONARR__UPDATE__AUTOMATICALLY": "false",
+	}, env)
+
+	// The seeded config holds the key alone, escaped, since a key picked by
+	// hand can hold any character.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+	assert.Equal(t, recipe.FileFormatXML, r.Files[0].Format)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
+	require.NoError(t, err)
+	assert.Equal(t, "<Config>\n  <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>\n</Config>\n", config)
+}

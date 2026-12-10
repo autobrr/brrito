@@ -5,7 +5,7 @@ A seedbox app installer for Debian and Ubuntu. bale installs, upgrades, repairs 
 bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, written in Go.
 
 > [!WARNING]
-> bale is in early development. It installs two apps, autobrr and qBittorrent, and its commands and file layout will still change.
+> bale is in early development. It installs three apps, autobrr, qBittorrent and Sonarr, and its commands and file layout will still change.
 
 ## Goals
 
@@ -44,13 +44,15 @@ Some apps come in variants, such as the libtorrent line qBittorrent is built aga
 sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set libtorrent=1.2
 ```
 
+Only bale changes an app's version. Sonarr's web UI offers no updates, and its updater cannot write to where bale keeps the program.
+
 `--url` installs a build of your own in place of the one the recipe pins, from an https URL or an absolute path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
 
 ```sh
 sudo bale install qbittorrent --name qbittorrent-racing --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
 ```
 
-bale makes an app's secrets at its first install, such as the password of qBittorrent's web UI, whose user is the owner. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes qBittorrent's config once and leaves it to the app, so a password changed in its web UI stays with qBittorrent, and `bale secret` goes on printing the one bale made.
+bale makes an app's secrets at its first install, such as the password of qBittorrent's web UI, whose user is the owner, and Sonarr's API key. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes qBittorrent's and Sonarr's configs once and leaves them to the app, so a password changed in qBittorrent's web UI, or a key reset in Sonarr's, stays with the app, and `bale secret` goes on printing the one bale made.
 
 ```sh
 sudo bale secret qbittorrent

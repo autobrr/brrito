@@ -1,0 +1,3 @@
+<Config>
+  <ApiKey>{{secrets.api_key}}</ApiKey>
+</Config>
