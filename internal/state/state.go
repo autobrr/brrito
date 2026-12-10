@@ -56,8 +56,12 @@ type Instance struct {
 	// allocated port instead of picking a new one.
 	Inputs map[string]string `json:"inputs,omitempty"`
 	// Variants holds the value of each variant, which picked the artifact.
-	Variants  map[string]string `json:"variants,omitempty"`
-	Resources []Resource        `json:"resources"`
+	Variants map[string]string `json:"variants,omitempty"`
+	// URL and SHA256 name a custom build, one the user gave in place of the
+	// lock's. Version is then the name the user gave it.
+	URL       string     `json:"url,omitempty"`
+	SHA256    string     `json:"sha256,omitempty"`
+	Resources []Resource `json:"resources"`
 }
 
 // Resource records one thing the engine created for an instance. Kind and ID

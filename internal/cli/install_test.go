@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"testing"
 
@@ -309,4 +311,38 @@ func TestInstall_Variants(t *testing.T) {
 	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is installed", out[len(out)-1])
 
 	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is up to date\n", mustRun(t, a, "install", "torrent", "--owner=ze0s"))
+}
+
+// A custom build can come from a file on the machine, which the store copies
+// and checks against its sha256. status says where it came from.
+func TestInstall_Custom(t *testing.T) {
+	a, f := newTestApp(t)
+
+	archive := testArchive(t)
+	hash := sha256.Sum256(archive)
+
+	require.NoError(t, f.MkdirAll("/root", 0o700))
+	require.NoError(t, f.WriteFile("/root/demo.tar.gz", archive, 0o600))
+
+	out := mustRun(t, a, "install", "demo", "--owner=ze0s", "--version=2.0.0-own",
+		"--url=/root/demo.tar.gz", "--sha256="+hex.EncodeToString(hash[:]))
+	assert.Equal(t, "ze0s/demo 2.0.0-own is installed", lines(out)[len(lines(out))-1])
+
+	assert.Equal(t, `Instance: ze0s/demo
+Recipe:   demo
+Version:  2.0.0-own
+Build:    custom, from /root/demo.tar.gz
+Unit:     bale-demo.service, active, enabled
+Health:   healthy at http://127.0.0.1:7474/healthz
+Inputs:
+  port = 7474
+`, mustRun(t, a, "status", "demo"))
+
+	assert.Contains(t, mustRun(t, a, "status", "demo", "-o", "json"), `"url":"/root/demo.tar.gz"`)
+
+	// The next install keeps the build.
+	assert.Equal(t, "ze0s/demo 2.0.0-own is up to date\n", mustRun(t, a, "install", "demo", "--owner=ze0s", "--dry-run"))
+
+	_, err := run(t, a, "install", "demo", "--owner=ze0s", "--url=/root/demo.tar.gz")
+	require.EqualError(t, err, "the build at /root/demo.tar.gz needs its sha256, which bale checks the download against")
 }

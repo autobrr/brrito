@@ -29,6 +29,7 @@ type variantStatus struct {
 	Version  string            `json:"version"`
 	Variants map[string]string `json:"variants"`
 	Inputs   map[string]string `json:"inputs"`
+	URL      string            `json:"url"`
 }
 
 // lockedSHA256 returns the sha256 the shipped lock pins for a qBittorrent
@@ -208,6 +209,50 @@ func TestQbittorrent(t *testing.T) {
 		sh(t, instance, "test -d "+before)
 
 		bale(t, instance, "doctor")
+	})
+
+	step(t, "custom_build", func(t *testing.T) {
+		// A build of one's own, here a copy of the one the first instance
+		// runs, from a path on the machine.
+		own := "/root/qbittorrent-nox"
+		sh(t, instance, "cp /var/lib/bale/instances/"+owner+"/qbittorrent/current/files/qbittorrent-nox "+own)
+		sum := strings.Fields(sh(t, instance, "sha256sum "+own))[0]
+
+		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
+			"--url", own, "--sha256", sum, "--version", "5.3.1-own")
+
+		check := func() {
+			t.Helper()
+
+			assertUp(t, instance, "qbittorrent-racing")
+
+			var got variantStatus
+			require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", "qbittorrent-racing", "--output=json")), &got))
+			assert.Equal(t, "5.3.1-own", got.Version)
+			assert.Equal(t, own, got.URL)
+			assert.Equal(t, map[string]string{"libtorrent": "2.1"}, got.Variants, "the variants stay as they were")
+			assert.Equal(t, sum, strings.Fields(sh(t, instance, "sha256sum "+racingLink+"/files/qbittorrent-nox"))[0])
+		}
+
+		check()
+
+		// A repair and a plain install keep the build, and the file it came
+		// from is no longer needed.
+		sh(t, instance, "rm "+own)
+		bale(t, instance, "repair", "qbittorrent-racing")
+		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing"), "is up to date")
+		check()
+		bale(t, instance, "doctor")
+
+		// A version is the way back to the lock.
+		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing", "--version", "5.3.0")
+
+		assertUp(t, instance, "qbittorrent-racing")
+		assertBuild(t, instance, "qbittorrent-racing", "5.3.0", "2.1")
+
+		var got variantStatus
+		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", "qbittorrent-racing", "--output=json")), &got))
+		assert.Empty(t, got.URL)
 	})
 
 	step(t, "remove", func(t *testing.T) {

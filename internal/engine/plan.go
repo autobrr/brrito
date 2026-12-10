@@ -11,7 +11,6 @@ import (
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -103,6 +102,10 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 			Variants: i.variants,
 		},
 		recorded: i.recorded,
+	}
+
+	if i.custom {
+		plan.Instance.URL, plan.Instance.SHA256 = i.artifact.URL, i.artifact.SHA256
 	}
 
 	if plan.Health, err = i.health(); err != nil {
@@ -211,14 +214,7 @@ func (e *Engine) resume(plan *Plan) error {
 // last the unit that starts it.
 func (e *Engine) desired(i *instance) ([]managed, error) {
 	desired := []managed{
-		resource.NewArtifact(e.host, e.store, e.link(i.key), store.Artifact{
-			App:     i.recipe.Name,
-			Version: i.version,
-			URL:     i.artifact.URL,
-			SHA256:  i.artifact.SHA256,
-			Format:  i.format,
-			Bins:    i.bins,
-		}),
+		resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()),
 	}
 
 	owner := resource.Owner{UID: i.owner.UID, GID: i.owner.GID}

@@ -416,6 +416,58 @@ func TestStore_Add_Binary_ChecksumMismatch(t *testing.T) {
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
+// A URL that is a path names a file on the machine, which is copied and
+// checked as a download is, and left where it is.
+func TestStore_Add_LocalFile(t *testing.T) {
+	data := []byte("#!/bin/sh\necho own build\n")
+
+	f := host.NewFake()
+	require.NoError(t, f.MkdirAll("/root", 0o700))
+	require.NoError(t, f.WriteFile("/root/qbittorrent-nox", data, 0o600))
+
+	client := &fakeHTTP{err: io.ErrUnexpectedEOF}
+	s := NewStore(f, client, testDir, testCache)
+
+	a := Artifact{
+		App:     "qbittorrent",
+		Version: "custom",
+		URL:     "/root/qbittorrent-nox",
+		SHA256:  sum(data),
+		Format:  FormatBinary,
+		Bins:    []string{"qbittorrent-nox"},
+	}
+
+	got, err := s.Add(t.Context(), a)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{
+		"bin":                   "dir 0755",
+		"bin/qbittorrent-nox":   "link ../files/qbittorrent-nox",
+		"files":                 "dir 0755",
+		"files/qbittorrent-nox": "file 0755 #!/bin/sh\necho own build\n",
+	}, tree(t, f, got))
+
+	assert.Empty(t, client.requests, "a file on the machine needs no network")
+	assert.Empty(t, names(t, f, testDownloads))
+
+	source, err := f.ReadFile("/root/qbittorrent-nox")
+	require.NoError(t, err)
+	assert.Equal(t, data, source)
+
+	// The sha256 holds a file on the machine as it holds a download.
+	b := a
+	b.Version, b.SHA256 = "other", sum([]byte("another build"))
+
+	_, err = s.Add(t.Context(), b)
+	require.ErrorIs(t, err, ErrChecksum)
+
+	b.URL = "/root/missing"
+
+	_, err = s.Add(t.Context(), b)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "could not copy: /root/missing")
+}
+
 func TestStore_Add_AlreadyStored(t *testing.T) {
 	data := release(t)
 
