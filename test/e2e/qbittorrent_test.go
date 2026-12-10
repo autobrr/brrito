@@ -68,7 +68,9 @@ func assertBuild(t *testing.T, instance *incus.Instance, name, version, libtorre
 	program := "/var/lib/bale/instances/" + owner + "/" + name + "/current/files/qbittorrent-nox"
 
 	assert.Equal(t, lockedSHA256(t, instance, version, libtorrent), strings.Fields(sh(t, instance, "sha256sum "+program))[0], "build of %s", name)
-	assert.Equal(t, "qBittorrent v"+version, sh(t, instance, program+" --version"), "version %s reports", name)
+	// Even --version makes qBittorrent write a config, a cache and a log
+	// into the home of whoever runs it. A home of its own keeps root's clean.
+	assert.Equal(t, "qBittorrent v"+version, sh(t, instance, `home=$(mktemp -d) && HOME="$home" `+program+` --version && rm -rf "$home"`), "version %s reports", name)
 }
 
 // listening returns every address that listens for TCP, as host:port. It
