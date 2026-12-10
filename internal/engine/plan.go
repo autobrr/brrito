@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
@@ -62,6 +63,9 @@ type Plan struct {
 	// Health is the URL that answers once the app is up, empty when the
 	// recipe names none.
 	Health string
+	// HealthTimeout is how long the app gets to answer after its unit
+	// started. It is zero when the recipe leaves it to the engine.
+	HealthTimeout time.Duration
 	// Secrets names the secrets the instance keeps, which `bale secret`
 	// prints. The plan holds no value of one.
 	Secrets []string
@@ -114,6 +118,10 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	if plan.Health, err = i.health(); err != nil {
 		return nil, err
+	}
+
+	if i.recipe.Health != nil {
+		plan.HealthTimeout = i.recipe.Health.Timeout.Or(0)
 	}
 
 	wanted := make(map[string]struct{}, len(desired))

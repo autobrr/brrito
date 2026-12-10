@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"path/filepath"
@@ -391,9 +392,11 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 
 	key := plan.Instance.Key
 
-	e.listener(Event{Type: EventHealthWait, Instance: key, URL: plan.Health})
+	timeout := cmp.Or(plan.HealthTimeout, e.healthTimeout)
 
-	wait, cancel := context.WithTimeout(ctx, e.healthTimeout)
+	e.listener(Event{Type: EventHealthWait, Instance: key, URL: plan.Health, Timeout: timeout})
+
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	ticker := time.NewTicker(e.healthInterval)
@@ -426,7 +429,7 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 				return errors.Wrap(cause, "could not wait for instance to become healthy: %s", key)
 			}
 
-			return errors.New("instance %s did not become healthy within %s: %s", key, e.healthTimeout, last)
+			return errors.New("instance %s did not become healthy within %s: %s", key, timeout, last)
 
 		case <-ticker.C:
 		}

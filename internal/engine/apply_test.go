@@ -494,6 +494,37 @@ func TestInstall_HealthWait(t *testing.T) {
 		})
 	})
 
+	t.Run("recipe_sets_the_wait", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			recipeTOML := strings.Replace(demoRecipe, `http = "/healthz"`, "http = \"/healthz\"\ntimeout = \"5m\"", 1)
+			require.NotEqual(t, demoRecipe, recipeTOML)
+
+			e.recipes = demoCatalog(t, recipeTOML)
+
+			var waits []time.Duration
+
+			e.OnEvent(func(event Event) {
+				if event.Type == EventHealthWait {
+					waits = append(waits, event.Timeout)
+				}
+			})
+
+			f.OnHTTP(func(string) (int, error) { return 503, nil })
+
+			start := time.Now()
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 5m0s: http://127.0.0.1:7474/healthz answered 503")
+
+			assert.Equal(t, 5*time.Minute, time.Since(start))
+			assert.Equal(t, []time.Duration{5 * time.Minute}, waits)
+			assertNotInstalled(t, f, repo)
+		})
+	})
+
 	t.Run("answers_at_once", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e, f, _ := newEngine(t)

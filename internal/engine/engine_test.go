@@ -192,8 +192,15 @@ sha256   = "3333333333333333333333333333333333333333333333333333333333333333"
 func testCatalog(t *testing.T) *catalog.Catalog {
 	t.Helper()
 
+	return demoCatalog(t, demoRecipe)
+}
+
+// demoCatalog is testCatalog with another recipe.toml for demo.
+func demoCatalog(t *testing.T, recipeTOML string) *catalog.Catalog {
+	t.Helper()
+
 	c, err := catalog.NewCatalog(fstest.MapFS{
-		"demo/recipe.toml":               {Data: []byte(demoRecipe)},
+		"demo/recipe.toml":               {Data: []byte(recipeTOML)},
 		"demo/versions.lock":             {Data: []byte(demoLock)},
 		"demo/templates/config.toml":     {Data: []byte("host = \"{{inputs.host}}\"\nport = {{inputs.port}}\n")},
 		"demo/templates/managed.conf":    {Data: []byte("peer_port={{inputs.peer_port}}\n")},

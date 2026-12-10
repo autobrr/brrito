@@ -103,8 +103,9 @@ type Engine struct {
 	// arch picks the artifact. bale runs on the machine it installs on, so
 	// it is the architecture bale itself was built for.
 	arch string
-	// healthTimeout is how long an app gets to answer after its unit started,
-	// and healthInterval the time between two checks.
+	// healthTimeout is how long an app gets to answer after its unit started
+	// when its recipe names no timeout, and healthInterval the time between
+	// two checks.
 	healthTimeout  time.Duration
 	healthInterval time.Duration
 	listener       func(Event)

@@ -203,7 +203,7 @@ func TestRepair(t *testing.T) {
 
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
 
-	assert.Equal(t, `wait for http://127.0.0.1:7474/healthz
+	assert.Equal(t, `wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo needs no repair
 `, mustRun(t, a, "repair", "demo"))
 
@@ -211,7 +211,7 @@ ze0s/demo needs no repair
 
 	assert.Equal(t, `update file /home/ze0s/.config/demo/managed.conf
 create unit bale-demo.service
-wait for http://127.0.0.1:7474/healthz
+wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo is repaired
 `, mustRun(t, a, "repair", "demo"))
 
@@ -219,7 +219,7 @@ ze0s/demo is repaired
 	assert.Equal(t, "ze0s/demo: ok\n", mustRun(t, a, "doctor"))
 
 	// What doctor prints names the instance in a form repair takes.
-	assert.Equal(t, `wait for http://127.0.0.1:7474/healthz
+	assert.Equal(t, `wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo needs no repair
 `, mustRun(t, a, "repair", "ze0s/demo"))
 
