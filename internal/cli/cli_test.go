@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/engine"
@@ -196,6 +197,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 
 	artifacts := store.NewStore(f, &releases{archive: archive}, storeDir, cacheDir)
 	e := engine.NewEngine(f, recipes, state.NewRepo(f, stateDir), artifacts)
+	e.SetHealthInterval(time.Millisecond)
 
 	return &app{
 		engine: func() (engineService, error) { return e, nil },

@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"slices"
 	"syscall"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -98,6 +100,18 @@ func TestStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &Health{URL: "http://127.0.0.1:7474/healthz", Detail: "answered 302"}, status.Health)
 
+	// The unit waits to start its program again after a crash, and another
+	// program answers on the port.
+	f.SetUnitActive(demoUnit, host.UnitActivating)
+	f.OnHTTP(func(string) (int, error) { return 200, nil })
+
+	status, err = e.Status(t.Context(), demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, &Health{
+		URL:    "http://127.0.0.1:7474/healthz",
+		Detail: "answered 200, but unit bale-demo.service is activating",
+	}, status.Health)
+
 	require.NoError(t, f.StopUnit(t.Context(), demoUnit))
 	healthy(f)
 
@@ -112,6 +126,34 @@ func TestStatus(t *testing.T) {
 
 	_, err = e.Status(t.Context(), state.Key{Owner: "ze0s", Name: "nope"})
 	require.ErrorIs(t, err, state.ErrNotFound)
+}
+
+// An apply that was killed before the unit step leaves an instance with no
+// unit, and whatever answers on its port is not the instance.
+func TestStatus_NoUnit(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	instance, err := repo.FindByKey(demoKey)
+	require.NoError(t, err)
+
+	instance.Resources = slices.DeleteFunc(instance.Resources, func(r state.Resource) bool {
+		return r.Kind == resource.KindUnit
+	})
+	require.NoError(t, repo.Store(instance))
+
+	f.OnHTTP(func(string) (int, error) { return 200, nil })
+
+	status, err := e.Status(t.Context(), demoKey)
+	require.NoError(t, err)
+	assert.Empty(t, status.Unit)
+	assert.Equal(t, &Health{
+		URL:    "http://127.0.0.1:7474/healthz",
+		Detail: "answered 200, but the instance has no unit",
+	}, status.Health)
 }
 
 func TestStatus_RecipeGone(t *testing.T) {

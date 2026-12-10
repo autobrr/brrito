@@ -82,7 +82,7 @@ func (e *Engine) Status(ctx context.Context, key state.Key) (*Status, error) {
 		return nil, err
 	}
 
-	if status.Health, err = e.health(ctx, &status.Instance); err != nil {
+	if status.Health, err = e.health(ctx, status); err != nil {
 		return nil, err
 	}
 
@@ -129,7 +129,13 @@ func unitOf(instance *state.Instance) (string, bool) {
 
 // health asks the app once. An instance whose recipe is gone or names no
 // health check has no answer, which is not an error.
-func (e *Engine) health(ctx context.Context, instance *state.Instance) (*Health, error) {
+//
+// An answer counts only while the instance's unit is active. Another program
+// can hold the port while the unit waits to start its own again, and the
+// answer is then that program's.
+func (e *Engine) health(ctx context.Context, status *Status) (*Health, error) {
+	instance := &status.Instance
+
 	if _, err := e.recipes.FindByName(instance.Recipe); err != nil {
 		return nil, nil //nolint:nilnil,nilerr // Without the recipe nothing says where the app answers.
 	}
@@ -150,13 +156,18 @@ func (e *Engine) health(ctx context.Context, instance *state.Instance) (*Health,
 
 	health := &Health{URL: url}
 
-	status, err := e.host.HTTPStatus(ctx, url)
+	code, err := e.host.HTTPStatus(ctx, url)
 
 	switch {
 	case err != nil:
 		health.Detail = err.Error()
-	case status < 200 || status >= 300:
-		health.Detail = "answered " + strconv.Itoa(status)
+	case code < 200 || code >= 300:
+		health.Detail = "answered " + strconv.Itoa(code)
+	case status.Unit == "":
+		// An apply that was cut short can leave an instance without its unit.
+		health.Detail = "answered " + strconv.Itoa(code) + ", but the instance has no unit"
+	case status.Active != host.UnitActive:
+		health.Detail = "answered " + strconv.Itoa(code) + ", but unit " + status.Unit + " is " + status.Active
 	default:
 		health.OK = true
 	}
