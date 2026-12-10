@@ -3,7 +3,9 @@ package engine
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -120,6 +122,81 @@ func TestPlan_Custom_NamedAfterAVersion(t *testing.T) {
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.2.0"})
 	require.EqualError(t, err, "recipe torrent has no version 5.2.0")
+}
+
+// A recipe that later renames a bin or changes its format leaves the custom
+// build an instance runs as it was stored, as it leaves a version the lock
+// dropped. Another layout would be another artifact, which needs the source
+// again, and the build may not fit it.
+func TestPlan_Custom_RecipeLayoutChanged(t *testing.T) {
+	tests := []struct {
+		name     string
+		from, to string
+		lock     func(string) string
+		wantBins []string
+		wantFmt  string
+	}{
+		{
+			name:     "bin_renamed",
+			from:     `bins   = ["torrent"]`,
+			to:       `bins   = ["torrent-nox"]`,
+			lock:     func(lock string) string { return lock },
+			wantBins: []string{"torrent-nox"},
+			wantFmt:  "binary",
+		},
+		{
+			name:     "format_changed",
+			from:     `format = "binary"`,
+			to:       `format = "tar.gz"`,
+			lock:     func(lock string) string { return strings.ReplaceAll(lock, "/torrent\"", "/torrent.tar.gz\"") },
+			wantBins: []string{"torrent"},
+			wantFmt:  "tar.gz",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+
+			_, err := e.Install(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", URL: "/root/torrent", SHA256: ownSHA256})
+			require.NoError(t, err)
+
+			c, err := catalog.NewCatalog(fstest.MapFS{
+				"torrent/recipe.toml":          {Data: []byte(strings.Replace(torrentRecipe, tt.from, tt.to, 1))},
+				"torrent/versions.lock":        {Data: []byte(tt.lock(torrentLock))},
+				"torrent/templates/build.conf": {Data: []byte("libtorrent={{variants.libtorrent}}\n")},
+			})
+			require.NoError(t, err)
+
+			e, _, _ = withEngine(t, f)
+			e.recipes = c
+
+			plan, err := e.Doctor(t.Context(), torrentKey)
+			require.NoError(t, err)
+			assert.False(t, plan.Changes(), "nothing changed: %v", summary(plan))
+			assert.Equal(t, []string{"torrent"}, plannedArtifact(t, plan).Bins)
+			assert.Equal(t, "binary", string(plannedArtifact(t, plan).Format))
+
+			// The same build named again keeps its layout, under its new name.
+			plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "own", URL: "/root/torrent", SHA256: ownSHA256})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"torrent"}, plannedArtifact(t, plan).Bins)
+			assert.Equal(t, "binary", string(plannedArtifact(t, plan).Format))
+
+			// Another build comes as the recipe's builds now do, from another
+			// place or rebuilt in the same one.
+			for _, other := range []Request{
+				{URL: "/root/torrent-2", SHA256: ownSHA256},
+				{URL: "/root/torrent", SHA256: strings.Repeat("5b", 32)},
+			} {
+				other.Recipe, other.Owner = "torrent", "ze0s"
+
+				plan, err = e.Plan(t.Context(), other)
+				require.NoError(t, err)
+				assert.Equal(t, tt.wantBins, plannedArtifact(t, plan).Bins, "%s", other.URL)
+				assert.Equal(t, tt.wantFmt, string(plannedArtifact(t, plan).Format), "%s", other.URL)
+			}
+		})
+	}
 }
 
 func TestPlan_Custom_Errors(t *testing.T) {

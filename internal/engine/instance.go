@@ -313,11 +313,11 @@ func unitName(key state.Key) string {
 func (e *Engine) resolveBuild(i *instance, req Request) error {
 	switch {
 	case req.URL != "":
-		return i.resolveCustom(req)
+		return e.resolveCustom(i, req)
 	case req.SHA256 != "":
 		return errors.New("a sha256 pins the build at a url, and no url was given")
 	case req.Version == "" && i.recorded != nil && i.recorded.URL != "":
-		return i.keepCustom()
+		return e.keepCustom(i)
 	default:
 		return e.resolveVersion(i, req.Version)
 	}
@@ -327,7 +327,7 @@ func (e *Engine) resolveBuild(i *instance, req Request) error {
 // bale cannot tell what a download holds, so the version only names the
 // build: what the request says, the name of the custom build the instance
 // runs, or "custom".
-func (i *instance) resolveCustom(req Request) error {
+func (e *Engine) resolveCustom(i *instance, req Request) error {
 	if err := checkURL(req.URL); err != nil {
 		return err
 	}
@@ -342,7 +342,10 @@ func (i *instance) resolveCustom(req Request) error {
 	}
 
 	i.version = cmp.Or(i.version, customVersion)
-	i.useCustom(req.URL, strings.ToLower(req.SHA256))
+
+	if err := e.useCustom(i, req.URL, strings.ToLower(req.SHA256)); err != nil {
+		return err
+	}
 
 	if err := i.storeArtifact().Validate(); err != nil {
 		return errors.Wrap(err, "could not use the build at %s", req.URL)
@@ -353,24 +356,42 @@ func (i *instance) resolveCustom(req Request) error {
 
 // keepCustom keeps the custom build the instance runs. The variants describe
 // that one download, so other variants need a build of their own.
-func (i *instance) keepCustom() error {
+func (e *Engine) keepCustom(i *instance) error {
 	if !maps.Equal(i.variants, i.keptVariants()) {
 		return errors.New("instance %s runs a custom build: give the url of a build%s, or a version from the lock", i.key, withVariants(i.variants))
 	}
 
 	i.version = i.recorded.Version
-	i.useCustom(i.recorded.URL, i.recorded.SHA256)
 
-	return nil
+	return e.useCustom(i, i.recorded.URL, i.recorded.SHA256)
 }
 
-// useCustom points the instance at a custom build. It has to be laid out the
-// way the recipe's builds are, so the format and the bins are the recipe's.
-func (i *instance) useCustom(rawURL, sha256 string) {
+// useCustom points the instance at a custom build. A new one has to be laid
+// out the way the recipe's builds are, so it takes the recipe's format and
+// bins. The build the instance runs keeps the ones it was stored with, as a
+// version the lock dropped does: a later recipe that renames a bin or changes
+// the format would otherwise make it another artifact, which needs the source
+// again and may not fit the new layout.
+func (e *Engine) useCustom(i *instance, rawURL, sha256 string) error {
 	i.custom = true
 	i.artifact = recipe.Artifact{URL: rawURL, SHA256: sha256}
 	i.bins = i.recipe.Source.Prebuilt.Bins
 	i.format = store.Format(i.recipe.Source.Prebuilt.Format)
+
+	if i.recorded == nil {
+		return nil
+	}
+
+	running, err := e.recordedArtifact(i.recorded)
+	if err != nil {
+		return err
+	}
+
+	if running != nil && running.URL == rawURL && running.SHA256 == sha256 {
+		i.bins, i.format = running.Bins, running.Format
+	}
+
+	return nil
 }
 
 // checkURL holds a custom build to what the store can fetch and state can

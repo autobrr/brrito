@@ -44,7 +44,7 @@ Some apps come in variants, such as the libtorrent line qBittorrent is built aga
 sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set libtorrent=1.2
 ```
 
-`--url` installs a build of your own in place of the one the recipe pins, from an https URL or a path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
+`--url` installs a build of your own in place of the one the recipe pins, from an https URL or an absolute path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
 
 ```sh
 sudo bale install qbittorrent --name qbittorrent-racing --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own

@@ -271,6 +271,23 @@ func (s *Store) get(ctx context.Context, rawURL, name string) error {
 		return s.download(ctx, rawURL, name)
 	}
 
+	// A regular file copies in moments, so the context is checked once,
+	// before the copy starts.
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not copy: %s", rawURL)
+	}
+
+	info, err := s.files.Stat(rawURL)
+	if err != nil {
+		return errors.Wrap(err, "could not copy: %s", rawURL)
+	}
+
+	// The open of a FIFO waits for a writer, and a device such as /dev/zero
+	// never ends, so bale would hang or fill the disk.
+	if !info.Mode.IsRegular() {
+		return errors.New("could not copy: %s: not a regular file", rawURL)
+	}
+
 	file, err := s.files.Open(rawURL)
 	if err != nil {
 		return errors.Wrap(err, "could not copy: %s", rawURL)

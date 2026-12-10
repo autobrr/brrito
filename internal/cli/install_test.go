@@ -342,6 +342,7 @@ Inputs:
 
 	// The next install keeps the build.
 	assert.Equal(t, "ze0s/demo 2.0.0-own is up to date\n", mustRun(t, a, "install", "demo", "--owner=ze0s", "--dry-run"))
+	assert.Contains(t, mustRun(t, a, "install", "demo", "--owner=ze0s", "--dry-run", "-o", "json"), `"url":"/root/demo.tar.gz"`)
 
 	_, err := run(t, a, "install", "demo", "--owner=ze0s", "--url=/root/demo.tar.gz")
 	require.EqualError(t, err, "the build at /root/demo.tar.gz needs its sha256, which bale checks the download against")
