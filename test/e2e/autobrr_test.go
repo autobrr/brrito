@@ -22,8 +22,11 @@ const (
 	autobrrState   = autobrrDir + "/state.json"
 	autobrrJournal = autobrrDir + "/journal.json"
 	autobrrConfig  = ownerHome + "/.config/autobrr"
-	autobrr2Config = ownerHome + "/.config/autobrr2"
-	autobrr2Unit   = "/etc/systemd/system/bale-autobrr2.service"
+
+	autobrr2Dir     = "/var/lib/bale/instances/" + owner + "/autobrr2"
+	autobrr2Journal = autobrr2Dir + "/journal.json"
+	autobrr2Config  = ownerHome + "/.config/autobrr2"
+	autobrr2Unit    = "/etc/systemd/system/bale-autobrr2.service"
 )
 
 // instanceStatus is the part of `bale status` and `bale list` the tests read.
@@ -99,6 +102,36 @@ func assertUp(t *testing.T, instance *incus.Instance, name string) {
 	}
 }
 
+// killMidApply runs bale with args in the background and kills it with
+// SIGKILL as soon as the shell test until holds. An apply removes its journal
+// when it commits, so a journal that is still there after the kill shows the
+// kill came in the middle of the apply.
+func killMidApply(t *testing.T, instance *incus.Instance, until, journal string, args ...string) {
+	t.Helper()
+
+	// bale's output goes to a file, so that the test log says why when bale
+	// ends on its own.
+	sh(t, instance, `
+log=$(mktemp)
+
+bale `+strings.Join(args, " ")+` >"$log" 2>&1 &
+pid=$!
+
+until `+until+`; do
+	kill -0 "$pid" 2>/dev/null || { echo "bale ended before it could be killed:" >&2; cat "$log" >&2; exit 3; }
+	sleep 0.01
+done
+
+kill -KILL "$pid" || { echo "bale ended before it could be killed" >&2; exit 4; }
+wait "$pid"
+[ "$?" -eq 137 ] || { echo "bale was not killed" >&2; exit 5; }
+
+[ -e `+journal+` ] || { echo "bale committed before it was killed:" >&2; cat "$log" >&2; exit 6; }
+
+rm -f "$log"
+`)
+}
+
 // files lists every path where an install may leave something behind.
 func files(t *testing.T, instance *incus.Instance) []string {
 	t.Helper()
@@ -121,8 +154,9 @@ func step(t *testing.T, name string, fn func(t *testing.T)) {
 }
 
 // TestAutobrr takes one machine through the life of an install: a first try
-// that is killed, the install itself, a second instance, a changed input,
-// drift and its repair, a unit systemd has not read, and removal.
+// that is killed, the install itself, a second instance, a changed input, a
+// change that is killed, drift and its repair, a unit systemd has not read,
+// and removal.
 func TestAutobrr(t *testing.T) {
 	instance := launch(t)
 	online(t, instance)
@@ -133,24 +167,10 @@ func TestAutobrr(t *testing.T) {
 	brokenLinks := sh(t, instance, "find /etc/systemd/system -xtype l | sort")
 
 	step(t, "killed_mid_install", func(t *testing.T) {
-		// An apply opens its journal, puts the instance on record and closes
-		// the journal at the commit. So a bale that is killed once the record
-		// is there, and leaves its journal, died in the middle of an apply.
-		sh(t, instance, `
-bale install autobrr --owner `+owner+` >/dev/null 2>&1 &
-pid=$!
-
-until [ -e `+autobrrState+` ]; do
-	kill -0 "$pid" 2>/dev/null || { echo "bale ended before the instance was on record" >&2; exit 3; }
-	sleep 0.01
-done
-
-kill -KILL "$pid" || { echo "bale ended before it could be killed" >&2; exit 4; }
-wait "$pid"
-[ "$?" -eq 137 ] || { echo "bale was not killed" >&2; exit 5; }
-
-[ -e `+autobrrJournal+` ] || { echo "bale committed before it was killed" >&2; exit 6; }
-`)
+		// An apply opens its journal and puts the instance on record before
+		// its first step. The kill lands right after that, before the
+		// download is done, so nothing of the app is on the machine yet.
+		killMidApply(t, instance, "[ -e "+autobrrState+" ]", autobrrJournal, "install", "autobrr", "--owner", owner)
 
 		// The half of an install is on record, so it shows and can be removed.
 		var list []instanceStatus
@@ -171,6 +191,9 @@ wait "$pid"
 		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+autobrrConfig))
 		assert.Equal(t, owner+" 600", sh(t, instance, "stat --format='%U %a' "+autobrrConfig+"/config.toml"))
 		assert.Equal(t, owner, sh(t, instance, `ps -o user= -p "$(systemctl show bale-autobrr.service --property=MainPID --value)"`))
+
+		// What the app writes reaches the journal, and logs reads it back.
+		assert.Contains(t, bale(t, instance, "logs", "autobrr", "--lines=1000"), "starting api server")
 
 		// A second run finds nothing to do.
 		assert.Contains(t, bale(t, instance, "install", "autobrr", "--owner", owner), "is up to date")
@@ -193,14 +216,40 @@ wait "$pid"
 		// The config is seeded: bale wrote it once and leaves it alone. A new
 		// port reaches autobrr all the same, through its service, and the
 		// health check asks on the port that is on record.
+		config := sh(t, instance, "sha256sum "+autobrr2Config+"/config.toml")
+
 		bale(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2", "--set", "port=7480")
 
 		assertUp(t, instance, "autobrr2")
 		assert.Equal(t, "7480", status(t, instance, "autobrr2").Inputs["port"])
 		assert.Contains(t, sh(t, instance, "systemctl show bale-autobrr2.service --property=Environment --value"), "AUTOBRR__PORT=7480")
+		assert.Equal(t, config, sh(t, instance, "sha256sum "+autobrr2Config+"/config.toml"), "the seeded config changed")
 
 		// The first instance is where it was.
 		assertUp(t, instance, "autobrr")
+	})
+
+	step(t, "killed_mid_change", func(t *testing.T) {
+		// The first kill came before anything of the app was on the machine.
+		// This one comes once the unit file holds a new port. systemd may not
+		// have read the file yet, may still run the app on the old port, or
+		// may run it on the new one with nobody waiting for it to answer. The
+		// journal tells the next run that the app has to start over.
+		change := []string{"install", "autobrr", "--owner", owner, "--name", "autobrr2", "--set", "port=7481"}
+
+		killMidApply(t, instance, "grep -qs AUTOBRR__PORT=7481 "+autobrr2Unit, autobrr2Journal, change...)
+
+		res, err := instance.Exec(t.Context(), "bale", "doctor")
+		require.Error(t, err, "doctor finds nothing wrong after the kill: %s", res.Stdout)
+		assert.Equal(t, 1, res.ExitCode)
+
+		// Running the same command again finishes the change.
+		bale(t, instance, change...)
+
+		assertUp(t, instance, "autobrr2")
+		assert.Equal(t, "7481", status(t, instance, "autobrr2").Inputs["port"])
+		sh(t, instance, "! test -e "+autobrr2Journal)
+		bale(t, instance, "doctor")
 	})
 
 	step(t, "doctor_and_repair", func(t *testing.T) {
