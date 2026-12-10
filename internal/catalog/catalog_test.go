@@ -277,13 +277,14 @@ func TestCatalog_Sonarr(t *testing.T) {
 	require.NoError(t, err)
 
 	values := map[string]string{
-		recipe.VarBin:       "/var/lib/bale/instances/ze0s/sonarr/current/bin",
-		recipe.VarConfigDir: "/home/ze0s/.config/sonarr",
-		recipe.VarOwner:     "ze0s",
-		recipe.VarInstance:  "sonarr2",
-		"inputs.host":       "0.0.0.0",
-		"inputs.port":       "8990",
-		"secrets.api_key":   "<key from a file & more>",
+		recipe.VarBin:            "/var/lib/bale/instances/ze0s/sonarr/current/bin",
+		recipe.VarConfigDir:      "/home/ze0s/.config/sonarr",
+		recipe.VarOwner:          "ze0s",
+		recipe.VarInstance:       "sonarr2",
+		"inputs.host":            "0.0.0.0",
+		"inputs.port":            "8990",
+		"secrets.api_key":        "<key from a file & more>",
+		"secrets.webui_password": "pass\"word",
 	}
 
 	// Sonarr exits on an error it cannot get past, so that systemd starts it
@@ -308,13 +309,18 @@ func TestCatalog_Sonarr(t *testing.T) {
 		"SONARR__UPDATE__AUTOMATICALLY": "false",
 	}, env)
 
-	// The seeded config holds the key alone, escaped, since a key picked by
-	// hand can hold any character.
+	// The seeded config holds the key and the web UI's first user, escaped,
+	// since a secret picked by hand can hold any character.
 	require.Len(t, r.Files, 1)
 	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
 	assert.Equal(t, recipe.FileFormatXML, r.Files[0].Format)
 
 	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
 	require.NoError(t, err)
-	assert.Equal(t, "<Config>\n  <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>\n</Config>\n", config)
+	assert.Equal(t, `<Config>
+  <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>
+  <Username>ze0s</Username>
+  <Password>pass&#34;word</Password>
+</Config>
+`, config)
 }

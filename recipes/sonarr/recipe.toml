@@ -19,6 +19,12 @@ default     = 8989
 [secrets.api_key]
 description = "Key of Sonarr's API, of 20 characters or more"
 
+# Sonarr 5 turns on a login at its first start. With no user in config.xml it
+# makes one with a password that only its log shows. Sonarr 4 and 5 both take
+# the first user from config.xml instead, once.
+[secrets.webui_password]
+description = "Password of Sonarr's web UI, whose user is the owner"
+
 # Sonarr comes with its .NET runtime, which loads ICU and OpenSSL from the
 # system, and does not start without them. Sonarr 5 comes with SQLite too.
 # Sonarr 4, which the lock still pins, loads it from the system, and does not

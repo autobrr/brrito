@@ -51,6 +51,21 @@ tr -d '\r' <&3
 	return code, body
 }
 
+// sonarrLogin signs in to Sonarr's web UI on port and returns where Sonarr
+// sends the browser after. The form goes as it is, which the owner's name and
+// the letters and digits of a password from bale need no escape for.
+func sonarrLogin(t *testing.T, instance *incus.Instance, port, user, password string) string {
+	t.Helper()
+
+	form := "username=" + user + "&password=" + password
+
+	return sh(t, instance, `
+exec 3<>/dev/tcp/127.0.0.1/`+port+`
+printf 'POST /login HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n\r\n%s' '`+port+`' '`+strconv.Itoa(len(form))+`' '`+form+`' >&3
+tr -d '\r' <&3 | sed --quiet 's/^Location: //Ip'
+`)
+}
+
 // apiKey returns the API key bale keeps for an instance.
 func apiKey(t *testing.T, instance *incus.Instance, name string) string {
 	t.Helper()
@@ -131,10 +146,18 @@ func TestSonarr(t *testing.T) {
 		out := bale(t, instance, "install", "sonarr", "--owner", owner)
 		assertUp(t, instance, "sonarr")
 
-		// The output names where the key is, and not the key.
+		// The output names where the secrets are, and not the secrets.
 		key := apiKey(t, instance, "sonarr")
-		assert.Contains(t, out, "bale secret sonarr prints its api_key\n")
+		password := strings.TrimSpace(bale(t, instance, "secret", "sonarr", "webui_password"))
+		assert.Contains(t, out, "bale secret sonarr prints its api_key and webui_password\n")
 		assert.NotContains(t, out, key)
+		assert.NotContains(t, out, password)
+
+		// The web UI's first user is the owner, with the password bale made.
+		// Sonarr takes both out of config.xml at its first start.
+		assert.Equal(t, "/", sonarrLogin(t, instance, sonarrPort, owner, password))
+		assert.Contains(t, sonarrLogin(t, instance, sonarrPort, owner, password[1:]), "loginFailed=true")
+		sh(t, instance, "! grep --quiet --extended-regexp '<(Username|Password)>' "+sonarrConfig+"/config.xml")
 
 		// Every package the release needs is there, and installed by name.
 		for name, mark := range aptMarks(t, instance, packages) {
@@ -162,7 +185,8 @@ func TestSonarr(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &system))
 
-		// With no --version, an install gets the first version of the lock.
+		// With no --version, an install gets the first version of the lock
+		// that has a build for the machine, which is the first on both arches.
 		assert.Equal(t, shippedSonarr(t).Lock.Versions[0].Version, system.Version)
 
 		code, _ = sonarrAPI(t, instance, "GET", sonarrPort, "/api/v3/system/status", key[1:])
@@ -213,9 +237,12 @@ exit 1
 	})
 
 	step(t, "restart_from_the_web_ui", func(t *testing.T) {
-		// Sonarr 5 restarts inside its own process. Sonarr 4 starts a copy of
-		// itself and exits 0, and the unit starts it again. Either way it
-		// listens again, and says so, under the same unit.
+		// Sonarr 5 restarts inside its own process. It listens again, and
+		// says so, and the unit keeps its run, so a crash that systemd
+		// started again would not pass.
+		unit := "systemctl show " + sonarrUnit + " --property=InvocationID,NRestarts"
+		run := sh(t, instance, unit)
+
 		started := `journalctl --unit=` + sonarrUnit + ` --output=cat | grep --count 'Now listening on'`
 		before := sh(t, instance, started)
 
@@ -235,6 +262,7 @@ systemctl status `+sonarrUnit+` --no-pager >&2
 exit 1
 `)
 
+		assert.Equal(t, run, sh(t, instance, unit))
 		assertUp(t, instance, "sonarr")
 		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact Sonarr"))
 		bale(t, instance, "doctor")

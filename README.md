@@ -46,7 +46,7 @@ sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set li
 
 Only bale changes an app's version. Sonarr's web UI offers no updates, and its updater cannot write to where bale keeps the program.
 
-Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks version 4. Version 5 migrates Sonarr's database at its first start, and version 4 fails on the database after, so an instance on 5 can't go back to 4.
+Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks version 4. An instance keeps its version until `--version` names another. Version 5 migrates Sonarr's database at its first start, and bale makes no backup before it changes a version, so back up first, from System, Backup in Sonarr's web UI. Don't move an instance from 5 back to 4: bale does it and reports it healthy, but Sonarr 4 then fails to save some settings to the database 5 migrated.
 
 `--url` installs a build of your own in place of the one the recipe pins, from an https URL or an absolute path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
 
@@ -54,7 +54,7 @@ Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks ver
 sudo bale install qbittorrent --name qbittorrent-racing --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
 ```
 
-bale makes an app's secrets at its first install, such as the password of qBittorrent's web UI, whose user is the owner, and Sonarr's API key. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes qBittorrent's and Sonarr's configs once and leaves them to the app, so a password changed in qBittorrent's web UI, or a key reset in Sonarr's, stays with the app, and `bale secret` goes on printing the one bale made.
+bale makes an app's secrets at its first install, such as the passwords of qBittorrent's and Sonarr's web UIs, whose user is the owner, and Sonarr's API key. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes qBittorrent's and Sonarr's configs once and leaves them to the app, so a password changed in qBittorrent's web UI, or a key reset in Sonarr's, stays with the app, and `bale secret` goes on printing the one bale made.
 
 ```sh
 sudo bale secret qbittorrent
