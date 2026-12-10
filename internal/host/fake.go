@@ -22,7 +22,8 @@ const maxSymlinks = 40
 // Fake is an in-memory host for tests. Its file tree starts as an empty root
 // directory, everything it creates is owned by root, and it runs no real
 // commands: Run records the command and answers through the OnRun handler.
-// Its systemd knows the unit files in /etc/systemd/system of that tree.
+// Its systemd knows the unit files in /etc/systemd/system of that tree. Its
+// dpkg starts with no package installed, and its apt with no lists fetched.
 //
 // The conformance tests in this package hold it to the behavior of Local, with
 // one deliberate difference. Local resolves a relative path against bale's
@@ -40,6 +41,16 @@ type Fake struct {
 	onHTTP   func(url string) (int, error)
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
+
+	// packages is dpkg's database with apt's marks, mirror what the
+	// distro's mirrors offer and lists what apt fetched of it last, each with
+	// what a package depends on.
+	packages       map[string]*fakePackage
+	mirror         map[string][]string
+	lists          map[string][]string
+	dpkgLocked     bool
+	listsLocked    bool
+	archivesLocked bool
 }
 
 type node struct {
@@ -80,6 +91,9 @@ func NewFake() *Fake {
 		users: make(map[string]User),
 		units: make(map[string]*fakeUnit),
 		ports: make(map[int]struct{}),
+
+		packages: make(map[string]*fakePackage),
+		mirror:   make(map[string][]string),
 	}
 }
 

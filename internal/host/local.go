@@ -24,10 +24,22 @@ import (
 )
 
 // Local acts on the machine bale runs on.
-type Local struct{}
+type Local struct {
+	// aptLockWait is how long apt waits for another apt run to finish, and
+	// aptRetry how often bale asks again for a lock that apt does not wait
+	// for.
+	aptLockWait time.Duration
+	aptRetry    time.Duration
+	// aptStates is the file in which apt keeps its marks.
+	aptStates string
+}
 
 func NewLocal() *Local {
-	return &Local{}
+	return &Local{
+		aptLockWait: defaultAptLockWait,
+		aptRetry:    defaultAptRetry,
+		aptStates:   defaultAptStates,
+	}
 }
 
 // Stat describes what name points at, following symlinks.
