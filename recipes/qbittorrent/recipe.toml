@@ -18,7 +18,9 @@ type        = "port"
 description = "Port qBittorrent takes incoming peer connections on, on every address"
 
 # The web UI's user is the owner. The config gets the hash of the password,
-# and bale secret prints the password itself.
+# and bale secret prints the password itself. A password changed in the web
+# UI goes into the config, which bale leaves to the app, and bale secret goes
+# on printing the one bale made.
 [secrets.webui_password]
 description = "Password of the web UI"
 form        = "qbittorrent-pbkdf2"
