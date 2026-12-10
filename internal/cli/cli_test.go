@@ -61,6 +61,7 @@ perm     = "0600"
 [[file]]
 path     = "{{config_dir}}/managed.conf"
 template = "templates/managed.conf"
+format   = "qt-ini"
 mode     = "managed"
 
 [service]

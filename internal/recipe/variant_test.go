@@ -31,6 +31,7 @@ bins   = ["torrent"]
 [[file]]
 path     = "{{config_dir}}/build"
 template = "templates/build"
+format   = "qt-ini"
 mode     = "managed"
 
 [service]

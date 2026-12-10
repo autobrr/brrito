@@ -157,9 +157,13 @@ func (m FileMode) String() string {
 type File struct {
 	Path string `toml:"path"`
 	// Template is the path of the file's template inside the recipe.
-	Template string   `toml:"template"`
-	Mode     FileMode `toml:"mode"`
-	Perm     Perm     `toml:"perm"`
+	Template string `toml:"template"`
+	// Format is the syntax the app reads the file in, which decides how a
+	// value is escaped. Parse takes it from a .toml or .xml path when the
+	// recipe names none.
+	Format FileFormat `toml:"format"`
+	Mode   FileMode   `toml:"mode"`
+	Perm   Perm       `toml:"perm"`
 }
 
 type Service struct {
@@ -296,6 +300,10 @@ func (i Input) validate() error {
 	case InputTypeString:
 		if _, isString := i.Default.(string); i.Default != nil && !isString {
 			return errors.New("default of a string input must be a string")
+		}
+
+		if err := CheckValue(value); err != nil {
+			return errors.Wrap(err, "invalid default")
 		}
 	case InputTypePort:
 		if !ok {
@@ -451,9 +459,42 @@ func (r *Recipe) validateFiles() error {
 		if err := r.validateText(content); err != nil {
 			return errors.Wrap(err, "template %s", file.Template)
 		}
+
+		switch file.Format {
+		case FileFormatTOML, FileFormatXML, FileFormatQtINI:
+		case "":
+			return errors.New("file '%s' needs a format, since bale takes one only from .toml and .xml: toml, xml or qt-ini", file.Path)
+		default:
+			return errors.New("file '%s' has format '%s': must be toml, xml or qt-ini", file.Path, file.Format)
+		}
+
+		if err := file.Format.checkPlacements(content, r.plain); err != nil {
+			return errors.Wrap(err, "template %s", file.Template)
+		}
 	}
 
 	return nil
+}
+
+// plain reports whether a variable only ever holds a value that needs no
+// escape: a port, a variant value, the version or the instance's name. Each
+// is held to a pattern of letters, digits and a few marks.
+func (r *Recipe) plain(name string) bool {
+	if name == VarVersion || name == VarInstance {
+		return true
+	}
+
+	if variant, ok := strings.CutPrefix(name, prefixVariant); ok {
+		_, known := r.Variants[variant]
+
+		return known
+	}
+
+	if input, ok := strings.CutPrefix(name, prefixInput); ok {
+		return r.Inputs[input].Type == InputTypePort
+	}
+
+	return false
 }
 
 // validateLayout checks dirs and files against each other: a path is one or

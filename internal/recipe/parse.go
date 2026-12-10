@@ -32,7 +32,11 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 
 	r.Templates = make(map[string]string, len(r.Files))
 
-	for _, file := range r.Files {
+	for n, file := range r.Files {
+		if file.Format == "" {
+			r.Files[n].Format = formatOf(file.Path)
+		}
+
 		if file.Template == "" {
 			continue
 		}
