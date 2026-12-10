@@ -5,7 +5,7 @@ A seedbox app installer for Debian and Ubuntu. bale installs, upgrades, repairs 
 bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, written in Go.
 
 > [!WARNING]
-> bale is in early development. It installs five apps, autobrr, qBittorrent, Sonarr, Radarr and qui, and its commands and file layout will still change.
+> bale is in early development. It installs six apps, autobrr, qBittorrent, Sonarr, Radarr, Prowlarr and qui, and its commands and file layout will still change.
 
 ## Goals
 
@@ -44,9 +44,9 @@ Some apps come in variants, such as the libtorrent line qBittorrent is built aga
 sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set libtorrent=1.2
 ```
 
-Only bale changes an app's version. Sonarr's, Radarr's and qui's web UIs offer no updates: bale turns their updaters off, and none of them can write to where bale keeps the program.
+Only bale changes an app's version. Sonarr's, Radarr's, Prowlarr's and qui's web UIs offer no updates: bale turns their updaters off, and none of them can write to where bale keeps the program.
 
-Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks version 4. An instance keeps its version until `--version` names another. Sonarr and Radarr migrate their database at the first start of a new version, and bale makes no backup before it changes a version, so back up first, from System, Backup in the app's web UI. Don't move a Sonarr instance from 5 back to 4: bale does it and reports it healthy, but Sonarr 4 then fails to save some settings to the database 5 migrated.
+Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks version 4. An instance keeps its version until `--version` names another. Sonarr, Radarr and Prowlarr migrate their database at the first start of a new version, and bale makes no backup before it changes a version, so back up first, from System, Backup in the app's web UI. Don't move a Sonarr instance from 5 back to 4: bale does it and reports it healthy, but Sonarr 4 then fails to save some settings to the database 5 migrated.
 
 `--url` installs a build of your own in place of the one the recipe pins, from an https URL or an absolute path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
 
@@ -54,7 +54,7 @@ Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks ver
 sudo bale install qbittorrent --name qbittorrent-racing --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
 ```
 
-bale makes an app's secrets at its first install, such as the passwords of qBittorrent's, Sonarr's and Radarr's web UIs, whose user is the owner, the API keys of Sonarr and Radarr, and the secret qui encrypts the qBittorrent passwords it stores with. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes these apps' configs once and leaves them to the app, so a password changed in qBittorrent's web UI, or a key reset in Sonarr's or Radarr's, stays with the app, and `bale secret` goes on printing the one bale made.
+bale makes an app's secrets at its first install, such as the passwords of qBittorrent's, Sonarr's, Radarr's and Prowlarr's web UIs, whose user is the owner, the API keys of Sonarr, Radarr and Prowlarr, and the secret qui encrypts the qBittorrent passwords it stores with. They are kept for root alone, and `bale secret` prints them. To pick one yourself, put it in a file or in the environment as `BALE_SECRET_<NAME>`, never on the command line. sudo leaves the environment behind unless `--preserve-env` names the variable. An instance keeps its secrets, and a remove without `--purge` keeps them with the config. bale writes these apps' configs, and sets Prowlarr's login through its API, once and leaves them to the app, so a password changed in qBittorrent's web UI, or a key reset in Sonarr's, Radarr's or Prowlarr's, stays with the app, and `bale secret` goes on printing the one bale made.
 
 ```sh
 sudo bale secret qbittorrent

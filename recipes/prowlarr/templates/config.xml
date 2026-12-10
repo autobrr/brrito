@@ -1,0 +1,4 @@
+<Config>
+  <ApiKey>{{secrets.api_key}}</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
+</Config>

@@ -1,6 +1,9 @@
 package catalog
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -436,4 +439,118 @@ func TestCatalog_Qui(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, config, "--name qui2 --set port=7477\n")
 	assert.Contains(t, config, `sessionSecret = "a \"secret\" \\ picked by hand"`+"\n")
+}
+
+func TestCatalog_Prowlarr(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+
+	values := map[string]string{
+		recipe.VarBin:            "/var/lib/bale/instances/ze0s/prowlarr/current/bin",
+		recipe.VarConfigDir:      "/home/ze0s/.config/prowlarr",
+		recipe.VarOwner:          "ze0s",
+		recipe.VarInstance:       "prowlarr2",
+		"inputs.host":            "0.0.0.0",
+		"inputs.port":            "9697",
+		"secrets.api_key":        "<key from a file & more>",
+		"secrets.webui_password": "pass\"word",
+	}
+
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/prowlarr/current/bin/Prowlarr -nobrowser -exitimmediately -data=/home/ze0s/.config/prowlarr", exec)
+
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"PROWLARR__SERVER__BINDADDRESS":   "0.0.0.0",
+		"PROWLARR__SERVER__PORT":          "9697",
+		"PROWLARR__UPDATE__MECHANISM":     "External",
+		"PROWLARR__UPDATE__AUTOMATICALLY": "false",
+	}, env)
+
+	// Prowlarr takes no user from config.xml. The seeded config turns the
+	// login on with none, so no one signs in until the hook sets the owner.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
+	require.NoError(t, err)
+	assert.Equal(t, `<Config>
+  <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
+</Config>
+`, config)
+
+	// The hook gets the password as it is, in its environment, the port it
+	// reaches Prowlarr on, and config.xml, which holds the key.
+	hook := r.Hooks.PostInstall
+	require.NotNil(t, hook)
+
+	hookEnv := make(map[string]string, len(hook.Env))
+
+	for name, text := range hook.Env {
+		hookEnv[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"PORT":     "9697",
+		"CONFIG":   "/home/ze0s/.config/prowlarr/config.xml",
+		"USERNAME": "ze0s",
+		"PASSWORD": "pass\"word",
+	}, hookEnv)
+	assert.Contains(t, r.Scripts[hook.Script], "/api/v1/config/host")
+}
+
+// TestProwlarrHook_APIKey runs the hook's api_key on config.xml as bale seeds
+// it and as Prowlarr saves it, which escape a key apart.
+func TestProwlarrHook_APIKey(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+
+	const key = `"it's" <a> & \ key, \" or &amp;`
+
+	seeded, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, map[string]string{"secrets.api_key": key})
+	require.NoError(t, err)
+
+	saved := "<Config>\n  <BindAddress>*</BindAddress>\n  <ApiKey>\"it's\" &lt;a&gt; &amp; \\ key, \\\" or &amp;amp;</ApiKey>\n</Config>\n"
+
+	script := r.Scripts[r.Hooks.PostInstall.Script]
+	start := strings.Index(script, "api_key() {")
+	require.GreaterOrEqual(t, start, 0, "no api_key in the hook")
+
+	end := strings.Index(script[start:], "\n}\n")
+	require.GreaterOrEqual(t, end, 0, "no end of api_key in the hook")
+
+	for name, config := range map[string]string{"seeded": seeded, "saved": saved} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.xml")
+			require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+
+			//nolint:gosec // G204: the script is the hook bale ships, which this test runs.
+			cmd := exec.CommandContext(t.Context(), bash, "-c", script[start:start+end+3]+"api_key")
+			cmd.Env = []string{"CONFIG=" + path, "PATH=/usr/bin:/bin"}
+
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			assert.Equal(t, key+"\n", string(out))
+		})
+	}
 }
