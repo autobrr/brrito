@@ -14,9 +14,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -414,6 +416,132 @@ func TestStore_Add_Binary_ChecksumMismatch(t *testing.T) {
 
 	_, err = f.Lstat(testDir + "/qbittorrent")
 	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// A URL that is a path names a file on the machine, which is copied and
+// checked as a download is, and left where it is.
+func TestStore_Add_LocalFile(t *testing.T) {
+	data := []byte("#!/bin/sh\necho own build\n")
+
+	f := host.NewFake()
+	require.NoError(t, f.MkdirAll("/root", 0o700))
+	require.NoError(t, f.WriteFile("/root/qbittorrent-nox", data, 0o600))
+
+	client := &fakeHTTP{err: io.ErrUnexpectedEOF}
+	s := NewStore(f, client, testDir, testCache)
+
+	a := Artifact{
+		App:     "qbittorrent",
+		Version: "custom",
+		URL:     "/root/qbittorrent-nox",
+		SHA256:  sum(data),
+		Format:  FormatBinary,
+		Bins:    []string{"qbittorrent-nox"},
+	}
+
+	got, err := s.Add(t.Context(), a)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{
+		"bin":                   "dir 0755",
+		"bin/qbittorrent-nox":   "link ../files/qbittorrent-nox",
+		"files":                 "dir 0755",
+		"files/qbittorrent-nox": "file 0755 #!/bin/sh\necho own build\n",
+	}, tree(t, f, got))
+
+	assert.Empty(t, client.requests, "a file on the machine needs no network")
+	assert.Empty(t, names(t, f, testDownloads))
+
+	source, err := f.ReadFile("/root/qbittorrent-nox")
+	require.NoError(t, err)
+	assert.Equal(t, data, source)
+
+	// The sha256 holds a file on the machine as it holds a download.
+	b := a
+	b.Version, b.SHA256 = "other", sum([]byte("another build"))
+
+	_, err = s.Add(t.Context(), b)
+	require.ErrorIs(t, err, ErrChecksum)
+
+	b.URL = "/root/missing"
+
+	_, err = s.Add(t.Context(), b)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "could not copy: /root/missing")
+}
+
+// Only a regular file is copied. The open of a FIFO would wait for a writer,
+// and a device would never end. A link to a regular file is followed.
+func TestStore_Add_LocalFile_NotRegular(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("#!/bin/sh\n")
+
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "dir"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "build"), data, 0o600))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "build"), filepath.Join(dir, "link")))
+
+	s := NewStore(host.NewLocal(), nil, filepath.Join(dir, "store"), filepath.Join(dir, "cache"))
+
+	add := func(url string) error {
+		_, err := s.Add(t.Context(), Artifact{
+			App:     "qbittorrent",
+			Version: "custom",
+			URL:     url,
+			SHA256:  sum(data),
+			Format:  FormatBinary,
+			Bins:    []string{"qbittorrent-nox"},
+		})
+
+		return err
+	}
+
+	for _, url := range []string{filepath.Join(dir, "fifo"), "/dev/zero", filepath.Join(dir, "dir")} {
+		require.EqualError(t, add(url), "could not copy: "+url+": not a regular file")
+	}
+
+	require.NoError(t, add(filepath.Join(dir, "link")))
+}
+
+// A local copy fails as a copy, and stops for a run that was stopped.
+func TestStore_Add_LocalFile_Errors(t *testing.T) {
+	data := []byte("#!/bin/sh\n")
+	a := Artifact{App: "qbittorrent", Version: "custom", URL: "/root/q", SHA256: sum(data), Format: FormatBinary, Bins: []string{"qbittorrent-nox"}}
+
+	t.Run("cancelled", func(t *testing.T) {
+		f := host.NewFake()
+		require.NoError(t, f.MkdirAll("/root", 0o700))
+		require.NoError(t, f.WriteFile("/root/q", data, 0o600))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := NewStore(f, nil, testDir, testCache).Add(ctx, a)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorContains(t, err, "could not copy: /root/q")
+
+		_, err = f.Lstat(testDir + "/qbittorrent")
+		assert.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run("write_fails", func(t *testing.T) {
+		f := &failingCreate{Fake: host.NewFake()}
+		require.NoError(t, f.MkdirAll("/root", 0o700))
+		require.NoError(t, f.WriteFile("/root/q", data, 0o600))
+
+		_, err := NewStore(f, nil, testDir, testCache).Add(t.Context(), a)
+		require.ErrorIs(t, err, syscall.ENOSPC)
+		require.ErrorContains(t, err, "could not copy: /root/q")
+	})
+}
+
+// failingCreate fails every new file, as a full disk does.
+type failingCreate struct {
+	*host.Fake
+}
+
+func (f *failingCreate) CreateFile(string, io.Reader, fs.FileMode) error {
+	return syscall.ENOSPC
 }
 
 func TestStore_Add_AlreadyStored(t *testing.T) {

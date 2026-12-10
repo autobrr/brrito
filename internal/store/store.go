@@ -116,7 +116,10 @@ func (a Artifact) ID() string {
 	return a.Version + "-" + hex.EncodeToString(sum[:])[:12]
 }
 
-func (a Artifact) validate() error {
+// Validate refuses an artifact the store cannot hold: a name that would lead
+// out of the store, a sha256 that is no hex digest, or bins the format
+// cannot have.
+func (a Artifact) Validate() error {
 	// App and Version become directory names, so neither may hold a
 	// separator or lead out of the store.
 	if !rxpApp.MatchString(a.App) {
@@ -195,7 +198,7 @@ func (s *Store) Dir(a Artifact) string {
 // The directory holds the download in files, and bin with a link to each
 // executable under its base name.
 func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
-	if err := a.validate(); err != nil {
+	if err := a.Validate(); err != nil {
 		return "", errors.Wrap(err, "could not add artifact")
 	}
 
@@ -253,11 +256,46 @@ func (s *Store) fetch(ctx context.Context, a Artifact, name string) error {
 		return errors.Wrap(err, "could not download: %s", a.URL)
 	}
 
-	if err := s.download(ctx, a.URL, name); err != nil {
+	if err := s.get(ctx, a.URL, name); err != nil {
 		return err
 	}
 
 	return s.verify(name, a)
+}
+
+// get leaves what the URL names at name. A URL that is an absolute path is a
+// file on the machine, such as a program the user built, and it is copied
+// the way a download is saved.
+func (s *Store) get(ctx context.Context, rawURL, name string) error {
+	if !filepath.IsAbs(rawURL) {
+		return s.download(ctx, rawURL, name)
+	}
+
+	// A regular file copies in moments, so the context is checked once,
+	// before the copy starts.
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not copy: %s", rawURL)
+	}
+
+	info, err := s.files.Stat(rawURL)
+	if err != nil {
+		return errors.Wrap(err, "could not copy: %s", rawURL)
+	}
+
+	// The open of a FIFO waits for a writer, and a device such as /dev/zero
+	// never ends, so bale would hang or fill the disk.
+	if !info.Mode.IsRegular() {
+		return errors.New("could not copy: %s: not a regular file", rawURL)
+	}
+
+	file, err := s.files.Open(rawURL)
+	if err != nil {
+		return errors.Wrap(err, "could not copy: %s", rawURL)
+	}
+
+	defer file.Close()
+
+	return s.save(file, name, "copy", rawURL)
 }
 
 func (s *Store) download(ctx context.Context, rawURL, name string) error {
@@ -307,26 +345,30 @@ func (s *Store) transfer(ctx context.Context, rawURL, name string, stall *time.T
 		return errors.New("could not download: %s: the server answered %s", rawURL, resp.Status)
 	}
 
+	return s.save(io.TeeReader(resp.Body, progress{stall: stall}), name, "download", rawURL)
+}
+
+// save writes what r holds to name, and an error says it could not do what
+// verb names with the source. The file gets its name once all of it has
+// arrived, so a run that is killed leaves nothing a later run takes for the
+// download.
+func (s *Store) save(r io.Reader, name, verb, source string) error {
 	if err := s.files.MkdirAll(filepath.Dir(name), dirMode); err != nil {
-		return errors.Wrap(err, "could not download: %s", rawURL)
+		return errors.Wrap(err, "could not %s: %s", verb, source)
 	}
 
-	// The file gets its name once all of it has arrived, so a run that is
-	// killed leaves nothing a later run takes for the download.
 	partial := name + ".partial"
 
 	if err := s.files.RemoveAll(partial); err != nil {
-		return errors.Wrap(err, "could not download: %s", rawURL)
+		return errors.Wrap(err, "could not %s: %s", verb, source)
 	}
 
-	body := io.TeeReader(resp.Body, progress{stall: stall})
-
-	if err := s.files.CreateFile(partial, body, downloadMode); err != nil {
-		return errors.Wrap(err, "could not download: %s", rawURL)
+	if err := s.files.CreateFile(partial, r, downloadMode); err != nil {
+		return errors.Wrap(err, "could not %s: %s", verb, source)
 	}
 
 	if err := s.files.Rename(partial, name); err != nil {
-		return errors.Wrap(err, "could not download: %s", rawURL)
+		return errors.Wrap(err, "could not %s: %s", verb, source)
 	}
 
 	return nil

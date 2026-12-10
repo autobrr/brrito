@@ -10,9 +10,9 @@ func CommandRepair(a *app) *cobra.Command {
 		Short: "Put an installed app back the way bale installed it",
 		Long: `Put an installed app back the way bale installed it.
 
-A repair keeps the version, the variants and the inputs of the app. It writes again what
-was deleted or changed, and starts the app if it is stopped. To see what a
-repair would do, run doctor.`,
+A repair keeps the version, the variants and the inputs of the app, and a
+custom build. It writes again what was deleted or changed, and starts the app
+if it is stopped. To see what a repair would do, run doctor.`,
 		Example: "  bale repair autobrr",
 		Args:    cobra.ExactArgs(1),
 	}

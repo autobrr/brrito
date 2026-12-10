@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/recipe"
@@ -22,6 +24,9 @@ const (
 
 	// currentLink is the instance's pointer at the artifact it runs.
 	currentLink = "current"
+
+	// customVersion names a custom build whose request gave it no name.
+	customVersion = "custom"
 
 	// lowestPort is the first port an app can bind without being root.
 	lowestPort  = 1024
@@ -46,6 +51,11 @@ type Request struct {
 	// Set overrides the recipe's defaults by name, for inputs and variants
 	// alike, as --set does. A recipe never uses one name for both.
 	Set map[string]string
+	// URL names a custom build in place of the lock's: an https URL, or an
+	// absolute path to a file on the machine. SHA256 pins it. Version is then
+	// a name for the build, and the variants say what it was built with.
+	URL    string
+	SHA256 string
 }
 
 // instance is a request resolved against the recipe, the machine and what
@@ -57,7 +67,10 @@ type instance struct {
 	version  string
 	variants map[string]string
 	artifact recipe.Artifact
-	format   store.Format
+	// custom is set for a build the user gave, whose URL and sha256 state
+	// keeps with the instance.
+	custom bool
+	format store.Format
 	// bins are the executables in the artifact, from the recipe or, for a
 	// version its lock no longer lists, from what state recorded.
 	bins   []string
@@ -115,7 +128,7 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		return nil, err
 	}
 
-	if err := e.resolveVersion(i, req.Version); err != nil {
+	if err := e.resolveBuild(i, req); err != nil {
 		return nil, err
 	}
 
@@ -295,6 +308,133 @@ func unitName(key state.Key) string {
 	return "bale-" + key.Name + ".service"
 }
 
+// resolveBuild picks what the instance runs: a custom build the request
+// names, the custom build it runs, or a version from the lock.
+func (e *Engine) resolveBuild(i *instance, req Request) error {
+	switch {
+	case req.URL != "":
+		return e.resolveCustom(i, req)
+	case req.SHA256 != "":
+		return errors.New("a sha256 pins the build at a url, and no url was given")
+	case req.Version == "" && i.recorded != nil && i.recorded.URL != "":
+		return e.keepCustom(i)
+	default:
+		return e.resolveVersion(i, req.Version)
+	}
+}
+
+// resolveCustom takes the build the request names in place of the lock's.
+// bale cannot tell what a download holds, so the version only names the
+// build: what the request says, the name of the custom build the instance
+// runs, or "custom".
+func (e *Engine) resolveCustom(i *instance, req Request) error {
+	if err := checkURL(req.URL); err != nil {
+		return err
+	}
+
+	if req.SHA256 == "" {
+		return errors.New("the build at %s needs its sha256, which bale checks the download against", req.URL)
+	}
+
+	i.version = req.Version
+	if i.version == "" && i.recorded != nil && i.recorded.URL != "" {
+		i.version = i.recorded.Version
+	}
+
+	i.version = cmp.Or(i.version, customVersion)
+
+	if err := e.useCustom(i, req.URL, strings.ToLower(req.SHA256)); err != nil {
+		return err
+	}
+
+	if err := i.storeArtifact().Validate(); err != nil {
+		return errors.Wrap(err, "could not use the build at %s", req.URL)
+	}
+
+	return nil
+}
+
+// keepCustom keeps the custom build the instance runs. The variants describe
+// that one download, so other variants need a build of their own.
+func (e *Engine) keepCustom(i *instance) error {
+	if !maps.Equal(i.variants, i.keptVariants()) {
+		return errors.New("instance %s runs a custom build: give the url of a build%s, or a version from the lock", i.key, withVariants(i.variants))
+	}
+
+	i.version = i.recorded.Version
+
+	return e.useCustom(i, i.recorded.URL, i.recorded.SHA256)
+}
+
+// useCustom points the instance at a custom build. A new one has to be laid
+// out the way the recipe's builds are, so it takes the recipe's format and
+// bins. The build the instance runs keeps the ones it was stored with, as a
+// version the lock dropped does: a later recipe that renames a bin or changes
+// the format would otherwise make it another artifact, which needs the source
+// again and may not fit the new layout.
+func (e *Engine) useCustom(i *instance, rawURL, sha256 string) error {
+	i.custom = true
+	i.artifact = recipe.Artifact{URL: rawURL, SHA256: sha256}
+	i.bins = i.recipe.Source.Prebuilt.Bins
+	i.format = store.Format(i.recipe.Source.Prebuilt.Format)
+
+	if i.recorded == nil {
+		return nil
+	}
+
+	running, err := e.recordedArtifact(i.recorded)
+	if err != nil {
+		return err
+	}
+
+	if running != nil && running.URL == rawURL && running.SHA256 == sha256 {
+		i.bins, i.format = running.Bins, running.Format
+	}
+
+	return nil
+}
+
+// checkURL holds a custom build to what the store can fetch and state can
+// keep: an https URL or an absolute path. The value reaches state and the
+// output of status, so it may not hold a control character or a password.
+func checkURL(rawURL string) error {
+	if strings.ContainsFunc(rawURL, unicode.IsControl) {
+		return errors.New("url %q holds a control character", rawURL)
+	}
+
+	if filepath.IsAbs(rawURL) {
+		return nil
+	}
+
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("url '%s' is neither an https url nor an absolute path", rawURL)
+	}
+
+	// The error leaves the URL out, since what it holds is a secret.
+	if u.User != nil {
+		return errors.New("url must not hold a user or a password: download the build and give its path")
+	}
+
+	if strings.Trim(u.Path, "/") == "" {
+		return errors.New("url '%s' names no file", rawURL)
+	}
+
+	return nil
+}
+
+// storeArtifact is the artifact the instance runs, as the store keeps it.
+func (i *instance) storeArtifact() store.Artifact {
+	return store.Artifact{
+		App:     i.recipe.Name,
+		Version: i.version,
+		URL:     i.artifact.URL,
+		SHA256:  i.artifact.SHA256,
+		Format:  i.format,
+		Bins:    i.bins,
+	}
+}
+
 func (e *Engine) resolveVersion(i *instance, asked string) error {
 	i.version = asked
 
@@ -319,7 +459,9 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 		return nil
 	}
 
-	if i.recorded != nil && i.version == i.recorded.Version {
+	// A custom build's version is a name the user gave it, and it never
+	// stands for the lock's build of a version of that name.
+	if i.recorded != nil && i.recorded.URL == "" && i.version == i.recorded.Version {
 		return e.resolveRunning(i)
 	}
 

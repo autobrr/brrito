@@ -115,7 +115,7 @@ func (p *printer) event(event engine.Event) {
 
 // planJSON is a plan. Recipe, version and inputs are left out only in a
 // doctor report for an instance that could not be planned. Variants are left
-// out for an app that has none.
+// out for an app that has none, and the URL for a build from the lock.
 type planJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`
@@ -123,6 +123,7 @@ type planJSON struct {
 	Version  string            `json:"version,omitzero"`
 	Inputs   map[string]string `json:"inputs,omitzero"`
 	Variants map[string]string `json:"variants,omitzero"`
+	URL      string            `json:"url,omitzero"`
 	Health   string            `json:"health,omitzero"`
 	Changes  bool              `json:"changes"`
 	Steps    []stepJSON        `json:"steps"`
@@ -149,6 +150,7 @@ func newPlanJSON(plan *engine.Plan) planJSON {
 		Version:  plan.Instance.Version,
 		Inputs:   plan.Instance.Inputs,
 		Variants: plan.Instance.Variants,
+		URL:      plan.Instance.URL,
 		Health:   plan.Health,
 		Changes:  plan.Changes(),
 		Steps:    make([]stepJSON, 0, len(plan.Steps)),
@@ -222,6 +224,7 @@ type statusJSON struct {
 	Version  string            `json:"version"`
 	Inputs   map[string]string `json:"inputs"`
 	Variants map[string]string `json:"variants,omitzero"`
+	URL      string            `json:"url,omitzero"`
 	Unit     string            `json:"unit,omitzero"`
 	Enabled  bool              `json:"enabled"`
 	Active   string            `json:"active,omitzero"`
@@ -242,6 +245,7 @@ func newStatusJSON(status *engine.Status) statusJSON {
 		Version:  status.Instance.Version,
 		Inputs:   status.Instance.Inputs,
 		Variants: status.Instance.Variants,
+		URL:      status.Instance.URL,
 		Unit:     status.Unit,
 		Enabled:  status.Enabled,
 		Active:   status.Active,
@@ -266,6 +270,10 @@ func (p *printer) status(status *engine.Status) error {
 	p.line("Instance: %s", status.Instance.Key)
 	p.line("Recipe:   %s", status.Instance.Recipe)
 	p.line("Version:  %s", status.Instance.Version)
+
+	if status.Instance.URL != "" {
+		p.line("Build:    custom, from %s", status.Instance.URL)
+	}
 
 	if status.Unit != "" {
 		enabled := "enabled"
