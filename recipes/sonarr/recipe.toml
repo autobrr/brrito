@@ -1,0 +1,90 @@
+schema      = 1
+name        = "sonarr"
+description = "TV series manager for usenet and torrents"
+homepage    = "https://sonarr.tv"
+
+[inputs.host]
+type        = "string"
+description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+default     = "127.0.0.1"
+
+[inputs.port]
+type        = "port"
+description = "Port the web UI listens on"
+default     = 8989
+
+# Other apps, such as an indexer manager, call Sonarr's API with this key. A
+# key reset in the web UI goes into the config, which bale leaves to the app,
+# and bale secret goes on printing the one bale made.
+[secrets.api_key]
+description = "Key of Sonarr's API, of 20 characters or more"
+
+# Sonarr 5 turns on a login at its first start. With no user in config.xml it
+# makes one with a password that only its log shows. Sonarr 4 and 5 both take
+# the first user from config.xml instead, once.
+[secrets.webui_password]
+description = "Password of Sonarr's web UI, whose user is the owner"
+
+# Sonarr comes with its .NET runtime, which loads ICU and OpenSSL from the
+# system, and does not start without them. Sonarr 5 comes with SQLite too.
+# Sonarr 4, which the lock still pins, loads it from the system, and does not
+# come up without it. Sonarr looks series up over TLS. ICU and OpenSSL carry
+# their version in their name.
+[apt]
+packages = ["ca-certificates", "libsqlite3-0"]
+
+[apt.release]
+debian-12      = ["libicu72", "libssl3"]
+debian-13      = ["libicu76", "libssl3t64"]
+"ubuntu-22.04" = ["libicu70", "libssl3"]
+"ubuntu-24.04" = ["libicu74", "libssl3t64"]
+"ubuntu-26.04" = ["libicu78", "libssl3t64"]
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["Sonarr/Sonarr"]
+
+# The database in here holds the keys and passwords of indexers and download
+# clients.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# Sonarr adds its own settings to this file at its first start and writes it
+# again whenever they change, so bale writes it once and leaves it to the app.
+[[file]]
+path     = "{{config_dir}}/config.xml"
+template = "templates/config.xml"
+mode     = "seed"
+perm     = "0600"
+
+# On an error it cannot get past, such as a corrupt config.xml or database,
+# Sonarr waits for someone to restart it, without listening. Its unit would
+# stay active and the install would wait out the whole health timeout.
+# -exitimmediately makes it exit instead, so systemd starts it again and the
+# install gives up after a few starts.
+[service]
+exec = "{{bin}}/Sonarr -nobrowser -exitimmediately -data={{config_dir}}"
+
+# Sonarr takes these over what config.xml says, so a change to an input
+# reaches an installed instance through here.
+#
+# Versions are bale's to change. The program is in bale's store, which its
+# owner cannot write, so Sonarr's own updater fails on it. With the mechanism
+# external, the web UI offers no update, and Sonarr updates on no schedule
+# whatever config.xml says. Sonarr logs at each start that it changes the
+# mechanism to BuiltIn, and writes that into config.xml, but it goes by these.
+[service.env]
+SONARR__SERVER__BINDADDRESS   = "{{inputs.host}}"
+SONARR__SERVER__PORT          = "{{inputs.port}}"
+SONARR__UPDATE__MECHANISM     = "External"
+SONARR__UPDATE__AUTOMATICALLY = "false"
+
+# Sonarr migrates its database before it listens, which can take minutes on a
+# large one after a new version.
+[health]
+http    = "/ping"
+port    = "{{inputs.port}}"
+timeout = "10m"

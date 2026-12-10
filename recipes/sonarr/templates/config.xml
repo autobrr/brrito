@@ -1,0 +1,5 @@
+<Config>
+  <ApiKey>{{secrets.api_key}}</ApiKey>
+  <Username>{{owner}}</Username>
+  <Password>{{secrets.webui_password}}</Password>
+</Config>
