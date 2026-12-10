@@ -25,7 +25,8 @@ default     = "2.1"
 default = "prebuilt"
 
 [source.prebuilt]
-bins = ["torrent"]
+format = "binary"
+bins   = ["torrent"]
 
 [[file]]
 path     = "{{config_dir}}/build"
@@ -74,6 +75,9 @@ func newVariantFS() map[string]string {
 func TestParse_Variants(t *testing.T) {
 	got, err := Parse(toFS(newVariantFS()))
 	require.NoError(t, err)
+
+	// A bare binary has no suffix to check.
+	assert.Equal(t, FormatBinary, got.Source.Prebuilt.Format)
 
 	assert.Equal(t, map[string]Variant{
 		"libtorrent": {Description: "libtorrent line the client is built against", Values: []string{"1.2", "2.1"}, Default: "2.1"},

@@ -119,7 +119,8 @@ func TestParse(t *testing.T) {
 		"api_key": {Type: InputTypeString},
 	}, got.Inputs)
 
-	assert.Equal(t, Source{Default: "prebuilt", Prebuilt: &Prebuilt{Bins: []string{"autobrr", "autobrrctl"}}}, got.Source)
+	// A recipe that names no format has a tar.gz.
+	assert.Equal(t, Source{Default: "prebuilt", Prebuilt: &Prebuilt{Format: FormatTarGz, Bins: []string{"autobrr", "autobrrctl"}}}, got.Source)
 	assert.Equal(t, []Dir{{Path: "{{config_dir}}", Perm: Perm{mode: 0o700, set: true}}, {Path: "{{config_dir}}/logs"}}, got.Dirs)
 	assert.Equal(t, []File{{Path: "{{config_dir}}/config.toml", Template: "templates/config.toml", Mode: FileModeSeed, Perm: Perm{mode: 0o600, set: true}}}, got.Files)
 	assert.Equal(t, &Service{
@@ -688,6 +689,29 @@ func TestParse_Errors(t *testing.T) {
 			wantErr: "version 1.92.0: the amd64 artifact is listed twice",
 		},
 		{
+			name:    "format_unknown",
+			edit:    replace("recipe.toml", `bins = ["autobrr", "autobrrctl"]`, "format = \"zip\"\nbins = [\"autobrr\", \"autobrrctl\"]"),
+			wantErr: "source.prebuilt format 'zip' is not tar.gz or binary",
+		},
+		{
+			// The download becomes the bin, so there is one.
+			name:    "format_binary_with_two_bins",
+			edit:    replace("recipe.toml", `bins = ["autobrr", "autobrrctl"]`, "format = \"binary\"\nbins = [\"autobrr\", \"autobrrctl\"]"),
+			wantErr: "source.prebuilt format binary takes one bin, the file name the download gets",
+		},
+		{
+			name:    "format_binary_with_a_bin_in_a_directory",
+			edit:    replace("recipe.toml", `bins = ["autobrr", "autobrrctl"]`, "format = \"binary\"\nbins = [\"bin/autobrr\"]"),
+			wantErr: "source.prebuilt format binary takes one bin",
+		},
+		{
+			// A bare binary with no format in the recipe would fail to
+			// unpack at install.
+			name:    "lock_url_not_a_tar_gz",
+			edit:    replace("versions.lock", `https://example.com/autobrr_1.92.0_linux_arm64.tar.gz`, `https://example.com/arm64-autobrr`),
+			wantErr: "version 1.92.0: arm64 url 'https://example.com/arm64-autobrr' is not a .tar.gz or .tgz: set format = \"binary\" in source.prebuilt",
+		},
+		{
 			name:    "lock_variant_the_recipe_lacks",
 			edit:    replace("versions.lock", `arch   = "arm64"`, "arch     = \"arm64\"\nvariants = { libtorrent = \"2.1\" }"),
 			wantErr: "version 1.92.0: arm64 libtorrent=2.1 artifact: names variant 'libtorrent', which the recipe does not declare",
@@ -779,6 +803,18 @@ func TestParse_Accepts(t *testing.T) {
 			// check leaves them alone.
 			name: "version_that_is_more_than_numbers",
 			edit: replace("versions.lock", `version = "1.91.0"`, `version = "1.93.0-rc1"`),
+		},
+		{
+			name: "tgz",
+			edit: replace("versions.lock", `autobrr_1.92.0_linux_arm64.tar.gz`, `autobrr_1.92.0_linux_arm64.tgz`),
+		},
+		{
+			name: "tar_gz_with_a_query",
+			edit: replace("versions.lock", `autobrr_1.92.0_linux_arm64.tar.gz`, `autobrr_1.92.0_linux_arm64.tar.gz?raw=1`),
+		},
+		{
+			name: "format_tar_gz_named",
+			edit: replace("recipe.toml", `bins = ["autobrr", "autobrrctl"]`, "format = \"tar.gz\"\nbins = [\"autobrr\", \"autobrrctl\"]"),
 		},
 		{
 			name: "version_with_more_numbers",

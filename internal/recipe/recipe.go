@@ -117,8 +117,20 @@ type Source struct {
 	Prebuilt *Prebuilt `toml:"prebuilt"`
 }
 
+// Formats a prebuilt download comes in.
+const (
+	// FormatTarGz is a gzipped tar archive. It is the default.
+	FormatTarGz = "tar.gz"
+	// FormatBinary is a download that is the program itself, such as a
+	// static build.
+	FormatBinary = "binary"
+)
+
 // Prebuilt is a ready-made download per architecture, pinned in the lock file.
 type Prebuilt struct {
+	// Format is how every download in the lock holds the app. Parse fills in
+	// FormatTarGz when the recipe names none.
+	Format string `toml:"format"`
 	// Bins are the executables inside the download, as paths relative to its
 	// root. They are what {{bin}} holds.
 	Bins []string `toml:"bins"`
@@ -357,6 +369,17 @@ func (r *Recipe) validateSource() error {
 
 	if len(r.Source.Prebuilt.Bins) == 0 {
 		return errors.New("source.prebuilt lists no bins")
+	}
+
+	switch r.Source.Prebuilt.Format {
+	case FormatTarGz:
+	case FormatBinary:
+		// The download becomes the one bin, under the bin's name.
+		if bins := r.Source.Prebuilt.Bins; len(bins) != 1 || strings.Contains(bins[0], "/") {
+			return errors.New("source.prebuilt format binary takes one bin, the file name the download gets")
+		}
+	default:
+		return errors.New("source.prebuilt format '%s' is not tar.gz or binary", r.Source.Prebuilt.Format)
 	}
 
 	names := make(map[string]string, len(r.Source.Prebuilt.Bins))

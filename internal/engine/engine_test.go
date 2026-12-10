@@ -143,7 +143,8 @@ default = "2.1"
 default = "prebuilt"
 
 [source.prebuilt]
-bins = ["torrent"]
+format = "binary"
+bins   = ["torrent"]
 
 [[file]]
 path     = "{{config_dir}}/build.conf"

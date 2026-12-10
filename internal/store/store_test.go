@@ -109,6 +109,7 @@ func artifact(data []byte) Artifact {
 		Version: "1.92.0",
 		URL:     testURL,
 		SHA256:  sum(data),
+		Format:  FormatTarGz,
 		Bins:    []string{"autobrr", "autobrrctl"},
 	}
 }
@@ -253,12 +254,22 @@ func TestArtifact_ID(t *testing.T) {
 		Version: "1.92.0",
 		URL:     testURL,
 		SHA256:  "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420",
+		Format:  FormatTarGz,
 		Bins:    []string{"autobrr", "autobrrctl"},
 	}
 
 	// State files and `current` links hold this name, so how it is derived
 	// is a contract with every later bale and is pinned here.
 	assert.Equal(t, "1.92.0-9108f28d39fa", a.ID())
+
+	// The same bytes taken as the program itself are another directory.
+	single := a
+	single.Bins = []string{"autobrr"}
+
+	binary := single
+	binary.Format = FormatBinary
+	assert.Equal(t, "1.92.0-7215db39f7b4", binary.ID())
+	assert.NotEqual(t, single.ID(), binary.ID())
 
 	reordered := a
 	reordered.Bins = []string{"autobrrctl", "autobrr"}
@@ -346,6 +357,63 @@ func TestStore_Add(t *testing.T) {
 	assert.Equal(t, http.MethodGet, client.requests[0].Method)
 	assert.Equal(t, testURL, client.requests[0].URL.String())
 	assert.Equal(t, "bale/"+buildinfo.Version, client.requests[0].Header.Get("User-Agent"))
+}
+
+func TestStore_Add_Binary(t *testing.T) {
+	data := []byte("#!/bin/sh\necho qbittorrent\n")
+
+	f := host.NewFake()
+	client := &fakeHTTP{body: data}
+	s := NewStore(f, client, testDir, testCache)
+
+	a := Artifact{
+		App:     "qbittorrent",
+		Version: "5.3.1",
+		URL:     "https://example.com/release-5.3.1_v2.1.3/x86_64-qbittorrent-nox",
+		SHA256:  sum(data),
+		Format:  FormatBinary,
+		Bins:    []string{"qbittorrent-nox"},
+	}
+
+	got, err := s.Add(t.Context(), a)
+	require.NoError(t, err)
+	assert.Equal(t, testDir+"/qbittorrent/"+a.ID(), got)
+
+	// The download is the program, under the bin's name and executable.
+	assert.Equal(t, map[string]string{
+		"bin":                   "dir 0755",
+		"bin/qbittorrent-nox":   "link ../files/qbittorrent-nox",
+		"files":                 "dir 0755",
+		"files/qbittorrent-nox": "file 0755 #!/bin/sh\necho qbittorrent\n",
+	}, tree(t, f, got))
+
+	assert.Equal(t, []string{a.ID()}, names(t, f, testDir+"/qbittorrent"))
+	assert.Empty(t, names(t, f, testDownloads))
+
+	// A second Add finds it stored and downloads nothing.
+	_, err = s.Add(t.Context(), a)
+	require.NoError(t, err)
+	assert.Len(t, client.requests, 1)
+}
+
+// A binary that fails its checksum is never placed, as an archive is never
+// unpacked.
+func TestStore_Add_Binary_ChecksumMismatch(t *testing.T) {
+	f := host.NewFake()
+	s := NewStore(f, &fakeHTTP{body: []byte("tampered")}, testDir, testCache)
+
+	_, err := s.Add(t.Context(), Artifact{
+		App:     "qbittorrent",
+		Version: "5.3.1",
+		URL:     "https://example.com/x86_64-qbittorrent-nox",
+		SHA256:  sum([]byte("the real build")),
+		Format:  FormatBinary,
+		Bins:    []string{"qbittorrent-nox"},
+	})
+	require.ErrorIs(t, err, ErrChecksum)
+
+	_, err = f.Lstat(testDir + "/qbittorrent")
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestStore_Add_AlreadyStored(t *testing.T) {
@@ -944,8 +1012,11 @@ func TestStore_Add_InvalidArtifact(t *testing.T) {
 		{name: "version_dots", change: func(a *Artifact) { a.Version = ".." }, wantErr: "version '..'"},
 		{name: "sha256_uppercase", change: func(a *Artifact) { a.SHA256 = strings.ToUpper(a.SHA256) }, wantErr: "sha256 must be 64 lowercase hex characters"},
 		{name: "sha256_short", change: func(a *Artifact) { a.SHA256 = a.SHA256[:40] }, wantErr: "sha256 must be 64 lowercase hex characters"},
-		{name: "format_zip", change: func(a *Artifact) { a.URL = "https://example.com/autobrr.zip" }, wantErr: "is not a .tar.gz or .tgz"},
-		{name: "format_none", change: func(a *Artifact) { a.URL = "https://example.com/autobrr" }, wantErr: "is not a .tar.gz or .tgz"},
+		{name: "format_empty", change: func(a *Artifact) { a.Format = "" }, wantErr: "unknown format '': must be tar.gz or binary"},
+		{name: "format_zip", change: func(a *Artifact) { a.Format = "zip" }, wantErr: "unknown format 'zip'"},
+		{name: "binary_two_bins", change: func(a *Artifact) { a.Format = FormatBinary }, wantErr: "a binary download has one bin, the file name it gets: [autobrr autobrrctl]"},
+		{name: "binary_bin_in_a_directory", change: func(a *Artifact) { a.Format, a.Bins = FormatBinary, []string{"bin/autobrr"} }, wantErr: "a binary download has one bin"},
+		{name: "binary_no_bin", change: func(a *Artifact) { a.Format, a.Bins = FormatBinary, nil }, wantErr: "a binary download has one bin"},
 		{name: "bin_parent", change: func(a *Artifact) { a.Bins = []string{"../sh"} }, wantErr: "bin '../sh' must be a plain path"},
 		{name: "bin_absolute", change: func(a *Artifact) { a.Bins = []string{"/bin/sh"} }, wantErr: "bin '/bin/sh' must be a plain path"},
 		{name: "bin_unclean", change: func(a *Artifact) { a.Bins = []string{"./autobrr"} }, wantErr: "bin './autobrr' must be a plain path"},
@@ -972,13 +1043,16 @@ func TestStore_Add_InvalidArtifact(t *testing.T) {
 	}
 }
 
-func TestStore_Add_Formats(t *testing.T) {
+// The format comes from the recipe and not from the URL, so a download can
+// come from a URL that ends in anything.
+func TestStore_Add_URLSaysNothingOfTheFormat(t *testing.T) {
 	data := release(t)
 
-	// The format is read from the path, whatever follows it.
 	for _, rawURL := range []string{
 		"https://example.com/autobrr.tgz",
 		"https://example.com/autobrr.tar.gz?token=abc",
+		"https://example.com/download?id=1",
+		"https://example.com/autobrr.zip",
 	} {
 		a := artifact(data)
 		a.URL = rawURL
@@ -1011,6 +1085,7 @@ func TestStore_Add_Local(t *testing.T) {
 		Version: "1.0.0",
 		URL:     server.URL + "/hello_1.0.0_linux_x86_64.tar.gz",
 		SHA256:  sum(data),
+		Format:  FormatTarGz,
 		Bins:    []string{"tools/hello"},
 	}
 

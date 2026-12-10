@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -37,12 +38,15 @@ type artifactStore interface {
 // unit runs through the link, so moving the link is what changes the version.
 type Artifact struct {
 	// Link is the instance's `current` symlink.
-	Link    string   `json:"-"`
-	App     string   `json:"app"`
-	Version string   `json:"version"`
-	URL     string   `json:"url"`
-	SHA256  string   `json:"sha256"`
-	Bins    []string `json:"bins"`
+	Link    string `json:"-"`
+	App     string `json:"app"`
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA256  string `json:"sha256"`
+	// Format is how the download holds the app. State from before formats
+	// existed has none, and that download was a tar.gz.
+	Format store.Format `json:"format"`
+	Bins   []string     `json:"bins"`
 	// Dir is the artifact's directory in the store. State keeps it so that
 	// what an instance uses can be told without its recipe.
 	Dir string `json:"dir"`
@@ -58,6 +62,7 @@ func NewArtifact(files artifactFiles, artifacts artifactStore, link string, a st
 		Version: a.Version,
 		URL:     a.URL,
 		SHA256:  a.SHA256,
+		Format:  a.Format,
 		Bins:    a.Bins,
 		Dir:     artifacts.Dir(a),
 		files:   files,
@@ -72,6 +77,8 @@ func LoadArtifact(files artifactFiles, artifacts artifactStore, id string, attrs
 	if err := json.Unmarshal(attrs, a); err != nil {
 		return nil, errors.Wrap(err, "could not read artifact from state: %s", id)
 	}
+
+	a.Format = cmp.Or(a.Format, store.FormatTarGz)
 
 	return a, nil
 }
@@ -134,6 +141,7 @@ func (a *Artifact) Apply(ctx context.Context) error {
 		Version: a.Version,
 		URL:     a.URL,
 		SHA256:  a.SHA256,
+		Format:  a.Format,
 		Bins:    a.Bins,
 	})
 	if err != nil {

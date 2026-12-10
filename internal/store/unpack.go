@@ -41,7 +41,13 @@ func (s *Store) unpack(ctx context.Context, a Artifact, archive, dir string) (er
 		return errors.Wrap(err, "could not unpack: %s", a.URL)
 	}
 
-	if err = s.extract(ctx, a, archive, filepath.Join(partial, filesDir)); err != nil {
+	if a.Format == FormatBinary {
+		err = s.place(archive, filepath.Join(partial, filesDir, a.Bins[0]))
+	} else {
+		err = s.extract(ctx, a, archive, filepath.Join(partial, filesDir))
+	}
+
+	if err != nil {
 		return errors.Wrap(err, "could not unpack: %s", a.URL)
 	}
 
@@ -55,6 +61,22 @@ func (s *Store) unpack(ctx context.Context, a Artifact, archive, dir string) (er
 
 	if err = s.files.Rename(partial, dir); err != nil {
 		return errors.Wrap(err, "could not unpack: %s", a.URL)
+	}
+
+	return nil
+}
+
+// place copies a download that is the program itself to name.
+func (s *Store) place(download, name string) error {
+	file, err := s.files.Open(download)
+	if err != nil {
+		return errors.Wrap(err, "could not read download")
+	}
+
+	defer file.Close()
+
+	if err := s.files.CreateFile(name, file, execMode); err != nil {
+		return errors.Wrap(err, "could not write %s", filepath.Base(name))
 	}
 
 	return nil

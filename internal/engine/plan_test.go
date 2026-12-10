@@ -82,7 +82,7 @@ func TestPlan_NewInstance(t *testing.T) {
 	artifact, ok := plan.Steps[0].resource.(*resource.Artifact)
 	require.True(t, ok)
 	assert.Equal(t, "https://example.com/demo_2.0.0_linux_x86_64.tar.gz", artifact.URL)
-	assert.Equal(t, testStoreDir+"/demo/"+store.Artifact{Version: "2.0.0", SHA256: testSHA256, Bins: []string{"demo"}}.ID(), artifact.Dir)
+	assert.Equal(t, testStoreDir+"/demo/"+store.Artifact{Version: "2.0.0", SHA256: testSHA256, Format: store.FormatTarGz, Bins: []string{"demo"}}.ID(), artifact.Dir)
 
 	owner := resource.Owner{UID: 1000, GID: 1000}
 

@@ -187,6 +187,7 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 			Version: i.version,
 			URL:     i.artifact.URL,
 			SHA256:  i.artifact.SHA256,
+			Format:  i.format,
 			Bins:    i.bins,
 		}),
 	}

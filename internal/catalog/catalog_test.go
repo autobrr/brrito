@@ -208,3 +208,49 @@ func TestNewCatalog(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalog_Qbittorrent(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("qbittorrent")
+	require.NoError(t, err)
+
+	// userdocs ships the program itself, with no archive around it.
+	assert.Equal(t, recipe.FormatBinary, r.Source.Prebuilt.Format)
+
+	// Every version has a build of every libtorrent line on both arches,
+	// so two instances can run side by side on any pair of them.
+	for _, version := range r.Lock.Versions {
+		for _, line := range r.Variants["libtorrent"].Values {
+			for _, arch := range []string{"amd64", "arm64"} {
+				_, ok := version.Artifact(arch, map[string]string{"libtorrent": line})
+				assert.True(t, ok, "%s has no %s build on libtorrent %s", version.Version, arch, line)
+			}
+		}
+	}
+
+	values := map[string]string{
+		recipe.VarBin:       "/var/lib/bale/instances/ze0s/qbittorrent/current/bin",
+		recipe.VarConfigDir: "/home/ze0s/.config/qbittorrent",
+		"inputs.host":       "127.0.0.1",
+		"inputs.webui_port": "8080",
+		"inputs.peer_port":  "10000",
+	}
+
+	// Both ports reach qBittorrent through the service, which bale rewrites
+	// on every apply.
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/qbittorrent/current/bin/qbittorrent-nox --profile=/home/ze0s/.config/qbittorrent "+
+		"--webui-port=8080 --torrenting-port=10000 --confirm-legal-notice", exec)
+
+	// With --profile, qBittorrent reads its config from below the profile.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, "{{config_dir}}/qBittorrent/config/qBittorrent.conf", r.Files[0].Path)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+
+	config, err := recipe.Render(r.Templates[r.Files[0].Template], values)
+	require.NoError(t, err)
+	assert.Equal(t, "[WebUI]\nAddress=127.0.0.1\n", config)
+}
