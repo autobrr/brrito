@@ -26,7 +26,7 @@ import (
 // resource kind, so it lists what they all need next to the engine's own
 // four calls.
 //
-//nolint:interfacebloat // It is the sum of what four resource kinds call.
+//nolint:interfacebloat // It is the sum of what five resource kinds call.
 type machine interface {
 	LookupUser(name string) (host.User, error)
 	PortFree(ctx context.Context, port int) (bool, error)
@@ -55,6 +55,11 @@ type machine interface {
 	StopUnit(ctx context.Context, name string) error
 	RestartUnit(ctx context.Context, name string) error
 	ResetFailedUnit(ctx context.Context, name string) error
+
+	Packages(ctx context.Context, names []string) ([]host.Package, error)
+	UpdatePackageLists(ctx context.Context) error
+	InstallPackages(ctx context.Context, names []string) error
+	MarkPackagesAuto(ctx context.Context, names []string) error
 }
 
 type recipeFinder interface {

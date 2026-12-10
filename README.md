@@ -57,7 +57,9 @@ sudo bale secret qbittorrent
 sudo bale install qbittorrent --secret-file webui_password=/root/qbittorrent-password
 ```
 
-An install that fails puts back everything it changed. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
+Some apps need packages from the distro's repos, such as a library. bale installs the missing ones with apt and never removes a package. Once no app needs a package bale installed, bale marks it as installed automatically, and `apt autoremove` takes it when nothing else depends on it. A package someone installed by hand before bale stays as it was.
+
+An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ## Building
 

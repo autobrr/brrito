@@ -223,8 +223,9 @@ func (e *Engine) cutOff(key state.Key) (bool, error) {
 }
 
 // desired builds the resources the instance needs, in the order they have to
-// exist: its secrets, the program, then where it keeps its data, then its
-// config, and last the unit that starts it.
+// exist: its secrets, the apt packages the app needs, the program, then
+// where it keeps its data, then its config, and last the unit that starts
+// it.
 func (e *Engine) desired(i *instance) ([]managed, error) {
 	var desired []managed
 
@@ -238,6 +239,13 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 
 		desired = append(desired, r)
 	}
+
+	packages, err := e.packages(i)
+	if err != nil {
+		return nil, err
+	}
+
+	desired = append(desired, packages...)
 
 	desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
 
@@ -350,7 +358,10 @@ func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) 
 		return nil, nil
 	}
 
-	var steps []Step
+	var (
+		steps     []Step
+		resources []managed
+	)
 
 	for _, recorded := range slices.Backward(i.recorded.Resources) {
 		if _, ok := wanted[recorded.Kind+" "+recorded.ID]; ok {
@@ -362,12 +373,17 @@ func (e *Engine) stale(i *instance, wanted map[string]struct{}) ([]Step, error) 
 			return nil, err
 		}
 
+		resources = append(resources, r)
 		steps = append(steps, Step{
 			Action:   dropAction(r, false),
 			Kind:     recorded.Kind,
 			ID:       recorded.ID,
 			resource: r,
 		})
+	}
+
+	if err := e.sharePackages(i.key, resources); err != nil {
+		return nil, err
 	}
 
 	return steps, nil
@@ -398,6 +414,8 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 		r, err = resource.LoadFile(e.host, recorded.ID, recorded.Attrs)
 	case resource.KindUnit:
 		r, err = resource.LoadUnit(e.host, e.host, recorded.ID, recorded.Attrs)
+	case resource.KindPackage:
+		r, err = resource.LoadPackage(e.host, recorded.ID, recorded.Attrs)
 	default:
 		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
 	}

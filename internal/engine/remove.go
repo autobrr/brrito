@@ -24,6 +24,17 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 		return errors.Wrap(err, "could not remove instance: %s", key)
 	}
 
+	// Which packages other instances need is read before anything goes, so
+	// a remove that cannot read it leaves the app as it was. An instance with
+	// no package reads none of them.
+	var others map[string]bool
+
+	if recordsPackage(instance.Resources) {
+		if others, err = e.otherPackages(key); err != nil {
+			return errors.Wrap(err, "could not remove instance: %s", key)
+		}
+	}
+
 	// The last resource created goes first, so the app stops before what it
 	// runs on is taken away.
 	for len(instance.Resources) > 0 {
@@ -34,11 +45,18 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 			return err
 		}
 
+		// A package another instance needs stays as it is.
+		share(r, others)
+
 		action := dropAction(r, purge)
 
 		e.listener(Event{Type: EventStep, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
 
 		if err := r.Delete(ctx, purge); err != nil {
+			return errors.Wrap(err, "could not remove instance: %s", key)
+		}
+
+		if err := e.handOver(key, r); err != nil {
 			return errors.Wrap(err, "could not remove instance: %s", key)
 		}
 
