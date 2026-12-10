@@ -84,6 +84,11 @@ func TestLocal_UnitState_NotFound(t *testing.T) {
 		t.Skipf("systemd does not answer here: %v", err)
 	}
 
+	// An enable or disable anywhere on the machine, with no reload after it,
+	// makes systemd say NeedDaemonReload=yes for every unit, a missing one
+	// included. That is the machine's state and not the unit's, so the test
+	// leaves it out.
+	state.NeedsReload = false
 	assert.Equal(t, UnitState{Active: UnitInactive}, state)
 }
 
