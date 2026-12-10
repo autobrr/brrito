@@ -331,15 +331,37 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 }
 
 // noBuild is the error for a version the lock lists with no build for the
-// machine and the variants. A variant switch keeps the version, so the error
-// names the newest version that has the build.
+// machine and the variants. A request that changes one of the two keeps the
+// other, so the error names a way out on each side: the builds the version
+// has, and the newest version that has the variants.
 func (e *Engine) noBuild(i *instance) error {
-	newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
-	if !ok {
+	var hints []string
+
+	version, _ := i.recipe.Lock.Find(i.version)
+
+	var built []string
+
+	for _, artifact := range version.Prebuilt {
+		if artifact.Arch == e.arch {
+			built = append(built, recipe.FormatVariants(artifact.Variants))
+		}
+	}
+
+	// The version has builds for the machine only when the variants are
+	// what it lacks, so none of them is empty.
+	if len(built) > 0 {
+		hints = append(hints, "version "+i.version+" has "+strings.Join(built, " or "))
+	}
+
+	if newest, ok := i.recipe.Lock.Newest(e.arch, i.variants); ok {
+		hints = append(hints, "the newest version"+cmp.Or(withVariants(i.variants), " with one")+" is "+newest.Version)
+	}
+
+	if len(hints) == 0 {
 		return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
 	}
 
-	return errors.New("recipe %s has no %s build of version %s%s: the newest version with one is %s", i.recipe.Name, e.arch, i.version, withVariants(i.variants), newest.Version)
+	return errors.New("recipe %s has no %s build of version %s%s: %s", i.recipe.Name, e.arch, i.version, withVariants(i.variants), strings.Join(hints, ", and "))
 }
 
 // resolveRunning takes the build of the version an instance runs from state,

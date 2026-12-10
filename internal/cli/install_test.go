@@ -300,3 +300,13 @@ func TestCommands_NotInstalled(t *testing.T) {
 		})
 	}
 }
+
+// The closing line names the build: the version and the variants.
+func TestInstall_Variants(t *testing.T) {
+	a, _ := newTestApp(t)
+
+	out := lines(mustRun(t, a, "install", "torrent", "--owner=ze0s", "--set=libtorrent=1.2"))
+	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is installed", out[len(out)-1])
+
+	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is up to date\n", mustRun(t, a, "install", "torrent", "--owner=ze0s"))
+}

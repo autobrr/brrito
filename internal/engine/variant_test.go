@@ -114,8 +114,10 @@ func TestInstall_Variants_Recorded(t *testing.T) {
 	assert.Equal(t, map[string]string{"libtorrent": "2.1"}, recorded.Variants)
 }
 
-// A variant switch keeps the version. When that version has no build of the
-// variant, the error names one that has.
+// A variant switch keeps the version, and a version switch keeps the
+// variants. When the version has no build of the variants, the error names
+// what the version has and the newest version with the variants, a way out
+// on each side.
 func TestPlan_Variants_SwitchWithoutBuild(t *testing.T) {
 	e, _, _ := newEngine(t)
 
@@ -124,11 +126,19 @@ func TestPlan_Variants_SwitchWithoutBuild(t *testing.T) {
 	require.Equal(t, "5.3.1", plan.Instance.Version)
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}})
-	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: the newest version with one is 5.3.0")
+	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
 
-	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.0", Set: map[string]string{"libtorrent": "1.2"}})
+	_, err = e.Install(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.0", Set: map[string]string{"libtorrent": "1.2"}})
 	require.NoError(t, err)
-	assert.Equal(t, "https://example.com/5.3.0_v1.2/torrent", plannedArtifact(t, plan).URL)
+
+	// The newest version with the variants is the one the instance runs, and
+	// the way to the version asked for is another variant.
+	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1"})
+	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
+
+	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"libtorrent": "2.1"}})
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/5.3.1_v2.1/torrent", plannedArtifact(t, plan).URL)
 }
 
 func TestVariantChanges(t *testing.T) {
@@ -328,13 +338,20 @@ func TestPlan_Variants_Errors(t *testing.T) {
 		{
 			name:    "no_build_of_the_version_for_the_variant",
 			request: Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"libtorrent": "1.2"}},
-			wantErr: "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: the newest version with one is 5.3.0",
+			wantErr: "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0",
 		},
 		{
 			name:    "no_build_of_the_version_for_the_arch",
 			arch:    "arm64",
 			request: Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1"},
 			wantErr: "recipe torrent has no arm64 build of version 5.3.1 with libtorrent=2.1",
+		},
+		{
+			// A version with no build for the machine names no builds it has.
+			name:    "no_build_of_the_version_for_the_arch_without_variants",
+			arch:    "arm64",
+			request: Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"},
+			wantErr: "recipe demo has no arm64 build of version 1.0.0: the newest version with one is 2.0.0",
 		},
 		{
 			name:    "no_build_for_the_arch",
