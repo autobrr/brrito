@@ -32,6 +32,8 @@ type UnitState struct {
 	Active string
 	// NeedsReload says the unit's files changed since systemd read them. Until
 	// a reload, a start runs what systemd read and not what the files say.
+	// systemd also says so for every unit, a missing one included, after an
+	// enable or disable anywhere on the machine that ran with no reload.
 	NeedsReload bool
 	// InvocationID names one run of the unit. Every start gets a new one, a
 	// restart systemd makes on its own included. A unit that failed keeps the
