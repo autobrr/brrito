@@ -605,10 +605,42 @@ func TestInstall_HealthWait(t *testing.T) {
 				return 200, nil
 			})
 
-			_, err := e.Install(t.Context(), demoRequest)
-			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: unit bale-demo.service is activating")
+			start := time.Now()
 
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service started it 4 times")
+
+			// It gave up at the check after the third restart, and not at
+			// the deadline.
+			assert.Equal(t, 33*defaultHealthInterval, time.Since(start))
 			assertNotInstalled(t, f, repo)
+		})
+	})
+
+	t.Run("up_after_two_restarts", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// The app ends twice before it stays up, and the unit starts it
+			// again each time. Three starts are not enough to give up.
+			restarts := 0
+
+			f.OnHTTP(func(string) (int, error) {
+				if restarts < 2 {
+					restarts++
+					f.SetUnitActive(demoUnit, host.UnitActive)
+
+					return 0, syscall.ECONNREFUSED
+				}
+
+				return 200, nil
+			})
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.NoError(t, err)
+
+			assert.Equal(t, 2, restarts)
 		})
 	})
 
@@ -626,8 +658,13 @@ func TestInstall_HealthWait(t *testing.T) {
 				return 200, nil
 			})
 
+			start := time.Now()
+
 			_, err := e.Install(t.Context(), demoRequest)
-			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: unit bale-demo.service restarted between two checks")
+			require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service started it 4 times")
+
+			// Each check found another run, and the fourth ended the wait.
+			assert.Equal(t, 3*defaultHealthInterval, time.Since(start))
 
 			assertNotInstalled(t, f, repo)
 		})
@@ -685,9 +722,19 @@ func TestInstall_HealthWait(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					e, f, repo := newEngine(t)
 
-					// The program exits, and the unit won't start it again.
+					// The app ends twice and the unit starts it again. Then
+					// something stops the unit, or systemd gives up on
+					// starting the program. A unit at rest has no run, and
+					// that is not a fourth start.
+					checks := 0
+
 					f.OnHTTP(func(string) (int, error) {
-						f.SetUnitActive(demoUnit, active)
+						checks++
+						if checks < 3 {
+							f.SetUnitActive(demoUnit, host.UnitActive)
+						} else {
+							f.SetUnitActive(demoUnit, active)
+						}
 
 						return 0, syscall.ECONNREFUSED
 					})
@@ -697,8 +744,9 @@ func TestInstall_HealthWait(t *testing.T) {
 					_, err := e.Install(t.Context(), demoRequest)
 					require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service is "+active)
 
-					// It gave up at the next check, and not at the deadline.
-					assert.Equal(t, e.healthInterval, time.Since(start))
+					// It gave up at the check after the stop, and not at the
+					// deadline.
+					assert.Equal(t, 3*e.healthInterval, time.Since(start))
 
 					// The undo takes the unit away, failed or not.
 					assertNotInstalled(t, f, repo)

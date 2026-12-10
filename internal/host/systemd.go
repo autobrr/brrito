@@ -14,7 +14,7 @@ const (
 	UnitInactive = "inactive"
 	UnitFailed   = "failed"
 	// UnitActivating is a unit on its way up, which is also where one waits
-	// to be started again after its program crashed.
+	// to be started again after its program ended.
 	UnitActivating = "activating"
 )
 

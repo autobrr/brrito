@@ -354,7 +354,8 @@ func TestFake_Units_CrashLoop(t *testing.T) {
 	require.NoError(t, f.StopUnit(ctx, testUnit))
 	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
 
-	// A program that exits cleanly leaves the unit at rest.
+	// A program that exits cleanly, under a unit that starts it again only
+	// after a crash, leaves the unit at rest.
 	f.SetUnitActive(testUnit, UnitActive)
 	assert.Equal(t, run(3), fakeUnitState(t, f).InvocationID)
 

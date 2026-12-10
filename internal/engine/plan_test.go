@@ -135,7 +135,7 @@ User=ze0s
 Environment="DEMO_BANNER=say \"hi\" to C:\\demo, 100%% of the time"
 Environment="DEMO_HOST=127.0.0.1"
 ExecStart=/var/lib/bale/instances/ze0s/demo/current/bin/demo --config=/home/ze0s/.config/demo --port=7474
-Restart=on-failure
+Restart=always
 RestartSec=5
 
 [Install]
