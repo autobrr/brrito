@@ -20,9 +20,10 @@ default     = 8989
 description = "Key of Sonarr's API, of 20 characters or more"
 
 # Sonarr comes with its .NET runtime, which loads ICU and OpenSSL from the
-# system, and Sonarr loads SQLite from there. Sonarr does not come up without
-# any of them. It looks series up over TLS. ICU and OpenSSL carry their version
-# in their name.
+# system, and does not start without them. Sonarr 5 comes with SQLite too.
+# Sonarr 4, which the lock still pins, loads it from the system, and does not
+# come up without it. Sonarr looks series up over TLS. ICU and OpenSSL carry
+# their version in their name.
 [apt]
 packages = ["ca-certificates", "libsqlite3-0"]
 

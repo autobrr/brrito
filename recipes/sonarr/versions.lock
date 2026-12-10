@@ -1,6 +1,19 @@
 schema = 1
 
 [[version]]
+version = "5.0.0.3119"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/Sonarr/Sonarr/releases/download/v5.0.0.3119/Sonarr.develop.5.0.0.3119.linux-x64.tar.gz"
+sha256 = "c63c8e96cb7ac10291e9e011bdf64b94783fb1c5bcb6398804621fc56858c9b4"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/Sonarr/Sonarr/releases/download/v5.0.0.3119/Sonarr.develop.5.0.0.3119.linux-arm64.tar.gz"
+sha256 = "cdf5cdf8afdf9105bd5d11fba846164cc27b26743a0dc2b16f2ae41e404eba10"
+
+[[version]]
 version = "4.0.20.3014"
 
 [[version.prebuilt]]

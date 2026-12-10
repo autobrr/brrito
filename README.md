@@ -46,6 +46,8 @@ sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set li
 
 Only bale changes an app's version. Sonarr's web UI offers no updates, and its updater cannot write to where bale keeps the program.
 
+Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks version 4. Version 5 migrates Sonarr's database at its first start, and version 4 fails on the database after, so an instance on 5 can't go back to 4.
+
 `--url` installs a build of your own in place of the one the recipe pins, from an https URL or an absolute path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
 
 ```sh

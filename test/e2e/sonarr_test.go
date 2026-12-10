@@ -12,6 +12,7 @@ import (
 
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/recipes"
 
 	"github.com/stretchr/testify/assert"
@@ -60,9 +61,8 @@ func apiKey(t *testing.T, instance *incus.Instance, name string) string {
 	return strings.TrimSpace(out)
 }
 
-// sonarrPackages returns the apt packages the shipped recipe names for the
-// instance's release.
-func sonarrPackages(t *testing.T, instance *incus.Instance) []string {
+// shippedSonarr returns the Sonarr recipe bale ships.
+func shippedSonarr(t *testing.T) *recipe.Recipe {
 	t.Helper()
 
 	shipped, err := catalog.NewCatalog(recipes.FS)
@@ -71,7 +71,15 @@ func sonarrPackages(t *testing.T, instance *incus.Instance) []string {
 	r, err := shipped.FindByName("sonarr")
 	require.NoError(t, err)
 
-	names, err := r.Apt.For(sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`))
+	return r
+}
+
+// sonarrPackages returns the apt packages the shipped recipe names for the
+// instance's release.
+func sonarrPackages(t *testing.T, instance *incus.Instance) []string {
+	t.Helper()
+
+	names, err := shippedSonarr(t).Apt.For(sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`))
 	require.NoError(t, err)
 
 	return names
@@ -107,7 +115,8 @@ done
 }
 
 // TestSonarr installs Sonarr with the apt packages it needs, checks what it
-// takes from bale, restarts it from its own web UI, and removes it.
+// takes from bale, restarts it and shuts it down from its own web UI, and
+// removes it.
 func TestSonarr(t *testing.T) {
 	instance := launch(t)
 	online(t, instance)
@@ -152,7 +161,9 @@ func TestSonarr(t *testing.T) {
 			Version string `json:"version"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &system))
-		assert.Equal(t, "4.0.20.3014", system.Version)
+
+		// With no --version, an install gets the first version of the lock.
+		assert.Equal(t, shippedSonarr(t).Lock.Versions[0].Version, system.Version)
 
 		code, _ = sonarrAPI(t, instance, "GET", sonarrPort, "/api/v3/system/status", key[1:])
 		assert.Equal(t, 401, code)
@@ -202,11 +213,39 @@ exit 1
 	})
 
 	step(t, "restart_from_the_web_ui", func(t *testing.T) {
-		// Sonarr restarts by starting a copy of itself and exiting 0. systemd
-		// stops the copy with the rest of the unit, and starts the app again.
-		run := sh(t, instance, "systemctl show "+sonarrUnit+" --property=InvocationID --value")
+		// Sonarr 5 restarts inside its own process. Sonarr 4 starts a copy of
+		// itself and exits 0, and the unit starts it again. Either way it
+		// listens again, and says so, under the same unit.
+		started := `journalctl --unit=` + sonarrUnit + ` --output=cat | grep --count 'Now listening on'`
+		before := sh(t, instance, started)
 
 		code, body := sonarrAPI(t, instance, "POST", sonarrPort, "/api/v3/system/restart", apiKey(t, instance, "sonarr"))
+		require.Equal(t, 200, code, body)
+
+		sh(t, instance, `
+for _ in $(seq 120); do
+	if [ "$(`+started+`)" -gt `+before+` ] && (exec 3<>/dev/tcp/127.0.0.1/`+sonarrPort+`) 2>/dev/null; then
+		exit 0
+	fi
+	sleep 0.5
+done
+
+echo "Sonarr did not come back after its restart" >&2
+systemctl status `+sonarrUnit+` --no-pager >&2
+exit 1
+`)
+
+		assertUp(t, instance, "sonarr")
+		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact Sonarr"))
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "shutdown_from_the_web_ui", func(t *testing.T) {
+		// Sonarr exits 0, and the unit starts it again. Only systemctl stop
+		// or bale stops an app.
+		run := sh(t, instance, "systemctl show "+sonarrUnit+" --property=InvocationID --value")
+
+		code, body := sonarrAPI(t, instance, "POST", sonarrPort, "/api/v3/system/shutdown", apiKey(t, instance, "sonarr"))
 		require.Equal(t, 200, code, body)
 
 		sh(t, instance, `
@@ -218,7 +257,7 @@ for _ in $(seq 120); do
 	sleep 0.5
 done
 
-echo "Sonarr did not come back after its restart" >&2
+echo "Sonarr did not come back after its shutdown" >&2
 systemctl status `+sonarrUnit+` --no-pager >&2
 exit 1
 `)
