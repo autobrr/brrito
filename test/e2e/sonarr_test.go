@@ -154,10 +154,22 @@ func TestSonarr(t *testing.T) {
 		assert.NotContains(t, out, password)
 
 		// The web UI's first user is the owner, with the password bale made.
-		// Sonarr takes both out of config.xml at its first start.
+		// Sonarr makes the user from config.xml once it has started, which
+		// can be seconds after it answers, and then takes both out of the
+		// file.
+		sh(t, instance, `
+for _ in $(seq 240); do
+	grep --quiet --extended-regexp '<(Username|Password)>' `+sonarrConfig+`/config.xml || exit 0
+	sleep 0.5
+done
+
+echo "Sonarr left the user in config.xml" >&2
+journalctl --unit=`+sonarrUnit+` --output=cat | grep --extended-regexp 'Application started|initial user|no user existed' >&2
+exit 1
+`)
+
 		assert.Equal(t, "/", sonarrLogin(t, instance, sonarrPort, owner, password))
 		assert.Contains(t, sonarrLogin(t, instance, sonarrPort, owner, password[1:]), "loginFailed=true")
-		sh(t, instance, "! grep --quiet --extended-regexp '<(Username|Password)>' "+sonarrConfig+"/config.xml")
 
 		// Every package the release needs is there, and installed by name.
 		for name, mark := range aptMarks(t, instance, packages) {
