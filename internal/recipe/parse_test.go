@@ -854,13 +854,18 @@ func TestParse_Accepts(t *testing.T) {
 			name: "version_with_more_numbers",
 			edit: replace("versions.lock", `version = "1.91.0"`, `version = "1.91.0.1"`),
 		},
+		{
+			// Each holds a plain value only.
+			name: "plain_values_outside_quotes",
+			edit: replace("templates/config.toml", "port = {{inputs.port}}", "port = {{inputs.port}}\nversion = {{version}}\ninstance = {{instance}}"),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			files := newTestFS()
-			before := files["recipe.toml"] + files["versions.lock"]
+			before := files["recipe.toml"] + files["versions.lock"] + files["templates/config.toml"]
 			tt.edit(files)
-			require.NotEqual(t, before, files["recipe.toml"]+files["versions.lock"], "the test recipe changed and this case no longer edits it")
+			require.NotEqual(t, before, files["recipe.toml"]+files["versions.lock"]+files["templates/config.toml"], "the test recipe changed and this case no longer edits it")
 
 			_, err := Parse(toFS(files))
 			assert.NoError(t, err)

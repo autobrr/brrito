@@ -478,16 +478,11 @@ func (r *Recipe) validateFiles() error {
 
 // plain reports whether a variable only ever holds a value that needs no
 // escape: a port, a variant value, the version or the instance's name. Each
-// is held to a pattern of letters, digits and a few marks.
+// is held to a pattern of letters, digits and a few marks. validateText has
+// refused a variant the recipe does not declare.
 func (r *Recipe) plain(name string) bool {
-	if name == VarVersion || name == VarInstance {
+	if name == VarVersion || name == VarInstance || strings.HasPrefix(name, prefixVariant) {
 		return true
-	}
-
-	if variant, ok := strings.CutPrefix(name, prefixVariant); ok {
-		_, known := r.Variants[variant]
-
-		return known
 	}
 
 	if input, ok := strings.CutPrefix(name, prefixInput); ok {

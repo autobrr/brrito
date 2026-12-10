@@ -43,7 +43,7 @@ func formatOf(filePath string) FileFormat {
 	return formatByExtension[path.Ext(filePath)]
 }
 
-// position is where a placeholder stands in a line of a template.
+// position is where a placeholder stands in a template.
 type position int
 
 const (
@@ -54,12 +54,20 @@ const (
 	positionQuoted
 	// positionComment is inside a comment, which the app does not read.
 	positionComment
+	// positionEscape is right after a backslash whose escape is not over,
+	// so it would take in the start of the value. No value can go there.
+	positionEscape
 )
 
 // rxpPlain matches a value that means nothing special to any format, so it
 // can stand outside quotes: a port, a variant value, a version, an
 // instance's name. It takes every character the store allows in a version.
 var rxpPlain = regexp.MustCompile(`^[A-Za-z0-9._+~-]*$`)
+
+const (
+	hexDigits = "0123456789abcdefABCDEF"
+	octDigits = "01234567"
+)
 
 // CheckValue refuses a value that no config file can hold as it is: one
 // with a control character, such as a line break or an escape, or one that
@@ -78,124 +86,285 @@ func CheckValue(value string) error {
 	return nil
 }
 
-// position returns where a placeholder stands, from the template's text up
-// to the placeholder. XML has no position that changes the escaping, since
-// one escape serves text and attributes alike.
-func (f FileFormat) position(before string) position {
+// position returns where a placeholder stands, from the file's text up to
+// it. Both scans read from the start, since a string can span lines in each
+// format. For QSettings it also reports whether a value there starts an
+// element of the key's value, where QSettings reads a leading @ as a type.
+// XML has no position that changes the escaping, since one escape serves
+// text and attributes alike.
+func (f FileFormat) position(before string) (position, bool) {
 	switch f {
 	case FileFormatTOML:
-		return tomlPosition(before)
+		var s tomlScan
+		for i := 0; i < len(before); i++ {
+			i += s.step(before[i:])
+		}
+
+		return s.position(), false
 	case FileFormatQtINI:
-		return qtINIPosition(lastLine(before))
+		s := qtINIScan{start: true}
+		for i := 0; i < len(before); i++ {
+			i += s.step(before[i:])
+		}
+
+		at := s.position()
+
+		return at, at == positionQuoted && s.empty
 	case FileFormatXML:
 	}
 
-	return positionQuoted
+	return positionQuoted, false
 }
 
-// lastLine returns the text after the last line break.
-func lastLine(text string) string {
-	return text[strings.LastIndexByte(text, '\n')+1:]
+// tomlScan follows a TOML parser through a file. A literal string, in single
+// quotes, can't escape anything, so it counts as bare. A basic string, in
+// double quotes, escapes the same on one line or several.
+type tomlScan struct {
+	// quote is the quote of the string the scan is in, and "" outside one.
+	quote   string
+	comment bool
+	escape  bool
 }
 
-// tomlPosition reads a TOML template from its start up to a placeholder. A
-// string can span lines, so the scan can't start at the placeholder's line.
-// A literal string, in single quotes, can't escape anything, so it counts as
-// bare. A basic string, in double quotes, escapes the same on one line or
-// several.
-func tomlPosition(before string) position {
-	// delimiter is the quote of the string the scan is in, and "" outside
-	// one.
-	var delimiter string
+// step reads the byte at the start of rest, and returns how many bytes after
+// it it read too.
+func (s *tomlScan) step(rest string) int {
+	c := rest[0]
 
-	for i := 0; i < len(before); i++ {
-		rest := before[i:]
+	switch {
+	case s.comment:
+		s.comment = c != '\n'
+	case s.quote == "":
+		return s.open(rest)
+	case s.quote[0] == '"' && c == '\\':
+		n := tomlEscapeLen(rest[1:], len(s.quote) == 3)
+		if n < 0 {
+			s.escape = true
 
-		switch {
-		case delimiter == "":
-			var skip int
-
-			delimiter, skip = tomlOpen(rest)
-			if skip < 0 {
-				return positionComment
-			}
-
-			i += skip
-		case delimiter[0] == '"' && rest[0] == '\\':
-			i++
-		case strings.HasPrefix(rest, delimiter):
-			i += len(delimiter) - 1
-			delimiter = ""
-		case rest[0] == '\n' && len(delimiter) == 1:
-			// A string on one line ends with it, whatever TOML makes of
-			// what is left.
-			delimiter = ""
+			return len(rest) - 1
 		}
+
+		return n
+	case strings.HasPrefix(rest, s.quote):
+		n := tomlCloseLen(rest, s.quote)
+		s.quote = ""
+
+		return n - 1
+	case c == '\n' && len(s.quote) == 1:
+		// A string on one line ends with it, whatever TOML makes of what
+		// is left.
+		s.quote = ""
 	}
 
-	if delimiter == `"` || delimiter == `"""` {
-		return positionQuoted
-	}
-
-	return positionBare
+	return 0
 }
 
-// tomlOpen reads TOML outside a string, at the start of rest. It returns the
-// quote of a string that opens there, and how many more bytes the scan skips:
-// the rest of a quote, or a comment up to its line break. A comment that runs
-// to the end of rest gives -1.
-func tomlOpen(rest string) (string, int) {
+// open reads a byte outside strings and comments.
+func (s *tomlScan) open(rest string) int {
 	switch {
 	case strings.HasPrefix(rest, `"""`) || strings.HasPrefix(rest, "'''"):
-		return rest[:3], 2
+		s.quote = rest[:3]
+
+		return 2
 	case rest[0] == '"' || rest[0] == '\'':
-		return rest[:1], 0
+		s.quote = rest[:1]
 	case rest[0] == '#':
-		return "", strings.IndexByte(rest, '\n')
+		s.comment = true
 	}
 
-	return "", 0
+	return 0
 }
 
-// qtINIPosition reads a QSettings line up to a placeholder. QSettings takes a
-// line that starts with ; as a comment, and the first = as the end of the
-// key.
-func qtINIPosition(before string) position {
-	if strings.HasPrefix(strings.TrimLeft(before, " \t"), ";") {
+func (s *tomlScan) position() position {
+	switch {
+	case s.comment:
 		return positionComment
-	}
-
-	// A placeholder in a key or a section name is bare.
-	_, value, ok := strings.Cut(before, "=")
-	if !ok {
-		return positionBare
-	}
-
-	quoted := false
-
-	for i := 0; i < len(value); i++ {
-		switch {
-		case quoted && value[i] == '\\':
-			i++
-		case value[i] == '"':
-			quoted = !quoted
-		}
-	}
-
-	if quoted {
+	case s.escape:
+		return positionEscape
+	case s.quote == `"` || s.quote == `"""`:
 		return positionQuoted
 	}
 
 	return positionBare
 }
 
-// qtINIValueStart reports whether a quoted placeholder starts its value, as
-// in key="{{x}}". QSettings reads a value that starts with @ as a typed one,
-// such as @ByteArray(...), so there a leading @ is doubled.
-func qtINIValueStart(before string) bool {
-	rest, ok := strings.CutSuffix(strings.TrimRight(lastLine(before), " \t"), `"`)
+// tomlHexEscapes are the escapes of a TOML basic string that take hex
+// digits, with how many. TOML 1.1 adds \x.
+var tomlHexEscapes = map[byte]int{'x': 2, 'u': 4, 'U': 8}
 
-	return ok && strings.HasSuffix(strings.TrimRight(rest, " \t"), "=")
+// tomlEscapeLen returns how many bytes an escape in a basic string takes
+// after its backslash, and -1 when it runs to the end of rest unfinished. In
+// a string on several lines a backslash at the end of a line takes the
+// spaces and line breaks after it.
+func tomlEscapeLen(rest string, multiline bool) int {
+	var n int
+
+	switch {
+	case rest == "":
+		return -1
+	case tomlHexEscapes[rest[0]] > 0:
+		size := tomlHexEscapes[rest[0]]
+
+		n = 1 + min(size, len(rest)-1-len(strings.TrimLeft(rest[1:], hexDigits)))
+		if n == 1+size {
+			return n
+		}
+	case multiline && strings.IndexByte(" \t\r\n", rest[0]) >= 0:
+		n = len(rest) - len(strings.TrimLeft(rest, " \t\r\n"))
+	default:
+		return 1
+	}
+
+	if n == len(rest) {
+		return -1
+	}
+
+	return n
+}
+
+// tomlCloseLen returns how many bytes end a string at the start of rest. A
+// string in three quotes takes up to two more quotes as its last
+// characters: """a"""" holds a".
+func tomlCloseLen(rest, quote string) int {
+	if len(quote) == 1 {
+		return 1
+	}
+
+	return min(len(rest)-len(strings.TrimLeft(rest, quote[:1])), 5)
+}
+
+// qtINIScan follows QSettings through a file, the way readIniLine splits it
+// into lines and iniUnescapedStringList reads a value:
+// https://github.com/qt/qtbase/blob/v6.8.1/src/corelib/io/qsettings.cpp
+type qtINIScan struct {
+	// start is whether the line has had nothing but spaces yet.
+	start bool
+	// comment runs from a ; outside quotes to the end of the line.
+	comment bool
+	// section is a line that starts with [, which has no value.
+	section bool
+	// quoted holds across a line break, which then does not end the line.
+	quoted bool
+	// value is whether the = that ends the line's key is behind.
+	value bool
+	// empty is whether the element of the value has no text yet. A comma
+	// outside quotes starts the next element of a list.
+	empty  bool
+	escape bool
+}
+
+// qtINIEscapes are the bytes that make one character after a backslash.
+// QSettings drops a backslash before any other byte, save the digits of a
+// hex or an octal escape.
+const qtINIEscapes = `abfnrtv"?'\`
+
+// step reads the byte at the start of rest, and returns how many bytes after
+// it it read too.
+func (s *qtINIScan) step(rest string) int {
+	c := rest[0]
+	start := s.start
+	s.start = false
+
+	switch {
+	case s.comment:
+		if isLineBreak(c) {
+			s.newLine()
+		}
+	case c == '\\':
+		return s.escapeLen(rest[1:])
+	case c == '"':
+		s.quoted = !s.quoted
+	case s.quoted:
+		s.empty = false
+	case isLineBreak(c):
+		s.newLine()
+	case c == ';':
+		s.comment = true
+	default:
+		s.text(c, start)
+	}
+
+	return 0
+}
+
+func (s *qtINIScan) newLine() {
+	*s = qtINIScan{start: true}
+}
+
+// text reads a byte outside quotes and comments that is no backslash, quote
+// or line break.
+func (s *qtINIScan) text(c byte, start bool) {
+	switch {
+	case c == ' ' || c == '\t':
+		// QSettings skips spaces before a line and before an element.
+		s.start = start
+	case start && c == '[':
+		s.section = true
+	case s.section:
+	case !s.value:
+		s.value, s.empty = c == '=', true
+	case c == ',':
+		s.empty = true
+	default:
+		s.empty = false
+	}
+}
+
+// escapeLen reads an escape from the byte after its backslash, and returns
+// how many bytes it took. A hex or an octal escape takes digits for as long
+// as they come, so one at the end of the text would take digits of a value
+// that follows.
+func (s *qtINIScan) escapeLen(rest string) int {
+	if rest == "" {
+		s.escape = true
+
+		return 0
+	}
+
+	c := rest[0]
+
+	switch {
+	case c == 'x' || strings.IndexByte(octDigits, c) >= 0:
+		digits := octDigits
+		if c == 'x' {
+			digits = hexDigits
+		}
+
+		n := len(rest) - len(strings.TrimLeft(rest[1:], digits))
+		s.escape = n == len(rest)
+		// \x without a digit makes nothing.
+		s.empty = s.empty && c == 'x' && n == 1
+
+		return n
+	case isLineBreak(c):
+		// A backslash before a line break joins two lines, and \r\n and
+		// \n\r are one line break.
+		if len(rest) > 1 && isLineBreak(rest[1]) && rest[1] != c {
+			return 2
+		}
+	case strings.IndexByte(qtINIEscapes, c) >= 0:
+		s.empty = false
+	}
+
+	return 1
+}
+
+func (s *qtINIScan) position() position {
+	switch {
+	case s.comment:
+		return positionComment
+	case s.escape:
+		return positionEscape
+	case s.quoted && s.value:
+		return positionQuoted
+	}
+
+	// A key or a section name is bare, quotes and all.
+	return positionBare
+}
+
+func isLineBreak(c byte) bool {
+	return c == '\n' || c == '\r'
 }
 
 var (
@@ -208,7 +377,9 @@ var (
 )
 
 // escape returns value as text that reads back as value where it stands in
-// a file of the format. before is the template's text up to the placeholder.
+// a file of the format. before is the file's text up to the value, as
+// rendered so far: whether a value starts an element of a QSettings value
+// depends on the values before it.
 func (f FileFormat) escape(value, before string) (string, error) {
 	if err := CheckValue(value); err != nil {
 		return "", err
@@ -223,9 +394,13 @@ func (f FileFormat) escape(value, before string) (string, error) {
 		return b.String(), nil
 	}
 
-	switch f.position(before) {
+	at, starts := f.position(before)
+
+	switch at {
 	case positionComment:
 		return value, nil
+	case positionEscape:
+		return "", errors.New("the template puts the value right after a backslash, whose escape would take in its start")
 	case positionBare:
 		if !rxpPlain.MatchString(value) {
 			return "", errors.New("value '%s' has to be quoted, and the template puts it outside quotes", value)
@@ -240,7 +415,7 @@ func (f FileFormat) escape(value, before string) (string, error) {
 	}
 
 	escaped := qtINIEscaper.Replace(value)
-	if strings.HasPrefix(escaped, "@") && qtINIValueStart(before) {
+	if starts && strings.HasPrefix(escaped, "@") {
 		escaped = "@" + escaped
 	}
 
@@ -270,12 +445,13 @@ func RenderFile(text string, format FileFormat, values map[string]string) (strin
 		start, end := loc[0], loc[1]
 		name := strings.TrimSpace(text[start+2 : end-2])
 
-		value, err := format.escape(values[name], text[:start])
+		b.WriteString(text[last:start])
+
+		value, err := format.escape(values[name], b.String())
 		if err != nil {
 			return "", errors.Wrap(err, "could not render {{%s}}", name)
 		}
 
-		b.WriteString(text[last:start])
 		b.WriteString(value)
 
 		last = end
@@ -288,10 +464,15 @@ func RenderFile(text string, format FileFormat, values map[string]string) (strin
 
 // checkPlacements holds a template to where its values can be escaped. In
 // TOML and QSettings a value that can hold any text has to stand inside
-// double quotes, or in a comment, since outside them no escape exists. In XML
-// a value can't stand in a comment, a CDATA section or a processing
-// instruction, where no escape exists either. plain says which variables only
-// ever hold a plain value.
+// double quotes, or in a comment, since outside them no escape exists, and
+// no value can follow a backslash whose escape is not over. In XML a value
+// can't stand in a comment, a CDATA section or a processing instruction,
+// where no escape exists either. plain says which variables only ever hold a
+// plain value.
+//
+// The scan of the template finds each value where the scan of the rendered
+// file does: a value escaped for where it stands leaves the scan as the
+// placeholder did.
 func (f FileFormat) checkPlacements(text string, plain func(name string) bool) error {
 	for _, loc := range rxpExpression.FindAllStringIndex(text, -1) {
 		start, end := loc[0], loc[1]
@@ -306,11 +487,10 @@ func (f FileFormat) checkPlacements(text string, plain func(name string) bool) e
 			continue
 		}
 
-		if plain(name) {
-			continue
-		}
-
-		if f.position(text[:start]) == positionBare {
+		switch at, _ := f.position(text[:start]); {
+		case at == positionEscape:
+			return errors.New("line %d: {{%s}} stands right after a backslash, whose escape would take in the start of the value", line, name)
+		case at == positionBare && !plain(name):
 			return errors.New("line %d: {{%s}} can hold any text, so it has to stand between double quotes", line, name)
 		}
 	}
