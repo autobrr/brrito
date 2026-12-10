@@ -125,7 +125,9 @@ jobs:
   # one VM job keeps that path working for tests that need a kernel of their own.
   e2e:
     name: e2e (${{ matrix.name }})
-    runs-on: monkci-ubuntu-24.04-2
+    # A VM needs /dev/kvm on the runner. Monk CI's runners have none, and
+    # Blacksmith's support nested virtualization.
+    runs-on: ${{ matrix.vm && 'blacksmith-2vcpu-ubuntu-2404' || 'monkci-ubuntu-24.04-2' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
