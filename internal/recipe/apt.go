@@ -13,9 +13,11 @@ import (
 // names them: ID and VERSION_ID from /etc/os-release.
 var Releases = []string{"debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"}
 
-// A package name as Debian's policy has it. It never starts with a dash, so
-// apt cannot take one for an option either.
-var rxpPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+// A package name as Debian's policy has it, short of a last dash. apt reads
+// tree- as "remove tree", and no package of the supported releases ends in
+// one. A last plus stays, for g++. A name never starts with a dash, so apt
+// cannot take one for an option either.
+var rxpPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$`)
 
 // Apt lists the packages from the distro's own repos that the app needs
 // beside it. bale installs the ones that are missing before the app's files,
@@ -25,7 +27,9 @@ type Apt struct {
 	Packages []string `toml:"packages"`
 	// Release holds the names that differ from one release to the next, such
 	// as libicu's, which carries its version. A recipe that has it names
-	// every release in Releases, even one that needs nothing more.
+	// every release in Releases, even one that needs nothing more. A key with
+	// a dot goes in quotes, "ubuntu-24.04", since TOML reads ubuntu-24.04 as
+	// a table ubuntu-24 that holds 04.
 	Release map[string][]string `toml:"release"`
 }
 
@@ -50,7 +54,7 @@ func (r *Recipe) validateApt() error {
 		return nil
 	}
 
-	if len(a.Packages) == 0 && len(a.Release) == 0 {
+	if len(a.Packages) == 0 && !slices.ContainsFunc(slices.Collect(maps.Values(a.Release)), func(names []string) bool { return len(names) > 0 }) {
 		return errors.New("apt lists no packages")
 	}
 
@@ -64,7 +68,7 @@ func (r *Recipe) validateApt() error {
 
 	for _, release := range Releases {
 		if _, ok := a.Release[release]; !ok {
-			return errors.New("apt.release lists no packages for %s, and has to name every release bale supports: %s", release, strings.Join(Releases, ", "))
+			return errors.New("apt.release does not name %s, and has to name every release bale supports: %s", release, strings.Join(Releases, ", "))
 		}
 	}
 
@@ -86,7 +90,7 @@ func (r *Recipe) validateApt() error {
 func checkPackages(names []string) error {
 	for n, name := range names {
 		if !rxpPackageName.MatchString(name) {
-			return errors.New("invalid package name '%s': must be lowercase letters, digits and any of + . -", name)
+			return errors.New("invalid package name '%s': must be two or more lowercase letters, digits and + . -, start with a letter or digit, and not end in -", name)
 		}
 
 		if slices.Contains(names[:n], name) {

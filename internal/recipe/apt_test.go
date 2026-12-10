@@ -52,11 +52,13 @@ func TestParse_Apt(t *testing.T) {
 
 func TestParse_Apt_SameOnEveryRelease(t *testing.T) {
 	files := newTestFS()
-	files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[source]\n", "[apt]\npackages = [\"sqlite3\"]\n\n[source]\n", 1)
+	files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[source]\n", "[apt]\npackages = [\"sqlite3\", \"g++\"]\n\n[source]\n", 1)
 
+	// g++ ends in a plus, which apt reads as part of the name when a
+	// package has it.
 	got, err := Parse(toFS(files))
 	require.NoError(t, err)
-	assert.Equal(t, &Apt{Packages: []string{"sqlite3"}}, got.Apt)
+	assert.Equal(t, &Apt{Packages: []string{"sqlite3", "g++"}}, got.Apt)
 }
 
 // An app that needs nothing but a library named after its version lists it
@@ -88,7 +90,7 @@ func TestParse_Apt_Errors(t *testing.T) {
 		{
 			name:    "upper_case",
 			apt:     `[apt]` + "\n" + `packages = ["libICU72"]`,
-			wantErr: "apt.packages: invalid package name 'libICU72': must be lowercase letters, digits and any of + . -",
+			wantErr: "apt.packages: invalid package name 'libICU72': must be two or more lowercase letters, digits and + . -, start with a letter or digit, and not end in -",
 		},
 		{
 			// apt would read it as an option.
@@ -113,6 +115,23 @@ func TestParse_Apt_Errors(t *testing.T) {
 			wantErr: "invalid package name 'a'",
 		},
 		{
+			// apt would read it as "remove sqlite3".
+			name:    "last_dash",
+			apt:     `[apt]` + "\n" + `packages = ["sqlite3-"]`,
+			wantErr: "invalid package name 'sqlite3-'",
+		},
+		{
+			name:    "release_all_empty",
+			apt:     "[apt.release]\ndebian-12 = []\ndebian-13 = []\n\"ubuntu-22.04\" = []\n\"ubuntu-24.04\" = []\n\"ubuntu-26.04\" = []\n",
+			wantErr: "apt lists no packages",
+		},
+		{
+			// TOML reads the key as a table ubuntu-24 that holds 04.
+			name:    "release_unquoted",
+			apt:     strings.Replace(testApt, `"ubuntu-24.04" = ["libicu74"]`, `ubuntu-24.04 = ["libicu74"]`, 1),
+			wantErr: "cannot decode TOML table into string",
+		},
+		{
 			name:    "twice",
 			apt:     `[apt]` + "\n" + `packages = ["sqlite3", "curl", "sqlite3"]`,
 			wantErr: "apt.packages: package 'sqlite3' is listed twice",
@@ -120,7 +139,7 @@ func TestParse_Apt_Errors(t *testing.T) {
 		{
 			name:    "release_missing",
 			apt:     strings.Replace(testApt, `"ubuntu-22.04" = ["libicu70"]`, "", 1),
-			wantErr: "apt.release lists no packages for ubuntu-22.04, and has to name every release bale supports: debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04",
+			wantErr: "apt.release does not name ubuntu-22.04, and has to name every release bale supports: debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04",
 		},
 		{
 			name:    "release_unknown",
