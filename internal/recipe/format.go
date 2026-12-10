@@ -151,8 +151,8 @@ func (s *tomlScan) step(rest string) int {
 
 		return n - 1
 	case c == '\n' && len(s.quote) == 1:
-		// A string on one line ends with it, whatever TOML makes of what
-		// is left.
+		// A string in one quote can't run past its line. TOML refuses one
+		// left open, and the scan goes on as if it had closed.
 		s.quote = ""
 	}
 
