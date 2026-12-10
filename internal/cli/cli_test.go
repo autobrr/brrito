@@ -71,6 +71,28 @@ http = "/healthz"
 port = "{{inputs.port}}"
 `
 
+// testTorrentRecipe has a variant. It names no health check, which the fake
+// machine answers for the demo app alone.
+const testTorrentRecipe = `
+schema      = 1
+name        = "torrent"
+description = "A torrent client built against two libtorrent lines"
+
+[variants.libtorrent]
+values  = ["1.2", "2.1"]
+default = "2.1"
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+format = "binary"
+bins   = ["torrent"]
+
+[service]
+exec = "{{bin}}/torrent"
+`
+
 // testArchive is a release of the demo app: a tar.gz with its one program.
 func testArchive(t *testing.T) []byte {
 	t.Helper()
@@ -147,11 +169,28 @@ url    = "https://example.com/demo_2.0.0.tar.gz"
 sha256 = "` + hex.EncodeToString(sum[:]) + `"
 `
 
+	// Every download is the same archive, so the builds share their bytes.
+	// Each is still its own entry, picked by its version and variant.
+	torrentBuild := func(version, libtorrent string) string {
+		return `
+[[version.prebuilt]]
+arch     = "` + runtime.GOARCH + `"
+variants = { libtorrent = "` + libtorrent + `" }
+url      = "https://example.com/torrent_` + version + `_v` + libtorrent + `"
+sha256   = "` + hex.EncodeToString(sum[:]) + `"
+`
+	}
+
+	torrentLock := "schema = 1\n\n[[version]]\nversion = \"5.3.1\"\n" + torrentBuild("5.3.1", "2.1") +
+		"\n[[version]]\nversion = \"5.3.0\"\n" + torrentBuild("5.3.0", "2.1") + torrentBuild("5.3.0", "1.2")
+
 	recipes, err := catalog.NewCatalog(fstest.MapFS{
 		"demo/recipe.toml":            {Data: []byte(testRecipe)},
 		"demo/versions.lock":          {Data: []byte(lock)},
 		"demo/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
 		"demo/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
+		"torrent/recipe.toml":         {Data: []byte(testTorrentRecipe)},
+		"torrent/versions.lock":       {Data: []byte(torrentLock)},
 	})
 	require.NoError(t, err)
 

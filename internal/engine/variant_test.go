@@ -104,9 +104,84 @@ func TestInstall_Variants_Recorded(t *testing.T) {
 		"none unit bale-torrent.service",
 	}, summary(plan))
 
+	// Both store directories are 5.3.0, so the variant says what changes.
+	require.Len(t, plan.Steps[0].Differences, 2)
+	assert.Equal(t, resource.Difference{Field: "variants.libtorrent", Have: "1.2", Want: "2.1"}, plan.Steps[0].Differences[0])
+	assert.Equal(t, "artifact", plan.Steps[0].Differences[1].Field)
+
 	recorded, err = repo.FindByKey(state.Key{Owner: "ze0s", Name: "torrent"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"libtorrent": "2.1"}, recorded.Variants)
+}
+
+// A variant switch keeps the version, and a version switch keeps the
+// variants. When the version has no build of the variants, the error names
+// what the version has and the newest version with the variants, a way out
+// on each side.
+func TestPlan_Variants_SwitchWithoutBuild(t *testing.T) {
+	e, _, _ := newEngine(t)
+
+	plan, err := e.Install(t.Context(), Request{Recipe: "torrent", Owner: "ze0s"})
+	require.NoError(t, err)
+	require.Equal(t, "5.3.1", plan.Instance.Version)
+
+	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}})
+	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
+
+	_, err = e.Install(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.0", Set: map[string]string{"libtorrent": "1.2"}})
+	require.NoError(t, err)
+
+	// The newest version with the variants is the one the instance runs, and
+	// the way to the version asked for is another variant.
+	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1"})
+	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
+
+	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"libtorrent": "2.1"}})
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/5.3.1_v2.1/torrent", plannedArtifact(t, plan).URL)
+}
+
+func TestVariantChanges(t *testing.T) {
+	tests := []struct {
+		name     string
+		recorded *state.Instance
+		variants map[string]string
+		want     []resource.Difference
+	}{
+		{
+			name:     "new_instance",
+			variants: map[string]string{"libtorrent": "2.1"},
+		},
+		{
+			name:     "same",
+			recorded: &state.Instance{Variants: map[string]string{"libtorrent": "2.1"}},
+			variants: map[string]string{"libtorrent": "2.1"},
+		},
+		{
+			name:     "changed",
+			recorded: &state.Instance{Variants: map[string]string{"libtorrent": "1.2", "crypto": "openssl"}},
+			variants: map[string]string{"libtorrent": "2.1", "crypto": "wolfssl"},
+			want: []resource.Difference{
+				{Field: "variants.crypto", Have: "openssl", Want: "wolfssl"},
+				{Field: "variants.libtorrent", Have: "1.2", Want: "2.1"},
+			},
+		},
+		{
+			// The instance ran what is now the default.
+			name:     "added_to_the_recipe",
+			recorded: &state.Instance{},
+			variants: map[string]string{"libtorrent": "2.1"},
+		},
+		{
+			name:     "dropped_from_the_recipe",
+			recorded: &state.Instance{Variants: map[string]string{"libtorrent": "1.2"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, variantChanges(&instance{recorded: tt.recorded, variants: tt.variants}))
+		})
+	}
 }
 
 // runningUnlistedTorrent is a torrent instance on a build its lock no
@@ -263,7 +338,20 @@ func TestPlan_Variants_Errors(t *testing.T) {
 		{
 			name:    "no_build_of_the_version_for_the_variant",
 			request: Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"libtorrent": "1.2"}},
-			wantErr: "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2",
+			wantErr: "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0",
+		},
+		{
+			name:    "no_build_of_the_version_for_the_arch",
+			arch:    "arm64",
+			request: Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1"},
+			wantErr: "recipe torrent has no arm64 build of version 5.3.1 with libtorrent=2.1",
+		},
+		{
+			// A version with no build for the machine names no builds it has.
+			name:    "no_build_of_the_version_for_the_arch_without_variants",
+			arch:    "arm64",
+			request: Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"},
+			wantErr: "recipe demo has no arm64 build of version 1.0.0: the newest version with one is 2.0.0",
 		},
 		{
 			name:    "no_build_for_the_arch",

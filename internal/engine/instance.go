@@ -327,7 +327,41 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 		return errors.New("recipe %s has no version %s", i.recipe.Name, i.version)
 	}
 
-	return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+	return e.noBuild(i)
+}
+
+// noBuild is the error for a version the lock lists with no build for the
+// machine and the variants. A request that changes one of the two keeps the
+// other, so the error names a way out on each side: the builds the version
+// has, and the newest version that has the variants.
+func (e *Engine) noBuild(i *instance) error {
+	var hints []string
+
+	version, _ := i.recipe.Lock.Find(i.version)
+
+	var built []string
+
+	for _, artifact := range version.Prebuilt {
+		if artifact.Arch == e.arch {
+			built = append(built, recipe.FormatVariants(artifact.Variants))
+		}
+	}
+
+	// The version has builds for the machine only when the variants are
+	// what it lacks, so none of them is empty.
+	if len(built) > 0 {
+		hints = append(hints, "version "+i.version+" has "+strings.Join(built, " or "))
+	}
+
+	if newest, ok := i.recipe.Lock.Newest(e.arch, i.variants); ok {
+		hints = append(hints, "the newest version"+cmp.Or(withVariants(i.variants), " with one")+" is "+newest.Version)
+	}
+
+	if len(hints) == 0 {
+		return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+	}
+
+	return errors.New("recipe %s has no %s build of version %s%s: %s", i.recipe.Name, e.arch, i.version, withVariants(i.variants), strings.Join(hints, ", and "))
 }
 
 // resolveRunning takes the build of the version an instance runs from state,
@@ -354,19 +388,18 @@ func (e *Engine) resolveRunning(i *instance) error {
 		}
 	}
 
-	_, listed := i.recipe.Lock.Find(i.version)
-	newest, hasNewest := i.recipe.Lock.Newest(e.arch, i.variants)
-
-	// The user did not ask for this version, so the error names one to move
-	// to.
-	switch {
-	case !listed && hasNewest:
-		return errors.New("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
-	case !listed:
-		return errors.New("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s build%s", i.key, i.recipe.Name, i.version, e.arch, withVariants(i.variants))
-	default:
-		return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+	if _, listed := i.recipe.Lock.Find(i.version); listed {
+		return e.noBuild(i)
 	}
+
+	// The version is the one the instance runs, whether the request named it
+	// or not, so the error names one to move to.
+	newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
+	if !ok {
+		return errors.New("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s build%s", i.key, i.recipe.Name, i.version, e.arch, withVariants(i.variants))
+	}
+
+	return errors.New("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
 }
 
 // withVariants writes variant values for the end of an error message, such
@@ -400,13 +433,9 @@ func (e *Engine) recordedArtifact(recorded *state.Instance) (*resource.Artifact,
 	return nil, nil //nolint:nilnil // No artifact on record is an answer, not an error.
 }
 
+// resolveInputs picks the value of each input. splitSet let through only the
+// inputs the recipe declares.
 func (e *Engine) resolveInputs(ctx context.Context, i *instance, asked map[string]string) (map[string]string, error) {
-	for name := range asked {
-		if _, ok := i.recipe.Inputs[name]; !ok {
-			return nil, errors.New("recipe %s has no input '%s'", i.recipe.Name, name)
-		}
-	}
-
 	taken, err := e.takenPorts(i.key)
 	if err != nil {
 		return nil, err
