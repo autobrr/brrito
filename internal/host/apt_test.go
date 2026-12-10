@@ -95,6 +95,9 @@ func conformApt(t *testing.T, fn func(t *testing.T, s aptSubject)) {
 func holdLock(t *testing.T, name string) func() {
 	t.Helper()
 
+	// apt makes the archives' directory at its first download.
+	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
+
 	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o640)
 	require.NoError(t, err)
 
