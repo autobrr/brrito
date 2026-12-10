@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"path"
 	"slices"
@@ -25,9 +26,12 @@ type fakeUnit struct {
 	// own, so it stays when the unit file is deleted.
 	enabled bool
 	active  string
-	started []byte
-	starts  int
-	failing bool
+	// invocation names the unit's current run, or its last one when it
+	// failed.
+	invocation string
+	started    []byte
+	starts     int
+	failing    bool
 }
 
 // FakeUnit is what a test can see of a unit.
@@ -68,6 +72,31 @@ func (f *Fake) FailUnit(name string) {
 	defer f.m.Unlock()
 
 	f.unit(name).failing = true
+}
+
+// SetUnitActive puts a unit into a state the way systemd does by itself, as
+// when the program exits or crashes and the unit's Restart= starts it again.
+// A unit that becomes active is on a run of its own, and one at rest has
+// none.
+func (f *Fake) SetUnitActive(name, active string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	u := f.unit(name)
+	u.active = active
+
+	switch active {
+	case UnitActive:
+		f.run(u)
+	case UnitInactive:
+		u.invocation = ""
+	}
+}
+
+// run starts a new run of the unit.
+func (f *Fake) run(u *fakeUnit) {
+	f.runs++
+	u.invocation = fmt.Sprintf("%032x", f.runs)
 }
 
 func (f *Fake) unit(name string) *fakeUnit {
@@ -127,10 +156,11 @@ func (f *Fake) UnitState(ctx context.Context, name string) (UnitState, error) {
 	known := exists || u.loaded != nil
 
 	return UnitState{
-		Exists:      known,
-		Enabled:     u.enabled && known,
-		Active:      u.active,
-		NeedsReload: u.loaded != nil && (!exists || !bytes.Equal(u.loaded, data)),
+		Exists:       known,
+		Enabled:      u.enabled && known,
+		Active:       u.active,
+		NeedsReload:  u.loaded != nil && (!exists || !bytes.Equal(u.loaded, data)),
+		InvocationID: u.invocation,
 	}, nil
 }
 
@@ -231,6 +261,7 @@ func (f *Fake) start(name, msg string) error {
 	}
 
 	u.starts++
+	f.run(u)
 
 	if u.failing {
 		u.active = UnitFailed
@@ -260,9 +291,11 @@ func (f *Fake) StopUnit(ctx context.Context, name string) error {
 		return errors.Wrap(ErrUnitNotFound, "could not stop unit: %s", name)
 	}
 
-	// A unit that failed stays failed.
-	if u != nil && u.active == UnitActive {
+	// A unit that failed stays failed. One that waits to start again after a
+	// crash stops waiting.
+	if u != nil && u.active != UnitFailed {
 		u.active = UnitInactive
+		u.invocation = ""
 	}
 
 	return nil
@@ -285,6 +318,7 @@ func (f *Fake) ResetFailedUnit(ctx context.Context, name string) error {
 
 	if u.active == UnitFailed {
 		u.active = UnitInactive
+		u.invocation = ""
 	}
 
 	return nil

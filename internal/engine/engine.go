@@ -97,9 +97,11 @@ type Engine struct {
 	// arch picks the artifact. bale runs on the machine it installs on, so
 	// it is the architecture bale itself was built for.
 	arch string
-	// healthTimeout is how long an app gets to answer after its unit started.
-	healthTimeout time.Duration
-	listener      func(Event)
+	// healthTimeout is how long an app gets to answer after its unit started,
+	// and healthInterval the time between two checks.
+	healthTimeout  time.Duration
+	healthInterval time.Duration
+	listener       func(Event)
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {
@@ -110,7 +112,16 @@ func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifa
 		store:   artifacts,
 		arch:    runtime.GOARCH,
 
-		healthTimeout: defaultHealthTimeout,
-		listener:      func(Event) {},
+		healthTimeout:  defaultHealthTimeout,
+		healthInterval: defaultHealthInterval,
+		listener:       func(Event) {},
 	}
+}
+
+// SetHealthInterval sets the time between two checks of an app the engine
+// started. An app counts as up once a second check finds the same run of its
+// unit, so an apply of an app with a health check waits at least this long.
+// Tests shorten it.
+func (e *Engine) SetHealthInterval(interval time.Duration) {
+	e.healthInterval = interval
 }

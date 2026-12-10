@@ -13,6 +13,9 @@ const (
 	UnitActive   = "active"
 	UnitInactive = "inactive"
 	UnitFailed   = "failed"
+	// UnitActivating is a unit on its way up, which is also where one waits
+	// to be started again after its program crashed.
+	UnitActivating = "activating"
 )
 
 // ErrUnitNotFound reports a unit systemd has no file for.
@@ -30,6 +33,10 @@ type UnitState struct {
 	// NeedsReload says the unit's files changed since systemd read them. Until
 	// a reload, a start runs what systemd read and not what the files say.
 	NeedsReload bool
+	// InvocationID names one run of the unit. Every start gets a new one, a
+	// restart systemd makes on its own included. A unit that failed keeps the
+	// one of its last run, and a unit at rest has none.
+	InvocationID string
 }
 
 // UnitState asks systemd about a unit. A unit that does not exist is an
@@ -39,7 +46,7 @@ func (l *Local) UnitState(ctx context.Context, name string) (UnitState, error) {
 	// where is-enabled and is-active differ in exit codes and wording.
 	res, err := l.Run(ctx, Command{
 		Name: "systemctl",
-		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState,NeedDaemonReload", name},
+		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID", name},
 	})
 	if err != nil {
 		return UnitState{}, errors.Wrap(err, "could not read state of unit: %s", name)
@@ -63,6 +70,8 @@ func parseUnitState(output string) UnitState {
 			state.Active = value
 		case "NeedDaemonReload":
 			state.NeedsReload = value == "yes"
+		case "InvocationID":
+			state.InvocationID = value
 		}
 	}
 

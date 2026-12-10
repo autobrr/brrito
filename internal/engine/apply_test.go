@@ -382,10 +382,16 @@ func TestInstall_SecondInstance(t *testing.T) {
 	assert.Equal(t, []state.Key{{Owner: "ze0s", Name: "demo2"}}, keys)
 }
 
+// restartDelay is how long systemd waits to start a crashed program again,
+// as the unit's RestartSec says, and a bit. The bit keeps a restart off the
+// instants the engine checks at.
+const restartDelay = 5*time.Second + 100*time.Millisecond
+
 func TestInstall_HealthWait(t *testing.T) {
 	t.Run("answers_late", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e, f, _ := newEngine(t)
+			e.healthInterval = defaultHealthInterval
 
 			// The unit is up at once and the app takes its time.
 			checks := 0
@@ -405,13 +411,14 @@ func TestInstall_HealthWait(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, 5, checks)
-			assert.Equal(t, 4*healthInterval, time.Since(start))
+			assert.Equal(t, 4*defaultHealthInterval, time.Since(start))
 		})
 	})
 
 	t.Run("never_answers", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
 			f.OnHTTP(func(string) (int, error) { return 503, nil })
 
 			start := time.Now()
@@ -422,6 +429,188 @@ func TestInstall_HealthWait(t *testing.T) {
 			assert.Equal(t, defaultHealthTimeout, time.Since(start))
 			assertNotInstalled(t, f, repo)
 		})
+	})
+
+	t.Run("answers_at_once", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			checks := 0
+
+			f.OnHTTP(func(string) (int, error) {
+				checks++
+
+				return 200, nil
+			})
+
+			start := time.Now()
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.NoError(t, err)
+
+			// The first answer counts once the unit is still on the same run
+			// one check later.
+			assert.Equal(t, 2, checks)
+			assert.Equal(t, defaultHealthInterval, time.Since(start))
+		})
+	})
+
+	t.Run("crashes_once", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// The first run dies before it answers, and systemd starts the
+			// program again after RestartSec. The restart lands between two
+			// checks, so which comes first is fixed.
+			crashed := false
+
+			f.OnHTTP(func(string) (int, error) {
+				if !crashed {
+					crashed = true
+					f.SetUnitActive(demoUnit, host.UnitActivating)
+					time.AfterFunc(restartDelay, func() { f.SetUnitActive(demoUnit, host.UnitActive) })
+
+					return 0, syscall.ECONNREFUSED
+				}
+
+				return 200, nil
+			})
+
+			start := time.Now()
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.NoError(t, err)
+
+			// The check at 5.5 s finds the new run, and the one at 6 s
+			// finds it still there.
+			assert.Equal(t, 6*time.Second, time.Since(start))
+
+			_, err = repo.FindByKey(demoKey)
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("crash_loop_and_the_port_taken", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// Another program holds the port and answers. The app dies at
+			// once on every start, since it can't listen, and a check lands
+			// in the moment its unit is active.
+			f.OnHTTP(func(string) (int, error) {
+				f.SetUnitActive(demoUnit, host.UnitActivating)
+				time.AfterFunc(restartDelay, func() {
+					if f.Unit(demoUnit).Active == host.UnitActivating {
+						f.SetUnitActive(demoUnit, host.UnitActive)
+					}
+				})
+
+				return 200, nil
+			})
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: unit bale-demo.service is activating")
+
+			assertNotInstalled(t, f, repo)
+		})
+	})
+
+	t.Run("restarts_between_checks", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// A drop-in made RestartSec shorter than the time between two
+			// checks. The app dies and is back by the next check, and every
+			// check finds another run while another program answers.
+			f.OnHTTP(func(string) (int, error) {
+				f.SetUnitActive(demoUnit, host.UnitActive)
+
+				return 200, nil
+			})
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: unit bale-demo.service restarted between two checks")
+
+			assertNotInstalled(t, f, repo)
+		})
+	})
+
+	t.Run("cut_off", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+
+			// The app answers 503, and then hangs past the deadline. A check
+			// the deadline cut off says nothing about the app.
+			checks := 0
+
+			f.OnHTTP(func(string) (int, error) {
+				checks++
+				if checks == 1 {
+					return 503, nil
+				}
+
+				time.Sleep(time.Minute)
+
+				return 0, syscall.ETIMEDOUT
+			})
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: http://127.0.0.1:7474/healthz answered 503")
+		})
+	})
+
+	t.Run("unit_unreadable", func(t *testing.T) {
+		e, f, repo := newEngine(t)
+
+		h := &unitStateFails{Fake: f}
+		e.host = h
+
+		// systemd can't say what the unit does during the wait, after the
+		// app was asked once.
+		f.OnHTTP(func(string) (int, error) {
+			h.fail = true
+
+			return 503, nil
+		})
+
+		_, err := e.Install(t.Context(), demoRequest)
+		require.ErrorIs(t, err, syscall.EIO)
+		require.ErrorContains(t, err, "could not wait for instance to become healthy: ze0s/demo")
+
+		assertNotInstalled(t, f, repo)
+	})
+
+	t.Run("stops", func(t *testing.T) {
+		for _, active := range []string{host.UnitInactive, host.UnitFailed} {
+			t.Run(active, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					e, f, repo := newEngine(t)
+
+					// The program exits, and the unit won't start it again.
+					f.OnHTTP(func(string) (int, error) {
+						f.SetUnitActive(demoUnit, active)
+
+						return 0, syscall.ECONNREFUSED
+					})
+
+					start := time.Now()
+
+					_, err := e.Install(t.Context(), demoRequest)
+					require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service is "+active)
+
+					// It gave up at the next check, and not at the deadline.
+					assert.Equal(t, e.healthInterval, time.Since(start))
+
+					// The undo takes the unit away, failed or not.
+					assertNotInstalled(t, f, repo)
+				})
+			})
+		}
 	})
 
 	t.Run("refused", func(t *testing.T) {
@@ -1118,6 +1307,24 @@ func TestInstall_RecordsInPlanOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, want, recorded(t, repo))
+}
+
+// unitStateFails is a machine on which systemd fails to say what a unit
+// does, once, after fail is set.
+type unitStateFails struct {
+	*host.Fake
+
+	fail bool
+}
+
+func (h *unitStateFails) UnitState(ctx context.Context, name string) (host.UnitState, error) {
+	if h.fail {
+		h.fail = false
+
+		return host.UnitState{}, errors.Wrap(syscall.EIO, "could not read state of unit: %s", name)
+	}
+
+	return h.Fake.UnitState(ctx, name)
 }
 
 // stuckHost is a machine on which one path cannot be removed.

@@ -9,13 +9,14 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
 const (
-	defaultHealthTimeout = 60 * time.Second
-	healthInterval       = 500 * time.Millisecond
+	defaultHealthTimeout  = 60 * time.Second
+	defaultHealthInterval = 500 * time.Millisecond
 
 	// rollbackTimeout bounds the undo of a failed apply. The undo runs even
 	// when the apply was canceled, so it needs a limit of its own.
@@ -384,22 +385,26 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 	wait, cancel := context.WithTimeout(ctx, e.healthTimeout)
 	defer cancel()
 
-	ticker := time.NewTicker(healthInterval)
+	ticker := time.NewTicker(e.healthInterval)
 	defer ticker.Stop()
 
+	watch := &healthWatch{key: key, unit: unitName(key), url: plan.Health}
 	last := "it was never asked"
 
 	for {
-		status, err := e.host.HTTPStatus(wait, plan.Health)
-		if err == nil && status >= 200 && status < 300 {
+		up, result, err := e.checkHealth(wait, watch)
+		if err != nil {
+			return err
+		}
+
+		if up {
 			e.listener(Event{Type: EventHealthy, Instance: key, URL: plan.Health})
 
 			return nil
 		}
 
-		// A check the deadline cut off says nothing about the app.
-		if wait.Err() == nil {
-			last = healthResult(plan.Health, status, err)
+		if result != "" {
+			last = result
 		}
 
 		select {
@@ -415,6 +420,69 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// healthWatch is what the health wait keeps from one check to the next.
+type healthWatch struct {
+	key  state.Key
+	unit string
+	url  string
+	// run is the run of the unit the last check found active.
+	run string
+}
+
+// checkHealth checks the unit and asks the app once. It returns whether the
+// app is up, and what the check got when it is not. A check the deadline cut
+// off says nothing about the app, and returns no result.
+//
+// An answer counts only once an earlier check found the same run of the unit
+// active, so the run has lasted at least one interval. A program that crashes
+// at once is active for a moment after each start, and another program on its
+// port answers in that moment. systemd names every run, so a crash and a
+// restart between two checks still make a new one.
+func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, string, error) {
+	unit, err := e.host.UnitState(ctx, watch.unit)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, "", nil
+		}
+
+		return false, "", errors.Wrap(err, "could not wait for instance to become healthy: %s", watch.key)
+	}
+
+	switch unit.Active {
+	case host.UnitActive:
+	case host.UnitInactive, host.UnitFailed:
+		// The unit restarts a program that crashes. One that exited
+		// cleanly, or that systemd gave up on, is not coming back.
+		return false, "", errors.New("instance %s stopped before it became healthy: unit %s is %s", watch.key, watch.unit, unit.Active)
+	default:
+		return false, "unit " + watch.unit + " is " + unit.Active, nil
+	}
+
+	before := watch.run
+	watch.run = unit.InvocationID
+
+	status, err := e.host.HTTPStatus(ctx, watch.url)
+	if err == nil && status >= 200 && status < 300 {
+		switch {
+		// A systemd that named no runs would get the one check bale made
+		// before. Every systemd bale supports names them.
+		case unit.InvocationID == before:
+			return true, "", nil
+		case before != "":
+			return false, "unit " + watch.unit + " restarted between two checks", nil
+		default:
+			// The first check that finds the unit active waits for the next.
+			return false, "", nil
+		}
+	}
+
+	if ctx.Err() != nil {
+		return false, "", nil
+	}
+
+	return false, healthResult(watch.url, status, err), nil
 }
 
 // healthResult says what a health check got.

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +22,8 @@ func TestParseUnitState(t *testing.T) {
 	}{
 		{
 			name:   "running",
-			output: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\n",
-			want:   UnitState{Exists: true, Enabled: true, Active: UnitActive},
+			output: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\nInvocationID=6f05e2c60cce4d1e8b17cc24a84df251\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitActive, InvocationID: "6f05e2c60cce4d1e8b17cc24a84df251"},
 		},
 		{
 			// The file changed and systemd still holds what it said before.
@@ -38,13 +39,14 @@ func TestParseUnitState(t *testing.T) {
 		},
 		{
 			name:   "stopped_and_disabled",
-			output: "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
+			output: "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\nInvocationID=\n",
 			want:   UnitState{Exists: true, Active: UnitInactive},
 		},
 		{
+			// A unit that failed keeps the run it failed on.
 			name:   "failed",
-			output: "LoadState=loaded\nActiveState=failed\nUnitFileState=enabled\n",
-			want:   UnitState{Exists: true, Enabled: true, Active: UnitFailed},
+			output: "LoadState=loaded\nActiveState=failed\nUnitFileState=enabled\nInvocationID=bbc6f98160934be6b02f742825219f2e\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitFailed, InvocationID: "bbc6f98160934be6b02f742825219f2e"},
 		},
 		{
 			name:   "not_found",
@@ -121,7 +123,7 @@ exit 0
 
 				return err
 			},
-			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload " + testUnit,
+			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID " + testUnit,
 			wantErr: "could not read state of unit: " + testUnit,
 		},
 		{
@@ -188,6 +190,11 @@ exit 0
 	}
 }
 
+// run is the invocation the fake gives the nth run of a unit.
+func run(n int) string {
+	return fmt.Sprintf("%032x", n)
+}
+
 func fakeUnitState(t *testing.T, f *Fake) UnitState {
 	t.Helper()
 
@@ -224,12 +231,13 @@ func TestFake_Units(t *testing.T) {
 	require.NoError(t, f.EnableUnit(ctx, testUnit))
 	require.NoError(t, f.StartUnit(ctx, testUnit))
 
-	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive}, fakeUnitState(t, f))
+	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive, InvocationID: run(1)}, fakeUnitState(t, f))
 	assert.Equal(t, FakeUnit{Enabled: true, Active: UnitActive, Started: "v1", Starts: 1}, f.Unit(testUnit))
 
 	// Starting a unit that runs does nothing.
 	require.NoError(t, f.StartUnit(ctx, testUnit))
 	assert.Equal(t, 1, f.Unit(testUnit).Starts)
+	assert.Equal(t, run(1), fakeUnitState(t, f).InvocationID)
 
 	// A changed file is not what runs until systemd reloads and the unit
 	// restarts, and systemd says so until the reload.
@@ -245,6 +253,9 @@ func TestFake_Units(t *testing.T) {
 
 	require.NoError(t, f.RestartUnit(ctx, testUnit))
 	assert.Equal(t, FakeUnit{Enabled: true, Active: UnitActive, Started: "v2", Starts: 3}, f.Unit(testUnit))
+
+	// Each start is a run of its own.
+	assert.Equal(t, run(3), fakeUnitState(t, f).InvocationID)
 
 	require.NoError(t, f.StopUnit(ctx, testUnit))
 	require.NoError(t, f.DisableUnit(ctx, testUnit))
@@ -267,12 +278,12 @@ func TestFake_Units_FileDeleted(t *testing.T) {
 	require.NoError(t, f.Remove(fakeUnitDir+"/"+testUnit))
 
 	// systemd still holds the unit it loaded, and knows the file changed.
-	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive, NeedsReload: true}, fakeUnitState(t, f))
+	assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitActive, NeedsReload: true, InvocationID: run(1)}, fakeUnitState(t, f))
 
 	// After a reload the file is gone for systemd too, and the unit runs on.
 	require.NoError(t, f.ReloadUnits(ctx))
 
-	assert.Equal(t, UnitState{Active: UnitActive}, fakeUnitState(t, f))
+	assert.Equal(t, UnitState{Active: UnitActive, InvocationID: run(1)}, fakeUnitState(t, f))
 
 	// The link that starts the unit at boot is a file of its own. systemd
 	// no longer reports it, and a disable without the unit file leaves it.
@@ -310,10 +321,43 @@ func TestFake_Units_Failing(t *testing.T) {
 	// It stays failed without its file too, until it is reset.
 	require.NoError(t, f.Remove(fakeUnitDir+"/"+testUnit))
 	require.NoError(t, f.ReloadUnits(ctx))
-	assert.Equal(t, UnitState{Active: UnitFailed}, fakeUnitState(t, f))
+	assert.Equal(t, UnitState{Active: UnitFailed, InvocationID: run(1)}, fakeUnitState(t, f))
 
 	require.NoError(t, f.ResetFailedUnit(ctx, testUnit))
 	assert.Equal(t, UnitState{Active: UnitInactive}, fakeUnitState(t, f))
+}
+
+// A program that crashes over and over, as systemd shows it with the
+// unit's Restart= setting: waiting to start again, then running for a moment.
+func TestFake_Units_CrashLoop(t *testing.T) {
+	f := NewFake()
+	ctx := t.Context()
+
+	require.NoError(t, f.MkdirAll(fakeUnitDir, 0o755))
+	require.NoError(t, f.WriteFile(fakeUnitDir+"/"+testUnit, []byte("v1"), 0o644))
+	require.NoError(t, f.StartUnit(ctx, testUnit))
+
+	// Waiting to start again, the unit still names the run that crashed.
+	f.SetUnitActive(testUnit, UnitActivating)
+	assert.Equal(t, UnitState{Exists: true, Active: UnitActivating, InvocationID: run(1)}, fakeUnitState(t, f))
+
+	f.SetUnitActive(testUnit, UnitActive)
+	assert.Equal(t, UnitState{Exists: true, Active: UnitActive, InvocationID: run(2)}, fakeUnitState(t, f))
+
+	// A stop ends the wait to start again.
+	f.SetUnitActive(testUnit, UnitActivating)
+	require.NoError(t, f.StopUnit(ctx, testUnit))
+	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
+
+	// A program that exits cleanly leaves the unit at rest.
+	f.SetUnitActive(testUnit, UnitActive)
+	assert.Equal(t, run(3), fakeUnitState(t, f).InvocationID)
+
+	f.SetUnitActive(testUnit, UnitInactive)
+	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
+
+	// None of it was a start of bale's.
+	assert.Equal(t, 1, f.Unit(testUnit).Starts)
 }
 
 func TestFake_Units_ResetRunning(t *testing.T) {

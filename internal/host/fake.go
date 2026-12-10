@@ -30,10 +30,12 @@ const maxSymlinks = 40
 type Fake struct {
 	m sync.Mutex
 
-	root     *node
-	locks    map[*node]struct{}
-	users    map[string]User
-	units    map[string]*fakeUnit
+	root  *node
+	locks map[*node]struct{}
+	users map[string]User
+	units map[string]*fakeUnit
+	// runs counts the runs of every unit, and names each new one.
+	runs     int
 	ports    map[int]struct{}
 	onHTTP   func(url string) (int, error)
 	commands []Command

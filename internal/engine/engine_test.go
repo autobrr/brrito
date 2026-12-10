@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
@@ -234,6 +235,7 @@ func withEngine(t *testing.T, f *host.Fake) (*Engine, *host.Fake, *state.Repo) {
 
 	e := NewEngine(f, testCatalog(t), repo, artifacts)
 	e.arch = "amd64"
+	e.healthInterval = time.Millisecond
 
 	return e, f, repo
 }
