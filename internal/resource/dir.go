@@ -26,6 +26,11 @@ type Dir struct {
 	Path  string `json:"-"`
 	Perm  Perm   `json:"perm"`
 	Owner Owner  `json:"owner"`
+	// Lasting marks a directory that holds what outlives a failed apply,
+	// such as an account with a certificate authority that the authority
+	// has on its books by then. Restore takes it away only while it is
+	// empty.
+	Lasting bool `json:"lasting,omitzero"`
 
 	files dirFiles
 }
@@ -37,6 +42,15 @@ func NewDir(files dirFiles, path string, perm Perm, owner Owner) *Dir {
 		Owner: owner,
 		files: files,
 	}
+}
+
+// NewLastingDir builds a directory that Restore leaves alone once something
+// is in it.
+func NewLastingDir(files dirFiles, path string, perm Perm, owner Owner) *Dir {
+	d := NewDir(files, path, perm, owner)
+	d.Lasting = true
+
+	return d
 }
 
 // LoadDir builds a directory from what state keeps of it.
@@ -220,7 +234,8 @@ func (d *Dir) Snapshot(_ context.Context) (jsontext.Value, error) {
 }
 
 // Restore puts the directory back as Snapshot found it. One that was not
-// there goes with everything in it, since all of that came after.
+// there goes with everything in it, since all of that came after, unless it
+// is lasting.
 func (d *Dir) Restore(_ context.Context, data jsontext.Value) error {
 	var snapshot dirSnapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
@@ -233,6 +248,11 @@ func (d *Dir) Restore(_ context.Context, data jsontext.Value) error {
 
 	if err := checkLinks(d.files, d.Path, d.Owner); err != nil {
 		return err
+	}
+
+	if !snapshot.Exists && d.Lasting {
+		// The directory goes as its parents do: last, and only empty.
+		return removeParents(d.files, append(snapshot.Missing, d.Path))
 	}
 
 	if !snapshot.Exists {

@@ -11,6 +11,33 @@ type        = "string"
 description = "User of the login in front of the apps"
 default     = "bale"
 
+# With a domain, bale gets a certificate for it from the certificate
+# authority, serves the apps over https on port 443, and sends port 80 there.
+# The authority asks the machine on port 80 under that name, so the name has
+# to lead to this machine and port 80 has to be open to the internet. Setting
+# a domain agrees to the authority's terms of service.
+[inputs.domain]
+type        = "string"
+description = "Name the machine is reached by, such as box.example.com. With one, the apps are served over https"
+default     = ""
+
+[inputs.email]
+type        = "string"
+description = "Address the certificate authority may write to about the certificate. It is optional"
+default     = ""
+
+# Let's Encrypt. Another authority that speaks ACME and asks over http works
+# the same.
+[inputs.acme_server]
+type        = "string"
+description = "ACME directory URL of the certificate authority"
+default     = "https://acme-v02.api.letsencrypt.org/directory"
+
+[inputs.https_redirect]
+type        = "string"
+description = "Whether port 80 sends its requests on to https once there is a certificate: true or false"
+default     = "true"
+
 [secrets.password]
 description = "Password of the login in front of the apps"
 form        = "bcrypt"
@@ -33,6 +60,7 @@ unit = "nginx.service"
 
 # bale's server takes the requests on port 80 that no other site names, in
 # place of the package's default site, and serves each app that has a route
-# under /<instance>/.
+# under /<instance>/. With a domain, a second server does the same on port
+# 443.
 [proxy]
 type = "nginx"

@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/autobrr/bale/internal/acme"
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
@@ -202,6 +203,31 @@ unit = "gate.service"
 type = "nginx"
 `
 
+// testShieldRecipe is a proxy that can serve https, from a package of its
+// own.
+var testShieldRecipe = strings.NewReplacer(
+	`name        = "gate"`, `name        = "shield"`,
+	`name = "gate"`, `name = "shield"`,
+	"gate.service", "shield.service",
+	"[secrets.password]", `[inputs.domain]
+type    = "string"
+default = ""
+
+[inputs.email]
+type    = "string"
+default = ""
+
+[inputs.acme_server]
+type    = "string"
+default = "https://acme.example.com/directory"
+
+[inputs.https_redirect]
+type    = "string"
+default = "true"
+
+[secrets.password]`,
+).Replace(testGateRecipe)
+
 // testRoutedRecipe is the demo app with a route, told its base URL.
 var testRoutedRecipe = strings.NewReplacer(
 	`name        = "demo"`, `name        = "routed"`,
@@ -268,6 +294,10 @@ func newTestApp(t *testing.T) (*app, *host.Fake) {
 	f.AddMirrorPackage("gate")
 	f.ShipUnit("gate", "gate.service", true)
 	f.AddUser(host.User{Name: "www-data", UID: 33, GID: 33, Home: "/var/www"})
+
+	// And the package of the proxy that can serve https.
+	f.AddMirrorPackage("shield")
+	f.ShipUnit("shield", "shield.service", true)
 
 	// An app answers for as long as its unit runs. The tests install a
 	// second instance, which gets the next port up.
@@ -347,6 +377,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hen/templates/config.toml":     {Data: []byte("port = {{inputs.port}}\n")},
 		"hen/templates/managed.conf":    {Data: []byte("port={{inputs.port}}\n")},
 		"gate/recipe.toml":              {Data: []byte(testGateRecipe)},
+		"shield/recipe.toml":            {Data: []byte(testShieldRecipe)},
 		"routed/recipe.toml":            {Data: []byte(testRoutedRecipe)},
 		"routed/versions.lock":          {Data: []byte(lock)},
 		"routed/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
@@ -361,6 +392,9 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 	artifacts := store.NewStore(f, &releases{archive: archive}, storeDir, cacheDir)
 	e := engine.NewEngine(f, recipes, state.NewRepo(f, stateDir), artifacts)
 	e.SetHealthInterval(time.Millisecond)
+
+	// The authority gives what it is asked for, and asks the machine nothing.
+	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/bale")
 
 	return &app{
 		engine:  func() (engineService, error) { return e, nil },

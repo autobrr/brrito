@@ -253,7 +253,7 @@ func (e *Engine) resolveLogin(ctx context.Context, i *instance, asked map[string
 		return errors.MarkInvalid(err)
 	}
 
-	return nil
+	return checkTLS(i.inputs)
 }
 
 // baseURL is the path the proxy serves the instance under, which the app is

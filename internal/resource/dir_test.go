@@ -222,6 +222,44 @@ func TestDir_Restore_Created(t *testing.T) {
 	assertPath(t, f, testHome, 0o755, testOwner)
 }
 
+// A lasting directory holds what outlives the apply that made it, so an
+// undo takes it only while it is empty.
+func TestDir_Restore_Lasting(t *testing.T) {
+	f := newHost(t)
+	d := NewLastingDir(f, "/var/lib/bale/acme", 0o700, Owner{})
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, d.Apply(t.Context()))
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+	assertMissing(t, f, "/var/lib/bale/acme")
+	assertMissing(t, f, "/var/lib/bale")
+
+	require.NoError(t, d.Apply(t.Context()))
+	require.NoError(t, f.WriteFile("/var/lib/bale/acme/account.json", []byte("{}\n"), 0o600))
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+	assert.Equal(t, "{}\n", readFile(t, f, "/var/lib/bale/acme/account.json"))
+
+	// State says so, for the undo of an apply that was cut off.
+	attrs, err := d.Attrs()
+	require.NoError(t, err)
+	assert.Contains(t, string(attrs), `"lasting":true`)
+
+	loaded, err := LoadDir(f, "/var/lib/bale/acme", attrs)
+	require.NoError(t, err)
+	require.NoError(t, loaded.Restore(t.Context(), snapshot))
+	assert.Equal(t, "{}\n", readFile(t, f, "/var/lib/bale/acme/account.json"))
+
+	// A purge still takes all of it.
+	require.NoError(t, loaded.Delete(t.Context(), true))
+	assertMissing(t, f, "/var/lib/bale/acme")
+
+	plain, err := NewDir(f, "/var/lib/bale/acme", 0o700, Owner{}).Attrs()
+	require.NoError(t, err)
+	assert.NotContains(t, string(plain), "lasting")
+}
+
 func TestDir_Restore_AlreadyGone(t *testing.T) {
 	f := newHost(t)
 	d := NewDir(f, testConfigDir, 0o700, testOwner)

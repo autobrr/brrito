@@ -318,6 +318,21 @@ const (
 	ProxyPasswordSecret = "password"
 )
 
+// The names a proxy's recipe gives what it serves https with. A proxy whose
+// recipe has no domain input serves http alone.
+const (
+	// ProxyDomainInput is the name the machine is reached by. With one, the
+	// proxy gets a certificate for it.
+	ProxyDomainInput = "domain"
+	// ProxyEmailInput is the address the certificate authority may write to.
+	ProxyEmailInput = "email"
+	// ProxyServerInput is the ACME directory URL of the authority.
+	ProxyServerInput = "acme_server"
+	// ProxyRedirectInput says whether port 80 sends its requests on to
+	// https, as true or false.
+	ProxyRedirectInput = "https_redirect"
+)
+
 // Proxy makes an app the proxy of the machine.
 type Proxy struct {
 	Type ProxyType `toml:"type"`
@@ -1094,6 +1109,31 @@ func (r *Recipe) validateProxy() error {
 	// nginx reads a bcrypt hash, and never the password itself.
 	if s, ok := r.Secrets[ProxyPasswordSecret]; !ok || s.Form != secret.FormBcrypt {
 		return errors.New("proxy needs a secret '%s' of form %s, the password of the login in front of the routes", ProxyPasswordSecret, secret.FormBcrypt)
+	}
+
+	return r.validateProxyTLS()
+}
+
+// validateProxyTLS checks the inputs of a proxy that can serve https. The
+// engine reads each of them by its name, so a recipe with a domain has them
+// all, and the two the user need not set have a default.
+func (r *Recipe) validateProxyTLS() error {
+	if _, ok := r.Inputs[ProxyDomainInput]; !ok {
+		return nil
+	}
+
+	for _, name := range []string{ProxyDomainInput, ProxyEmailInput, ProxyServerInput, ProxyRedirectInput} {
+		if input, ok := r.Inputs[name]; !ok || input.Type != InputTypeString {
+			return errors.New("proxy with an input '%s' needs a string input '%s'", ProxyDomainInput, name)
+		}
+	}
+
+	if value, _ := r.Inputs[ProxyServerInput].DefaultString(); value == "" {
+		return errors.New("proxy input '%s' needs a default, the certificate authority bale asks", ProxyServerInput)
+	}
+
+	if value, _ := r.Inputs[ProxyRedirectInput].DefaultString(); value != "true" && value != "false" {
+		return errors.New("proxy input '%s' needs the default true or false", ProxyRedirectInput)
 	}
 
 	return nil

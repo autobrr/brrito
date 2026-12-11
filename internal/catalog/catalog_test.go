@@ -546,6 +546,19 @@ func TestCatalog_Nginx(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "bale", user)
 	assert.Equal(t, secret.FormBcrypt, r.Secrets[recipe.ProxyPasswordSecret].Form)
+
+	// It serves http alone until it is given a domain. The certificate
+	// then comes from Let's Encrypt, and port 80 sends its requests on.
+	for name, want := range map[string]string{
+		recipe.ProxyDomainInput:   "",
+		recipe.ProxyEmailInput:    "",
+		recipe.ProxyServerInput:   "https://acme-v02.api.letsencrypt.org/directory",
+		recipe.ProxyRedirectInput: "true",
+	} {
+		got, ok := r.Inputs[name].DefaultString()
+		assert.True(t, ok, name)
+		assert.Equal(t, want, got, name)
+	}
 }
 
 func TestCatalog_Prowlarr(t *testing.T) {

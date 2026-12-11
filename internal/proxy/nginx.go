@@ -31,7 +31,29 @@ const (
 	// NginxDir holds what is bale's alone, and NginxRoutesDir the routes.
 	NginxDir       = "/etc/nginx/bale"
 	NginxRoutesDir = NginxDir + "/routes"
+
+	// NginxTLSServerPath holds the server that takes every request on port
+	// 443, once the machine has a certificate.
+	NginxTLSServerPath = "/etc/nginx/conf.d/bale-tls.conf"
+	// NginxRedirectDir holds what the server on port 80 reads ahead of its
+	// routes, and NginxRedirectPath what sends its requests on to https.
+	NginxRedirectDir  = NginxDir + "/redirect"
+	NginxRedirectPath = NginxRedirectDir + "/https.conf"
+	// ChallengeDir is where the answer to a certificate authority's
+	// question goes, which the server on port 80 hands out. It is outside
+	// /etc, since it holds nothing but what an apply puts there and takes
+	// away again.
+	ChallengeDir = "/var/lib/bale/acme-challenge"
 )
+
+// challengePath is where a certificate authority asks for the proof that a
+// machine answers for a name, as RFC 8555 has it.
+const challengePath = "/.well-known/acme-challenge/"
+
+// ChallengeFile is where the answer for a token goes.
+func ChallengeFile(token string) string {
+	return ChallengeDir + "/" + token
+}
 
 // NginxRoutePath is where the route of an instance is.
 func NginxRoutePath(instance string) string {
@@ -67,6 +89,18 @@ server {
     # another proxy, which nginx knows nothing of.
     absolute_redirect off;
 
+    # A certificate authority asks here for the proof that this machine
+    # answers for its name, and bale puts the answer there while it asks
+    # for a certificate.
+    location ^~ ` + challengePath + ` {
+        alias ` + ChallengeDir + `/;
+        default_type text/plain;
+    }
+
+    # With a certificate, what sends every other request on to https. The
+    # directory is there with a certificate alone.
+    include ` + NginxRedirectDir + `/*.conf;
+
     include ` + NginxRoutesDir + `/*.conf;
 
     location / {
@@ -74,6 +108,70 @@ server {
     }
 }
 `
+}
+
+// NginxTLSServer returns the server that takes every request on port 443
+// that no other server names, with the routes port 80 has. nginx reads the
+// certificate and its key as root, when it starts and at each reload.
+//
+// The protocols are named here, since the nginx.conf of the older releases
+// still allows TLS 1.0.
+func NginxTLSServer(certificate, key string) string {
+	return nginxHeader + `
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    server_name _;
+
+    ssl_certificate ` + certificate + `;
+    ssl_certificate_key ` + key + `;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    absolute_redirect off;
+
+    include ` + NginxRoutesDir + `/*.conf;
+
+    location / {
+        return 404;
+    }
+}
+`
+}
+
+// A name of the machine, as a certificate has it: labels of letters, digits
+// and dashes with dots between them, and at least two of them. It goes into
+// nginx's config and into a path as it is.
+var rxpDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// CheckDomain reports whether a name can be the one a machine has a
+// certificate for. A certificate authority gives none for an address, and
+// one for *.example.com takes a proof this bale cannot give.
+func CheckDomain(domain string) error {
+	if len(domain) > 253 || !rxpDomain.MatchString(domain) {
+		return errors.New("invalid domain '%s': must be a name such as box.example.com, in lower case, and no address", domain)
+	}
+
+	return nil
+}
+
+// NginxRedirect returns what the server on port 80 reads once the machine
+// has a certificate: every request goes on to https under the name the
+// certificate is for, but the one a certificate authority asks, which it
+// asks on port 80. nginx reads an if of the server ahead of its locations.
+//
+// The path is tested as nginx makes it out, with each .. taken, and not as
+// the request spells it: a path that starts as the authority's and leads
+// back out with .. is an app's, and would be served here without https.
+func NginxRedirect(domain string) (string, error) {
+	if err := CheckDomain(domain); err != nil {
+		return "", err
+	}
+
+	return nginxHeader + `
+if ($uri !~ "^` + regexp.QuoteMeta(challengePath) + `") {
+    return 301 https://` + domain + `$request_uri;
+}
+`, nil
 }
 
 // Route is one instance as the proxy serves it.
