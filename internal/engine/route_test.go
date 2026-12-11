@@ -116,6 +116,27 @@ func (h *gateHost) InstallPackages(ctx context.Context, names []string) error {
 	return nil
 }
 
+// gateCatalog is a catalog of a proxy, an app with a route and the demo
+// app, which has none.
+func gateCatalog(t *testing.T, gate string) *catalog.Catalog {
+	t.Helper()
+
+	c, err := catalog.NewCatalog(fstest.MapFS{
+		"gate/recipe.toml":            {Data: []byte(gate)},
+		"app/recipe.toml":             {Data: []byte(appRecipe(t))},
+		"app/versions.lock":           {Data: []byte(demoLock)},
+		"app/templates/config.toml":   {Data: []byte("port = {{inputs.port}}\n")},
+		"app/templates/managed.conf":  {Data: []byte("peer_port={{inputs.peer_port}}\n")},
+		"demo/recipe.toml":            {Data: []byte(demoRecipe)},
+		"demo/versions.lock":          {Data: []byte(demoLock)},
+		"demo/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
+		"demo/templates/managed.conf": {Data: []byte("peer_port={{inputs.peer_port}}\n")},
+	})
+	require.NoError(t, err)
+
+	return c
+}
+
 // newGateEngine returns an engine on a machine whose mirrors offer nginx,
 // with a catalog of a proxy, an app with a route and the demo app, which
 // has none. started says whether the package's scripts start nginx.
@@ -128,20 +149,7 @@ func newGateEngine(t *testing.T, started bool) (*Engine, *host.Fake, *state.Repo
 	e, f, repo := newEngine(t)
 	e.host = &gateHost{Fake: f}
 
-	c, err := catalog.NewCatalog(fstest.MapFS{
-		"gate/recipe.toml":            {Data: []byte(gateRecipe)},
-		"app/recipe.toml":             {Data: []byte(appRecipe(t))},
-		"app/versions.lock":           {Data: []byte(demoLock)},
-		"app/templates/config.toml":   {Data: []byte("port = {{inputs.port}}\n")},
-		"app/templates/managed.conf":  {Data: []byte("peer_port={{inputs.peer_port}}\n")},
-		"demo/recipe.toml":            {Data: []byte(demoRecipe)},
-		"demo/versions.lock":          {Data: []byte(demoLock)},
-		"demo/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
-		"demo/templates/managed.conf": {Data: []byte("peer_port={{inputs.peer_port}}\n")},
-	})
-	require.NoError(t, err)
-
-	e.recipes = c
+	e.recipes = gateCatalog(t, gateRecipe)
 
 	f.AddUser(host.User{Name: "www-data", UID: 33, GID: 33, Home: "/var/www"})
 	f.AddMirrorPackage("nginx")

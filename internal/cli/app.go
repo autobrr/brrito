@@ -6,10 +6,13 @@ import (
 	"os"
 	"time"
 
+	"github.com/autobrr/bale/internal/acme"
+	"github.com/autobrr/bale/internal/buildinfo"
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/proxy"
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
@@ -38,6 +41,7 @@ type engineService interface {
 	Install(ctx context.Context, req engine.Request) (*engine.Plan, error)
 	Repair(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Doctor(ctx context.Context, key state.Key) (*engine.Plan, error)
+	Renew(ctx context.Context) ([]*engine.Plan, error)
 	Remove(ctx context.Context, key state.Key, purge bool) error
 	CheckRemove(key state.Key, gone []state.Key) error
 	Secrets(key state.Key) (map[string]string, error)
@@ -89,5 +93,15 @@ func newEngine() (engineService, error) {
 	local := host.NewLocal()
 	artifacts := store.NewStore(local, &http.Client{Transport: transport}, storeDir, cacheDir)
 
-	return engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts), nil
+	e := engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts)
+
+	// The timer that renews a certificate runs this bale, from where it is.
+	self, err := os.Executable()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not find the path of bale")
+	}
+
+	e.SetCertificates(acme.NewClient(local, nil, proxy.ChallengeFile, "bale/"+buildinfo.Version), self)
+
+	return e, nil
 }

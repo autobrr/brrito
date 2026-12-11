@@ -109,6 +109,9 @@ func TestRoute(t *testing.T) {
 			"create proxy_file " + nginxLogins,
 			"create proxy_file " + nginxServer,
 			"create unit nginx.service",
+			"create dir /var/lib/bale/acme-challenge",
+			"create dir /var/lib/bale/acme",
+			"create dir /var/lib/bale/certificates",
 			"",
 		}, "\n"), bale(t, instance, "install", "nginx", "--dry-run"))
 

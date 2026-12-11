@@ -409,6 +409,55 @@ func TestParse_Proxy_Errors(t *testing.T) {
 	}
 }
 
+// testTLSInputs are what a proxy that can serve https has on top.
+const testTLSInputs = `
+[inputs.domain]
+type    = "string"
+default = ""
+
+[inputs.email]
+type    = "string"
+default = ""
+
+[inputs.acme_server]
+type    = "string"
+default = "https://acme.example.com/directory"
+
+[inputs.https_redirect]
+type    = "string"
+default = "true"
+`
+
+func TestParse_Proxy_TLS(t *testing.T) {
+	text := strings.Replace(testProxyRecipe, "[secrets.password]", testTLSInputs+"\n[secrets.password]", 1)
+
+	got, err := Parse(toFS(map[string]string{"recipe.toml": text}))
+	require.NoError(t, err)
+	assert.Contains(t, got.Inputs, ProxyDomainInput)
+
+	tests := []struct {
+		name    string
+		from    string
+		to      string
+		wantErr string
+	}{
+		{name: "no_email", from: "[inputs.email]\ntype    = \"string\"\ndefault = \"\"\n", to: "", wantErr: "proxy with an input 'domain' needs a string input 'email'"},
+		{name: "no_server", from: "[inputs.acme_server]\ntype    = \"string\"\ndefault = \"https://acme.example.com/directory\"\n", to: "", wantErr: "proxy with an input 'domain' needs a string input 'acme_server'"},
+		{name: "no_redirect", from: "[inputs.https_redirect]\ntype    = \"string\"\ndefault = \"true\"\n", to: "", wantErr: "proxy with an input 'domain' needs a string input 'https_redirect'"},
+		{name: "a_domain_that_is_a_port", from: "[inputs.domain]\ntype    = \"string\"\ndefault = \"\"", to: "[inputs.domain]\ntype = \"port\"", wantErr: "proxy with an input 'domain' needs a string input 'domain'"},
+		{name: "a_server_without_a_default", from: `default = "https://acme.example.com/directory"`, to: `default = ""`, wantErr: "proxy input 'acme_server' needs a default, the certificate authority bale asks"},
+		{name: "a_redirect_that_is_neither", from: `default = "true"`, to: `default = "yes"`, wantErr: "proxy input 'https_redirect' needs the default true or false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Contains(t, text, tt.from, "the test recipe changed and this case no longer breaks it")
+
+			_, err := Parse(toFS(map[string]string{"recipe.toml": strings.Replace(text, tt.from, tt.to, 1)}))
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 // Inputs and secrets stay refused for an app from a package that is no proxy.
 func TestParse_Package_NoProxy(t *testing.T) {
 	files := newPackageFS()

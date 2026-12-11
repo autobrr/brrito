@@ -31,6 +31,7 @@ sudo bale repair autobrr                 # put back what doctor reports
 sudo bale remove autobrr                 # remove, keeping config and data
 sudo bale remove autobrr --purge         # remove config and data too
 sudo bale apply                          # make the machine match bale.toml
+sudo bale renew                          # renew the certificates that are due
 ```
 
 A second instance of an app takes a name of its own, and bale picks a free port for it.
@@ -82,16 +83,26 @@ A qBittorrent that bale installs from now on is set up for nginx. One from befor
 
 Sonarr, Radarr and Prowlarr redirect a request on their own port to the same path under the base URL. qui does not: once it has a route, its API and its qBittorrent proxy on port 7476 are under `/qui/` too, so an app that calls `http://127.0.0.1:7476/proxy/...` has to call `http://127.0.0.1:7476/qui/proxy/...`, and the other way round once nginx is removed.
 
-> [!WARNING]
-> bale serves the routes over plain HTTP for now, so the login and everything behind it cross the network unencrypted. Until bale sets up TLS, reach port 80 through an SSH tunnel or a VPN, or put your own TLS in front.
+Without a domain bale serves the routes over plain HTTP, so the login and everything behind it cross the network unencrypted. Give nginx the name the machine is reached by, and bale gets a certificate for it from [Let's Encrypt](https://letsencrypt.org), serves the routes over HTTPS on port 443, and sends port 80 there:
 
 ```sh
-sudo bale install nginx --set user=me
+sudo bale install nginx --set domain=box.example.com --set email=me@example.com
 sudo bale install autobrr --owner me
 sudo bale secret nginx
 ```
 
-bale writes its part of nginx's config to `/etc/nginx/conf.d/bale.conf` and `/etc/nginx/bale/`, and turns off the package's default site, since its own server takes the requests on port 80 that no other site names. A site of your own in `sites-enabled` or `conf.d` is served next to it. Every change is tested with `nginx -t` before nginx reloads, and a change nginx refuses is taken back, so a mistake in a file of yours stops bale and never nginx. A remove is the exception: it goes through with a config nginx refuses, and nginx reads the result once the config loads again.
+Let's Encrypt asks the machine on port 80, under that name, for a file bale puts there, so the name has to lead to this machine and port 80 has to be open to the internet, at the install and at every renewal. Port 443 has to be free: bale's server takes the requests there that no other site names, so a site of your own cannot be the `default_server` on 443. Setting a domain agrees to the [terms of service](https://letsencrypt.org/repository/) of Let's Encrypt. `email` is optional, and is the address the authority may write to about the certificate. With a name that does not lead to the machine the install fails and is undone, and an nginx that was there keeps serving plain HTTP.
+
+A timer, `bale-renew.timer`, runs `bale renew` twice a day, which gets the next certificate once a third of the time of the current one is left, thirty days for one that is good for ninety, and has nginx read it without a restart. `sudo bale renew` does the same by hand, and until then `bale doctor` reports a certificate that is due. A certificate that is gone, or whose key is lost, comes back with `sudo bale repair nginx`. The timer runs the bale that set it up, from where that bale is, so run `sudo bale apply` after moving bale.
+
+`--set https_redirect=false` keeps port 80 serving the routes next to port 443. `--set acme_server=` names another authority that speaks ACME and asks over HTTP, such as the staging one of Let's Encrypt, and a certificate from the authority before is replaced at once. Taking the domain away with `--set domain=` goes back to plain HTTP.
+
+The certificate and its key are in `/var/lib/bale/certificates/<domain>/`, the key readable by root alone, and bale's account with the authority is in `/var/lib/bale/acme/`. They stay through a remove of nginx and through an install that fails after the authority gave them, since an authority gives a name only so many certificates a week, and the next install with that domain serves with the certificate that is there. `--purge` removes them.
+
+> [!WARNING]
+> Until nginx has a domain, reach port 80 through an SSH tunnel or a VPN, or put your own TLS in front.
+
+bale writes its part of nginx's config to `/etc/nginx/conf.d/bale.conf`, `/etc/nginx/bale/` and, with a domain, `/etc/nginx/conf.d/bale-tls.conf`, and turns off the package's default site, since its own server takes the requests on port 80 that no other site names. A site of your own in `sites-enabled` or `conf.d` is served next to it. Every change is tested with `nginx -t` before nginx reloads, and a change nginx refuses is taken back, so a mistake in a file of yours stops bale and never nginx. A remove is the exception: it goes through with a config nginx refuses, and nginx reads the result once the config loads again.
 
 An nginx that an earlier bale installed gets all of this at the next `sudo bale apply`, which turns off the package's default site with the rest. If that site is what you serve on port 80, move it to a site of your own first.
 

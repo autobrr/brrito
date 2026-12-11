@@ -27,6 +27,18 @@ server {
     # another proxy, which nginx knows nothing of.
     absolute_redirect off;
 
+    # A certificate authority asks here for the proof that this machine
+    # answers for its name, and bale puts the answer there while it asks
+    # for a certificate.
+    location ^~ /.well-known/acme-challenge/ {
+        alias /var/lib/bale/acme-challenge/;
+        default_type text/plain;
+    }
+
+    # With a certificate, what sends every other request on to https. The
+    # directory is there with a certificate alone.
+    include /etc/nginx/bale/redirect/*.conf;
+
     include /etc/nginx/bale/routes/*.conf;
 
     location / {
@@ -34,6 +46,86 @@ server {
     }
 }
 `, NginxServer())
+}
+
+func TestNginxTLSServer(t *testing.T) {
+	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    server_name _;
+
+    ssl_certificate /var/lib/bale/certificates/box.example.com/fullchain.pem;
+    ssl_certificate_key /var/lib/bale/certificates/box.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    absolute_redirect off;
+
+    include /etc/nginx/bale/routes/*.conf;
+
+    location / {
+        return 404;
+    }
+}
+`, NginxTLSServer("/var/lib/bale/certificates/box.example.com/fullchain.pem", "/var/lib/bale/certificates/box.example.com/privkey.pem"))
+}
+
+func TestNginxRedirect(t *testing.T) {
+	got, err := NginxRedirect("box.example.com")
+	require.NoError(t, err)
+
+	// The authority's question stays on port 80, where it asks it.
+	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+
+if ($uri !~ "^/\.well-known/acme-challenge/") {
+    return 301 https://box.example.com$request_uri;
+}
+`, got)
+
+	_, err = NginxRedirect("box.example.com$uri")
+	require.ErrorContains(t, err, "invalid domain 'box.example.com$uri'")
+}
+
+func TestCheckDomain(t *testing.T) {
+	for _, domain := range []string{
+		"box.example.com",
+		"a.io",
+		"my-box.seed-box.example.com",
+		"1.example.com",
+		"xn--bcher-kva.example",
+		strings.Repeat("a", 63) + ".example.com",
+	} {
+		assert.NoError(t, CheckDomain(domain), domain)
+	}
+
+	for _, domain := range []string{
+		"",
+		"localhost",
+		"1.2.3.4",
+		"::1",
+		"*.example.com",
+		"Box.example.com",
+		"box.example.com.",
+		".example.com",
+		"box..example.com",
+		"-box.example.com",
+		"box-.example.com",
+		"box.example.com;",
+		"box.example.com/x",
+		"box.example.com\n",
+		"box example.com",
+		"../etc",
+		"box.example.c0m-",
+		strings.Repeat("a", 64) + ".example.com",
+		strings.Repeat("a.", 127) + "com",
+	} {
+		assert.ErrorContains(t, CheckDomain(domain), "invalid domain", "%q", domain)
+	}
+}
+
+func TestChallengeFile(t *testing.T) {
+	assert.Equal(t, "/var/lib/bale/acme-challenge/abc_DEF-123", ChallengeFile("abc_DEF-123"))
 }
 
 func TestNginxRoute(t *testing.T) {

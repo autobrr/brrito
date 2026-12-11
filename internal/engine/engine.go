@@ -111,6 +111,11 @@ type Engine struct {
 	healthTimeout  time.Duration
 	healthInterval time.Duration
 	listener       func(Event)
+	// issuer asks a certificate authority for a proxy's certificate, and
+	// bale is the path of the program the renewal timer runs. A proxy with
+	// a domain needs both.
+	issuer certificateIssuer
+	bale   string
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {

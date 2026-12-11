@@ -195,6 +195,16 @@ func variantChanges(i *instance) []resource.Difference {
 	return changes
 }
 
+// rereadField names the difference of a step that only tells the proxy of
+// what is there.
+const rereadField = "proxy"
+
+// rereader is a file the proxy reads, or its certificate: the proxy can be
+// told of one that is as it should be.
+type rereader interface {
+	Reread()
+}
+
 // resume marks the app for a restart when an apply of the instance was cut
 // off and left its journal.
 //
@@ -203,9 +213,9 @@ func variantChanges(i *instance) []resource.Difference {
 // and the app runs on what was there before. The journal is the one thing
 // that knows, so a unit that needs nothing restarts all the same.
 //
-// A file of the proxy's is the same: the kill can come between the write
-// and the reload, and the proxy is another instance's unit as often as not.
-// The proxy is told of each again.
+// A file of the proxy's, or its certificate, is the same: the kill can come
+// between the write and the reload, and the proxy is another instance's unit
+// as often as not. The proxy is told of each again.
 func (e *Engine) resume(plan *Plan) error {
 	cutOff, err := e.cutOff(plan.Instance.Key)
 	if err != nil || !cutOff {
@@ -217,12 +227,12 @@ func (e *Engine) resume(plan *Plan) error {
 			continue
 		}
 
-		if file, ok := step.resource.(*resource.ProxyFile); ok {
+		if file, ok := step.resource.(rereader); ok {
 			file.Reread()
 
 			plan.Steps[n].Action = ActionUpdate
 			plan.Steps[n].Differences = append(plan.Steps[n].Differences, resource.Difference{
-				Field: "proxy",
+				Field: rereadField,
 				Have:  "may not have read it in an apply that did not finish",
 				Want:  "read",
 			})
@@ -324,18 +334,19 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 		desired = append(desired, r)
 	}
 
-	switch {
-	case i.recipe.Service == nil:
-	case i.recipe.Service.Unit != "":
-		desired = append(desired, resource.NewPackagedUnit(e.host, i.unit()))
-	default:
-		text, err := i.unitText()
-		if err != nil {
-			return nil, err
-		}
-
-		desired = append(desired, resource.NewUnit(e.host, e.host, i.unit(), []byte(text)))
+	service, err := e.service(i)
+	if err != nil {
+		return nil, err
 	}
+
+	desired = append(desired, service...)
+
+	tls, err := e.tlsConfig(i)
+	if err != nil {
+		return nil, err
+	}
+
+	desired = append(desired, tls...)
 
 	route, err := e.route(i)
 	if err != nil {
@@ -350,6 +361,24 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 	}
 
 	return append(desired, hooks...), nil
+}
+
+// service builds the unit the instance runs as: the one its package ships,
+// or one bale writes. A recipe without a service has none.
+func (e *Engine) service(i *instance) ([]managed, error) {
+	switch {
+	case i.recipe.Service == nil:
+		return nil, nil
+	case i.recipe.Service.Unit != "":
+		return []managed{resource.NewPackagedUnit(e.host, i.unit())}, nil
+	}
+
+	text, err := i.unitText()
+	if err != nil {
+		return nil, err
+	}
+
+	return []managed{resource.NewUnit(e.host, e.host, i.unit(), []byte(text))}, nil
 }
 
 // hooks builds the recipe's hooks, each of which runs as the instance's
@@ -531,6 +560,10 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 		r, err = resource.LoadProxyFile(e.host, e.host, recorded.ID, recorded.Attrs)
 	case resource.KindDisabledSite:
 		r, err = resource.LoadDisabledSite(e.host, e.host, recorded.ID, recorded.Attrs)
+	case resource.KindCertificate:
+		r, err = resource.LoadCertificate(e.host, e.host, recorded.ID, recorded.Attrs)
+	case resource.KindTimer:
+		r, err = resource.LoadTimer(e.host, e.host, recorded.ID, recorded.Attrs)
 	default:
 		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
 	}

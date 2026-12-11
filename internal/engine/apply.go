@@ -536,6 +536,12 @@ func changed(steps []Step) bool {
 			return false
 		}
 
+		// The proxy reads a new certificate at a reload, which the
+		// certificate asks for itself, and a timer is no part of the app.
+		if step.Kind == resource.KindCertificate || step.Kind == resource.KindTimer {
+			return false
+		}
+
 		// A package that is there and only gets another mark in apt's
 		// records is the same files as before.
 		return step.Kind != resource.KindPackage || step.Action != ActionUpdate
