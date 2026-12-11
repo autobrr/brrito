@@ -680,7 +680,9 @@ func (e *Engine) pickVersion(i *instance, req Request, running string) (string, 
 	newest, found := lock.NewestWithin(req.Version, e.arch, i.variants)
 
 	switch {
-	case found && req.Upgrade && running != "" && !lock.Newer(newest.Version, running):
+	// Only a version known to be older is refused. One the lock cannot
+	// place, as a pre-release that left it, is what the entry asks for.
+	case found && req.Upgrade && running != "" && lock.Newer(running, newest.Version):
 		return "", errors.Invalid("instance %s runs %s, and its version %s allows %s at most: an upgrade moves no app to an older version, which bale install --version does", i.key, running, req.Version, newest.Version)
 	case found:
 		return newest.Version, nil

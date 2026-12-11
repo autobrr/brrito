@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,6 +145,62 @@ func TestData_Restore_AllOrNothing(t *testing.T) {
 	assert.Equal(t, "notes 1", content(t, f, notes))
 }
 
+// stuckRename is a machine on which one file cannot be renamed into place.
+type stuckRename struct {
+	*host.Fake
+
+	path string
+}
+
+func (h *stuckRename) Rename(oldname, newname string) error {
+	if newname == h.path {
+		return errors.Wrap(syscall.EPERM, "could not rename: %s", oldname)
+	}
+
+	return h.Fake.Rename(oldname, newname)
+}
+
+// A file that cannot be put in place is no reason to leave the others, and
+// the restore says so, for its caller to run it again. It leaves no file of
+// its own behind.
+func TestData_Restore_PlaceFails(t *testing.T) {
+	d, f := newData(t)
+
+	notes := testConfigDir + "/notes.db"
+	require.NoError(t, f.WriteFile(notes, []byte("notes 1"), 0o600))
+	require.NoError(t, f.Chown(notes, testOwner.UID, testOwner.GID))
+
+	d.Files = []string{testDB, testWAL, notes}
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, f.WriteFile(testDB, []byte("schema 2"), 0o600))
+	require.NoError(t, f.WriteFile(testWAL, []byte("pages"), 0o600))
+	require.NoError(t, f.WriteFile(notes, []byte("notes 2"), 0o600))
+
+	d.files = &stuckRename{Fake: f, path: testDB}
+
+	err = d.Restore(t.Context(), snapshot)
+	require.ErrorIs(t, err, syscall.EPERM)
+	require.ErrorContains(t, err, "could not put back "+testDB)
+
+	assert.Equal(t, "schema 2", content(t, f, testDB))
+	assert.Equal(t, "notes 1", content(t, f, notes))
+
+	_, err = f.Lstat(testWAL)
+	require.ErrorIs(t, err, syscall.ENOENT, "the journal the newer version made is gone")
+
+	for _, name := range d.Files {
+		_, err = f.Lstat(name + restoreSuffix)
+		require.ErrorIs(t, err, syscall.ENOENT, name)
+	}
+
+	d.files = f
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+	assert.Equal(t, "schema 1", content(t, f, testDB))
+}
+
 // A link the owner put on the way since the copy is not followed out of
 // their home, where root would write a database over a file of its own.
 func TestData_Restore_LinkOnTheWay(t *testing.T) {
@@ -153,6 +210,7 @@ func TestData_Restore_LinkOnTheWay(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, f.MkdirAll("/etc", 0o755))
+	require.NoError(t, f.WriteFile("/etc/autobrr.db"+restoreSuffix, []byte("root's"), 0o600))
 	require.NoError(t, f.RemoveAll(testConfigDir))
 	require.NoError(t, f.Symlink("/etc", testConfigDir))
 
@@ -161,6 +219,9 @@ func TestData_Restore_LinkOnTheWay(t *testing.T) {
 
 	_, err = f.Stat("/etc/autobrr.db")
 	require.ErrorIs(t, err, syscall.ENOENT)
+
+	// Nor does the restore that gave up take a file away through it.
+	assert.Equal(t, "root's", content(t, f, "/etc/autobrr.db"+restoreSuffix))
 }
 
 // A file the app deleted since comes back, and a second snapshot starts over

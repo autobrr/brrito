@@ -310,6 +310,23 @@ func TestPlan_Upgrade_LockMoved(t *testing.T) {
 			wantHeld: "5.1.0",
 		},
 		{
+			// The entry names the release, and nothing says the app runs
+			// a newer one.
+			name:     "named_version_to_its_release",
+			first:    []string{"5.0.3-rc1"},
+			later:    []string{"5.1.0", "5.0.3"},
+			req:      Request{Upgrade: true, Version: "5.0.3"},
+			want:     "5.0.3",
+			wantHeld: "5.1.0",
+		},
+		{
+			name:  "with_a_letter_in_front",
+			first: []string{"v5.0.3"},
+			later: []string{"v5.1.0"},
+			req:   Request{Upgrade: true},
+			want:  "v5.1.0",
+		},
+		{
 			name:  "newer_than_the_lock",
 			first: []string{"5.2.0"},
 			later: []string{"5.1.0", "5.0.3"},
@@ -764,6 +781,25 @@ func TestUpgrade_Killed(t *testing.T) {
 		assert.Equal(t, before, picture(t, f, testHome, testUnitDir, testStateDir))
 	})
 
+	// An install of the version before is the undo by another name, and
+	// starts that version on the files it left.
+	t.Run("next_apply_goes_back", func(t *testing.T) {
+		f, before := killed(t)
+
+		e, _, _ := withEngine(t, f)
+		e.recipes = demoCatalog(t, demoRecipe+"\n[data]\nfiles = [\"{{config_dir}}/demo.db\"]\n")
+		healthy(f)
+
+		started := f.Unit(demoUnit).Starts
+
+		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"})
+		require.NoError(t, err)
+
+		assert.Equal(t, before, picture(t, f, testHome, testUnitDir, testStateDir))
+		assert.Equal(t, started+1, f.Unit(demoUnit).Starts)
+		assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+	})
+
 	t.Run("next_apply_finishes", func(t *testing.T) {
 		f, _ := killed(t)
 
@@ -994,6 +1030,101 @@ func TestUpgrade_DataNotRestored(t *testing.T) {
 	require.ErrorContains(t, err, "did not become healthy")
 	assert.Equal(t, before, picture(t, f, testHome, testUnitDir, testStateDir))
 	assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+}
+
+// After an undo that could not put the data back, whatever starts the app
+// next starts it on the files from before: a repair starts the new version
+// on them again, and an install of the version before starts that.
+func TestUpgrade_DataNotRestored_NextStart(t *testing.T) {
+	// found is what the new version found in the database at each start.
+	left := func(t *testing.T) (e *Engine, f *host.Fake, found *[]string) {
+		t.Helper()
+
+		e, f, _ = dataEngine(t)
+		found = new([]string)
+
+		answers := false
+
+		f.OnHTTP(func(string) (int, error) {
+			if f.Unit(demoUnit).Active != host.UnitActive {
+				return 0, syscall.ECONNREFUSED
+			}
+
+			target, err := f.Readlink(demoLink)
+			if err != nil || target != storeDir("2.0.0") {
+				return 200, nil
+			}
+
+			if data, _ := f.ReadFile(demoDB); string(data) != "schema 2" {
+				*found = append(*found, string(data))
+				_ = f.WriteFile(demoDB, []byte("schema 2"), 0o600)
+			}
+
+			if !answers {
+				return 500, nil
+			}
+
+			return 200, nil
+		})
+
+		e.healthTimeout = 20 * time.Millisecond
+
+		failing := &failingHost{Fake: f, fail: true, path: demoDB + ".bale-restore"}
+		e.host = failing
+
+		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Upgrade: true})
+		require.ErrorContains(t, err, "left instance ze0s/demo stopped")
+
+		journal, err := f.ReadFile(demoJournal)
+		require.NoError(t, err)
+		assert.Contains(t, string(journal), `"data_pending": true`)
+
+		failing.fail, answers = false, true
+
+		return e, f, found
+	}
+
+	t.Run("repair", func(t *testing.T) {
+		e, f, found := left(t)
+
+		_, err := e.Repair(t.Context(), demoKey)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"schema 1", "schema 1"}, *found)
+		assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+
+		target, err := f.Readlink(demoLink)
+		require.NoError(t, err)
+		assert.Equal(t, storeDir("2.0.0"), target)
+
+		for _, gone := range []string{demoData, demoJournal} {
+			_, err = f.Stat(gone)
+			require.ErrorIs(t, err, syscall.ENOENT, gone)
+		}
+	})
+
+	t.Run("version_before", func(t *testing.T) {
+		e, f, found := left(t)
+
+		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"})
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"schema 1"}, *found)
+		assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+
+		data, err := f.ReadFile(demoDB)
+		require.NoError(t, err)
+		assert.Equal(t, "schema 1", string(data))
+
+		target, err := f.Readlink(demoLink)
+		require.NoError(t, err)
+		assert.Equal(t, storeDir("1.0.0"), target)
+
+		for _, gone := range []string{demoData, demoJournal} {
+			_, err = f.Stat(gone)
+			require.ErrorIs(t, err, syscall.ENOENT, gone)
+		}
+	})
 }
 
 // The copy outlives a journal that cannot be removed: an undo that follows

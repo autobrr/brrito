@@ -214,6 +214,17 @@ type artifactSnapshot struct {
 	Target string `json:"target,omitzero"`
 }
 
+// ArtifactTarget returns where an artifact link pointed when the snapshot
+// was taken, and nothing for a link that was not there.
+func ArtifactTarget(snapshot jsontext.Value) (string, error) {
+	var found artifactSnapshot
+	if err := json.Unmarshal(snapshot, &found); err != nil {
+		return "", errors.Wrap(err, "could not read snapshot of artifact link")
+	}
+
+	return found.Target, nil
+}
+
 func (a *Artifact) Snapshot(_ context.Context) (jsontext.Value, error) {
 	var snapshot artifactSnapshot
 

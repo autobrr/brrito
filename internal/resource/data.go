@@ -245,36 +245,49 @@ func (c *contextReader) Read(p []byte) (int, error) {
 //
 // Every copy first goes to a file next to the one it replaces. Only when all
 // of them are there are they renamed into place. A restore that fails for
-// one file, as on a full disk, then leaves the app's files as they were, and
-// never an old database next to a new journal of it. The rename also means
-// no reader finds half a file, and a symlink put at the file's path since is
-// replaced and not written through.
+// one file while it copies, as on a full disk, then leaves the app's files
+// as they were. The rename also means no reader finds half a file, and a
+// symlink put at the file's path since is replaced and not written through.
+//
+// A rename or a remove that fails leaves the files it is of as the newer
+// version made them, next to the others that went back. The restore still
+// takes every other file, and its error is the caller's sign to run it
+// again before anything reads the files.
 func (d *Data) Restore(ctx context.Context, data jsontext.Value) error {
 	var snapshot dataSnapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return errors.Wrap(err, "could not read snapshot of the data: %s", d.Dir)
 	}
 
-	if err := d.stage(ctx, snapshot); err != nil {
-		// Best effort. The restore already failed, and that is the error to report.
-		for _, file := range snapshot.Files {
-			_ = d.files.Remove(file.Path + restoreSuffix)
-		}
+	staged, err := d.stage(ctx, snapshot)
+	if err != nil {
+		d.unstage(staged)
 
 		return err
 	}
 
-	var dirs []string
+	var (
+		dirs     []string
+		failures []error
+	)
 
 	for _, file := range snapshot.Files {
 		changed, err := d.place(file)
 		if err != nil {
-			return err
+			failures = append(failures, err)
+
+			continue
 		}
 
 		if dir := filepath.Dir(file.Path); changed && !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}
+	}
+
+	if len(failures) > 0 {
+		d.unstage(staged)
+
+		return errors.Join(failures...)
 	}
 
 	// The files are on disk before the engine drops the copies.
@@ -285,6 +298,14 @@ func (d *Data) Restore(ctx context.Context, data jsontext.Value) error {
 	}
 
 	return nil
+}
+
+// unstage removes what stage wrote and no rename took. Best effort: the
+// restore already failed, and that is the error to report.
+func (d *Data) unstage(staged []string) {
+	for _, tmp := range staged {
+		_ = d.files.Remove(tmp)
+	}
 }
 
 // place renames the staged copy of a file into place, or removes a file
@@ -306,11 +327,14 @@ func (d *Data) place(file dataFile) (bool, error) {
 	return err == nil, nil
 }
 
-// stage writes each copy next to the file it is to replace.
-func (d *Data) stage(ctx context.Context, snapshot dataSnapshot) error {
+// stage writes each copy next to the file it is to replace, and returns the
+// files it wrote, also when it fails.
+func (d *Data) stage(ctx context.Context, snapshot dataSnapshot) ([]string, error) {
+	var staged []string
+
 	for n, file := range snapshot.Files {
 		if err := checkLinks(d.files, filepath.Dir(file.Path), d.Owner); err != nil {
-			return err
+			return staged, err
 		}
 
 		if !file.Exists {
@@ -321,25 +345,27 @@ func (d *Data) stage(ctx context.Context, snapshot dataSnapshot) error {
 
 		// An undo that was cut off may have left one.
 		if err := d.files.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errors.Wrap(err, "could not put back %s", file.Path)
+			return staged, errors.Wrap(err, "could not put back %s", file.Path)
 		}
 
 		source, err := d.files.Open(d.copyPath(n))
 		if err != nil {
-			return errors.Wrap(err, "could not put back %s", file.Path)
+			return staged, errors.Wrap(err, "could not put back %s", file.Path)
 		}
+
+		staged = append(staged, tmp)
 
 		err = d.files.CreateFile(tmp, &contextReader{ctx: ctx, r: source}, fs.FileMode(file.Perm))
 		_ = source.Close()
 
 		if err != nil {
-			return errors.Wrap(err, "could not put back %s", file.Path)
+			return staged, errors.Wrap(err, "could not put back %s", file.Path)
 		}
 
 		if err := d.files.Chown(tmp, file.Owner.UID, file.Owner.GID); err != nil {
-			return errors.Wrap(err, "could not put back %s", file.Path)
+			return staged, errors.Wrap(err, "could not put back %s", file.Path)
 		}
 	}
 
-	return nil
+	return staged, nil
 }

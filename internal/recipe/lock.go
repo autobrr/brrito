@@ -153,8 +153,10 @@ func (l *Lock) Newer(a, b string) bool {
 }
 
 // leadingNumbers returns the numbers a version starts with: 5.0.3 for
-// 5.0.3-rc1, and none for a version such as nightly.
+// 5.0.3-rc1 and for v5.0.3, and none for a version such as nightly.
 func leadingNumbers(version string) []uint64 {
+	version = strings.TrimPrefix(version, "v")
+
 	end := strings.IndexFunc(version, func(r rune) bool { return r != '.' && (r < '0' || r > '9') })
 	if end < 0 {
 		end = len(version)

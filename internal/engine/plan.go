@@ -90,6 +90,9 @@ type Plan struct {
 	// data is set when the apply changes the build an instance runs and the
 	// recipe names data files: the apply copies them first.
 	data *resource.Data
+	// build is the store directory of the build the apply puts the instance
+	// on, none for an instance that runs no artifact.
+	build string
 }
 
 // Changes reports whether an apply of the plan would change the machine.
@@ -158,6 +161,12 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	if plan.data, err = e.data(i); err != nil {
 		return nil, err
+	}
+
+	// Only a recipe with data files has a copy that asks where the apply
+	// is headed, and such a recipe has an artifact.
+	if i.recipe.Data != nil {
+		plan.build = e.store.Dir(i.storeArtifact())
 	}
 
 	return plan, nil

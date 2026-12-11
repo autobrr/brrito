@@ -41,6 +41,9 @@ type journal struct {
 	// Before is the instance as state held it, null for a new instance.
 	Before *state.Instance `json:"before"`
 	Steps  []journalStep   `json:"steps"`
+	// DataPending says an undo could not put the data files back. The copy
+	// is then still what the app has to start on, whatever starts it.
+	DataPending bool `json:"data_pending,omitzero"`
 
 	files journalFiles
 	path  string
@@ -135,6 +138,17 @@ func (j *journal) drop(kind, id string) error {
 	j.Steps = slices.DeleteFunc(j.Steps, func(step journalStep) bool {
 		return step.Kind == kind && step.ID == id
 	})
+
+	return j.write()
+}
+
+// pend notes whether the data files still have to go back.
+func (j *journal) pend(pending bool) error {
+	if j.DataPending == pending {
+		return nil
+	}
+
+	j.DataPending = pending
 
 	return j.write()
 }

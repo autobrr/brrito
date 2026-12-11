@@ -205,8 +205,16 @@ func (e *Engine) keepData(ctx context.Context, plan *Plan, j *journal) error {
 	key := plan.Instance.Key
 
 	kept, err := e.keptData(ctx, plan, j)
-	if err != nil || kept || plan.data == nil {
+	if err != nil {
 		return err
+	}
+
+	if kept {
+		return e.returnData(ctx, plan, j)
+	}
+
+	if plan.data == nil {
+		return nil
 	}
 
 	for _, step := range plan.Steps {
@@ -277,6 +285,72 @@ func (e *Engine) keptData(ctx context.Context, plan *Plan, j *journal) (bool, er
 	}
 
 	return false, nil
+}
+
+// returnData puts the copy the journal holds back before the apply starts
+// the app, in the two cases where the app would otherwise start on files
+// that are not those of its build.
+//
+// One is an undo that could not put them back, which may have left some of
+// them old and some new. The app then starts on the files from before,
+// whichever build the apply starts: the new one migrates them once more.
+//
+// The other is an apply that goes back to the build the copy is of, as the
+// user does who installs the version before after an upgrade went wrong.
+// That is the undo by another name, and the old build would not read what
+// the new one made of its files.
+//
+// The copy stays in the journal, for the undo of this apply.
+func (e *Engine) returnData(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	back, err := e.goesBack(plan, j)
+	if err != nil {
+		return err
+	}
+
+	if !back && !j.DataPending {
+		return nil
+	}
+
+	if err := e.stop(ctx, plan, j); err != nil {
+		return err
+	}
+
+	for _, recorded := range j.Steps {
+		if recorded.Kind != resource.KindData {
+			continue
+		}
+
+		data, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
+		if err != nil {
+			return err
+		}
+
+		if err := data.Restore(ctx, recorded.Snapshot); err != nil {
+			return errors.Wrap(err, "could not apply instance: %s", key)
+		}
+	}
+
+	return j.pend(false)
+}
+
+// goesBack reports whether the apply puts the instance on the build its
+// link pointed at before the apply the journal is of.
+func (e *Engine) goesBack(plan *Plan, j *journal) (bool, error) {
+	link := resource.NewArtifact(e.host, e.store, e.link(plan.Instance.Key), store.Artifact{})
+
+	before, ok := j.snapshot(link.Kind(), link.ID())
+	if !ok || plan.build == "" {
+		return false, nil
+	}
+
+	target, err := resource.ArtifactTarget(before)
+	if err != nil {
+		return false, errors.Wrap(err, "could not apply instance: %s", plan.Instance.Key)
+	}
+
+	return target == plan.build, nil
 }
 
 // linkMoved reports whether the instance's link points elsewhere than it did
@@ -947,15 +1021,15 @@ func undone(steps []undoStep) []managed {
 // When the data files cannot be put back, nothing else is. The app stays
 // stopped, on the new build: started on the build from before, it would run
 // on data the newer one changed, which is what the copy is there to prevent.
-// The journal and the copy stay, and the link still says that the app may
-// have run the new build, so the next apply or repair keeps the copy and
-// tries again.
+// The journal and the copy stay, and the journal says the files are still
+// to go back, which the next apply or repair does before it starts the app.
 func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 	var (
 		failures []error
 		data     []undoStep
 		steps    []undoStep
 		units    []undoStep
+		lost     bool
 	)
 
 	stop, cancel := context.WithTimeout(ctx, rollbackTimeout)
@@ -965,6 +1039,7 @@ func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 		r, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
 		if err != nil {
 			failures = append(failures, err)
+			lost = lost || recorded.Kind == resource.KindData
 
 			continue
 		}
@@ -989,8 +1064,17 @@ func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 
 	for _, step := range data {
 		if err := restore(ctx, step); err != nil {
-			return append(failures, err, errors.New("left instance %s stopped: its data could not be put back, and the version before would run on what the newer one made of it", key))
+			failures = append(failures, err)
+			lost = true
 		}
+	}
+
+	if lost {
+		if err := j.pend(true); err != nil {
+			failures = append(failures, err)
+		}
+
+		return append(failures, errors.New("left instance %s stopped: its data could not be put back, and the version before would run on what the newer one made of it", key))
 	}
 
 	if err := e.sharePackages(key, undone(steps)); err != nil {

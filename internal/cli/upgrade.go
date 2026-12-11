@@ -36,7 +36,8 @@ back and the others still run. What else an app's entry asks for is applied
 with the upgrade, as bale apply does.
 
 With --output=json the events of each app are followed by its plan, which
-names the version it ran and the one it runs now.`
+names the version it ran and the one it runs now. An app the upgrade leaves
+out has neither.`
 
 func CommandUpgrade(a *app) *cobra.Command {
 	var command = &cobra.Command{

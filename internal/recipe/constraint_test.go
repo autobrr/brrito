@@ -130,6 +130,8 @@ func TestLock_Newer(t *testing.T) {
 		// The numbers a version starts with say enough when they differ,
 		// listed or not.
 		{"5.10.0", "6.0.0-beta", false},
+		{"v6.0.0", "v5.10.0", true},
+		{"v5.10.0", "6.0.0", false},
 		{"6.0.0-beta", "5.10.0", true},
 		{"5.1.0-rc1", "5.0.3", true},
 		{"5.0.3", "5.1.0-rc1", false},
