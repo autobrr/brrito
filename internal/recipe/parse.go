@@ -19,7 +19,8 @@ const (
 )
 
 // Parse reads the recipe in fsys, a directory holding recipe.toml,
-// versions.lock and the templates the recipe names, and checks all of it.
+// versions.lock and the templates the recipe names, and checks all of it. A
+// recipe whose app comes as a package has no versions.lock.
 //
 // A recipe that parses is one the engine can run: every key is known, every
 // template exists and every variable in use is defined.
@@ -50,6 +51,24 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 
 	if err := r.validate(); err != nil {
 		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
+	}
+
+	if r.Machine() {
+		// A lock would pin a version, and apt installs the one the release
+		// ships. The recipe gets a lock with no versions, so that no reader
+		// of it has to ask which kind of recipe this is.
+		_, err := fs.Stat(fsys, lockFile)
+		if err == nil {
+			return nil, errors.New("invalid recipe %s: %s pins downloads, and source.package takes the version the release ships", r.Name, lockFile)
+		}
+
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.Wrap(err, "could not read recipe %s: %s", r.Name, lockFile)
+		}
+
+		r.Lock = &Lock{Schema: LockSchemaVersion}
+
+		return &r, nil
 	}
 
 	var lock Lock

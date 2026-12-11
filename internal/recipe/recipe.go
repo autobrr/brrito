@@ -26,6 +26,8 @@ const (
 	// An app runs as its owner, who cannot listen on a port below 1024.
 	lowestPort  = 1024
 	highestPort = 65535
+	// An app from a package starts as root, which can listen on any port.
+	lowestPackagePort = 1
 
 	// One check can take the 5 seconds host.Local gives a request, and an
 	// answer counts once the next check finds the unit on the same run.
@@ -46,7 +48,14 @@ var (
 	// A variant value goes into error messages and templates, such as an
 	// image tag, so it is held to what is safe in either.
 	rxpVariantValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
+	// The unit a package ships, by its full name. A template such as
+	// getty@.service names no service on its own, and an instance of one,
+	// such as postgresql@16-main.service, is left out until a recipe needs it.
+	rxpUnitName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,240}\.service$`)
 )
+
+// bale's own units start with this, so a package's unit may not.
+const ownUnitPrefix = "bale-"
 
 // Recipe is one app as recipe.toml declares it, with its lock file and its
 // templates loaded.
@@ -155,10 +164,18 @@ func (s Secret) Generate() string {
 }
 
 // Source lists the ways to obtain the app and names the one used by default.
+// A recipe declares one kind for now.
 type Source struct {
 	Default  string    `toml:"default"`
 	Prebuilt *Prebuilt `toml:"prebuilt"`
+	Package  *Package  `toml:"package"`
 }
+
+// Kinds of source.
+const (
+	SourcePrebuilt = "prebuilt"
+	SourcePackage  = "package"
+)
 
 // Formats a prebuilt download comes in.
 const (
@@ -177,6 +194,20 @@ type Prebuilt struct {
 	// Bins are the executables inside the download, as paths relative to its
 	// root. They are what {{bin}} holds.
 	Bins []string `toml:"bins"`
+}
+
+// Package is the app as an apt package from the distro's own repos, such as
+// nginx. It takes the version the release ships, so the recipe has no
+// versions.lock.
+//
+// A package is installed once on a machine and sets itself up: it brings its
+// own unit, its own user and its own config. So the app has one instance, no
+// owner, and none of what a recipe gives an owner's app: inputs, variants,
+// secrets, dirs, files and hooks.
+type Package struct {
+	// Name is the package that is the app. What it needs beside it comes as
+	// its dependencies, and anything more goes in [apt].
+	Name string `toml:"name"`
 }
 
 type Dir struct {
@@ -210,8 +241,13 @@ type File struct {
 }
 
 type Service struct {
-	// Exec is the command line that starts the app in the foreground.
+	// Exec is the command line that starts the app in the foreground. bale
+	// writes a unit around it.
 	Exec string `toml:"exec"`
+	// Unit names the unit an app from a package ships, such as
+	// nginx.service, in place of Exec. bale starts it and has it start at
+	// boot, and never writes its file.
+	Unit string `toml:"unit"`
 	// Env is the environment the app starts with. An input goes here or into
 	// Exec when a change to it has to reach an app that is already installed:
 	// the engine rewrites the service on every apply, and a seeded file never.
@@ -333,10 +369,21 @@ func (p Perm) Or(fallback fs.FileMode) fs.FileMode {
 	return p.mode
 }
 
+// Machine reports whether the app is installed once for the whole machine and
+// belongs to no user, which is every app that comes as a package.
+func (r *Recipe) Machine() bool {
+	return r.Source.Package != nil
+}
+
 // Variables returns every variable the recipe may use: the engine's own, one
-// per input, one per variant and one per secret.
+// per input, one per variant and one per secret. An app with no owner has
+// the instance's name alone, since the others all come from an owner or
+// from a download.
 func (r *Recipe) Variables() []string {
 	names := slices.Clone(engineVariables)
+	if r.Machine() {
+		names = []string{VarInstance}
+	}
 
 	for _, name := range slices.Sorted(maps.Keys(r.Inputs)) {
 		names = append(names, VarInput(name))
@@ -434,7 +481,7 @@ func (i Input) validate() error {
 			return nil
 		}
 
-		if !isPort(value) {
+		if !isPort(value, lowestPort) {
 			return errors.New("default '%s' is not a port between %d and %d", value, lowestPort, highestPort)
 		}
 	default:
@@ -526,15 +573,27 @@ func (r *Recipe) validateSecrets() error {
 }
 
 func (r *Recipe) validateSource() error {
-	if r.Source.Prebuilt == nil {
-		return errors.New("source has no kind: declare [source.prebuilt]")
+	switch {
+	case r.Source.Prebuilt != nil && r.Source.Package != nil:
+		return errors.New("source declares prebuilt and package, and a recipe takes one kind")
+	case r.Source.Package != nil:
+		if r.Source.Default != SourcePackage {
+			return errors.New("source default '%s' is not a kind this recipe declares", r.Source.Default)
+		}
+
+		return r.validatePackage()
+	case r.Source.Prebuilt == nil:
+		return errors.New("source has no kind: declare [source.prebuilt] or [source.package]")
 	}
 
-	// prebuilt is the only kind so far, so it is also the only valid default.
-	if r.Source.Default != "prebuilt" {
+	if r.Source.Default != SourcePrebuilt {
 		return errors.New("source default '%s' is not a kind this recipe declares", r.Source.Default)
 	}
 
+	return r.validatePrebuilt()
+}
+
+func (r *Recipe) validatePrebuilt() error {
 	if len(r.Source.Prebuilt.Bins) == 0 {
 		return errors.New("source.prebuilt lists no bins")
 	}
@@ -566,6 +625,45 @@ func (r *Recipe) validateSource() error {
 		}
 
 		names[name] = bin
+	}
+
+	return nil
+}
+
+// validatePackage checks the package that is the app, and that the recipe
+// declares nothing an app with no owner can have.
+func (r *Recipe) validatePackage() error {
+	name := r.Source.Package.Name
+	if name == "" {
+		return errors.New("source.package has no name")
+	}
+
+	if err := checkPackages([]string{name}); err != nil {
+		return errors.Wrap(err, "source.package")
+	}
+
+	if r.Apt != nil {
+		listed := slices.Concat(slices.Collect(maps.Values(r.Apt.Release))...)
+		if slices.Contains(slices.Concat(r.Apt.Packages, listed), name) {
+			return errors.New("apt lists '%s', which source.package installs as the app", name)
+		}
+	}
+
+	declared := []struct {
+		what string
+		is   bool
+	}{
+		{"inputs", len(r.Inputs) > 0},
+		{"variants", len(r.Variants) > 0},
+		{"secrets", len(r.Secrets) > 0},
+		{"a dir", len(r.Dirs) > 0},
+		{"a file", len(r.Files) > 0},
+		{"hooks", len(r.Hooks.Each()) > 0},
+	}
+	for _, d := range declared {
+		if d.is {
+			return errors.New("source.package does not go with %s: the app has no owner, and its package sets it up", d.what)
+		}
 	}
 
 	return nil
@@ -703,6 +801,14 @@ func (r *Recipe) validateService() error {
 		return nil
 	}
 
+	if r.Machine() {
+		return r.validateUnit()
+	}
+
+	if r.Service.Unit != "" {
+		return errors.New("service unit names the unit a package ships, and this recipe has no source.package: give exec")
+	}
+
 	if strings.TrimSpace(r.Service.Exec) == "" {
 		return errors.New("service has no exec")
 	}
@@ -728,6 +834,29 @@ func (r *Recipe) validateService() error {
 		if err := r.validateText(value); err != nil {
 			return errors.Wrap(err, "service env %s", name)
 		}
+	}
+
+	return nil
+}
+
+// validateUnit checks the service of an app from a package: the name of the
+// unit the package ships, and nothing that would go into a unit bale writes.
+func (r *Recipe) validateUnit() error {
+	if r.Service.Exec != "" || len(r.Service.Env) > 0 {
+		return errors.New("service exec and env go into a unit bale writes, and source.package brings its own: name it with unit")
+	}
+
+	unit := r.Service.Unit
+	if unit == "" {
+		return errors.New("service has no unit")
+	}
+
+	if !rxpUnitName.MatchString(unit) {
+		return errors.New("invalid service unit '%s': must be a .service unit of letters, digits and . _ -, such as nginx.service", unit)
+	}
+
+	if strings.HasPrefix(unit, ownUnitPrefix) {
+		return errors.New("service unit '%s' starts with %s, which names the units bale writes", unit, ownUnitPrefix)
 	}
 
 	return nil
@@ -836,11 +965,20 @@ func (r *Recipe) validateHealthPort() error {
 
 	name, ok := inputOf(port)
 	if !ok {
-		if !isPort(port) {
-			return errors.New("health port '%s' must be a port between %d and %d, or one port input such as {{inputs.port}}", port, lowestPort, highestPort)
+		lowest := lowestPort
+		if r.Machine() {
+			lowest = lowestPackagePort
 		}
 
-		return nil
+		switch {
+		case isPort(port, lowest):
+			return nil
+		case r.Machine():
+			// It has no inputs to take a port from.
+			return errors.New("health port '%s' must be a port between %d and %d", port, lowest, highestPort)
+		default:
+			return errors.New("health port '%s' must be a port between %d and %d, or one port input such as {{inputs.port}}", port, lowest, highestPort)
+		}
 	}
 
 	if input := r.Inputs[name]; input.Type != InputTypePort {
@@ -861,12 +999,12 @@ func inputOf(text string) (string, bool) {
 	return strings.CutPrefix(strings.TrimSpace(match[1]), prefixInput)
 }
 
-// isPort reports whether text is a port an app can listen on, written the
-// one way a URL takes it: no sign and no leading zero.
-func isPort(text string) bool {
+// isPort reports whether text is a port from lowest up, written the one way
+// a URL takes it: no sign and no leading zero.
+func isPort(text string, lowest int) bool {
 	port, err := strconv.Atoi(text)
 
-	return err == nil && strconv.Itoa(port) == text && port >= lowestPort && port <= highestPort
+	return err == nil && strconv.Itoa(port) == text && port >= lowest && port <= highestPort
 }
 
 func isSpaceOrControl(r rune) bool {
