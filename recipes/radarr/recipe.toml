@@ -74,15 +74,27 @@ exec = "{{bin}}/Radarr -nobrowser -exitimmediately -data={{config_dir}}"
 # external, the web UI offers no update, and Radarr updates on no schedule
 # whatever config.xml says. Radarr logs at each start that it changes the
 # mechanism to BuiltIn, and writes that into config.xml, but it goes by these.
+#
+# Behind nginx Radarr answers under its URL base. Without nginx the variable
+# is empty and left out, and the URL base is what config.xml says.
 [service.env]
 RADARR__SERVER__BINDADDRESS   = "{{inputs.host}}"
 RADARR__SERVER__PORT          = "{{inputs.port}}"
+RADARR__SERVER__URLBASE       = "{{base_url}}"
 RADARR__UPDATE__MECHANISM     = "External"
 RADARR__UPDATE__AUTOMATICALLY = "false"
 
 # Radarr migrates its database before it listens, which can take minutes on a
-# large one after a new version.
+# large one after a new version. It answers under its URL base.
 [health]
-http    = "/ping"
+http    = "{{base_url}}/ping"
 port    = "{{inputs.port}}"
 timeout = "10m"
+
+# Radarr has its own login behind the login of nginx, which an instance
+# turns off with basic_auth=false. Its API and its calendar feed take the key
+# alone, from apps and calendars that have no login of nginx to give, so
+# nginx asks for none there.
+[route]
+port      = "{{inputs.port}}"
+skip_auth = ["/api", "/feed"]

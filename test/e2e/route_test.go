@@ -32,13 +32,21 @@ const (
 func routeGet(t *testing.T, instance *incus.Instance, path, user, password string) (int, string) {
 	t.Helper()
 
+	return routeGetAs(t, instance, "localhost", path, user, password)
+}
+
+// routeGetAs is routeGet with the Host a browser names: a port in it is the
+// one the browser reached nginx on, as through a tunnel.
+func routeGetAs(t *testing.T, instance *incus.Instance, host, path, user, password string) (int, string) {
+	t.Helper()
+
 	header := ""
 	if user != "" {
 		header = `Authorization: Basic ` + base64.StdEncoding.EncodeToString([]byte(user+":"+password)) + `\r\n`
 	}
 
 	out := sh(t, instance, nginxConnect+`
-printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n%b\r\n' '`+path+`' '`+header+`' >&3
+printf 'GET %s HTTP/1.0\r\nHost: %s\r\n%b\r\n' '`+path+`' '`+host+`' '`+header+`' >&3
 tr -d '\r' <&3
 `)
 

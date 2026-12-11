@@ -73,18 +73,31 @@ exec = "{{bin}}/Prowlarr -nobrowser -exitimmediately -data={{config_dir}}"
 # owner cannot write, so Prowlarr's own updater fails on it. With the
 # mechanism external, the web UI offers no update, and Prowlarr updates on no
 # schedule whatever config.xml says.
+#
+# Behind nginx Prowlarr answers under its URL base. Without nginx the variable
+# is empty and left out, and the URL base is what config.xml says.
 [service.env]
 PROWLARR__SERVER__BINDADDRESS   = "{{inputs.host}}"
 PROWLARR__SERVER__PORT          = "{{inputs.port}}"
+PROWLARR__SERVER__URLBASE       = "{{base_url}}"
 PROWLARR__UPDATE__MECHANISM     = "External"
 PROWLARR__UPDATE__AUTOMATICALLY = "false"
 
 # Prowlarr migrates its database before it listens, which can take minutes on
-# a large one after a new version.
+# a large one after a new version. It answers under its URL base.
 [health]
-http    = "/ping"
+http    = "{{base_url}}/ping"
 port    = "{{inputs.port}}"
 timeout = "10m"
+
+# Prowlarr has its own login behind the login of nginx, which an instance
+# turns off with basic_auth=false. Its API takes the key alone, from apps
+# that have no login of nginx to give, so nginx asks for none there. The
+# feeds of its indexers, under /<id>/api, stay behind the login of nginx:
+# an app on the machine reaches them on Prowlarr's own port.
+[route]
+port      = "{{inputs.port}}"
+skip_auth = ["/api"]
 
 # The seeded config.xml turns the login on with no user, so no one can sign in
 # until this sets the owner's.

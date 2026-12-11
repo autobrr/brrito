@@ -255,6 +255,12 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 	// userdocs ships the program itself, with no archive around it.
 	assert.Equal(t, recipe.FormatBinary, r.Source.Prebuilt.Format)
 
+	// qBittorrent is told no base URL and answers at the root, so nginx
+	// strips the base URL, and the health check stays where it was.
+	assert.Equal(t, &recipe.Route{Port: "{{inputs.webui_port}}", Strip: true}, r.Route)
+	assert.Equal(t, "/", r.Health.HTTP)
+	assert.Empty(t, r.Requires, "qBittorrent runs without nginx")
+
 	// Every version has a build of every libtorrent line on both arches,
 	// so two instances can run side by side on any pair of them.
 	for _, version := range r.Lock.Versions {
@@ -301,6 +307,9 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 Address="127.0.0.1"
 Username="ze0s"
 Password_PBKDF2="@ByteArray(c2FsdA==:a2V5)"
+HostHeaderValidation=false
+ReverseProxySupportEnabled=true
+TrustedReverseProxiesList=127.0.0.1
 `, config)
 }
 
@@ -316,6 +325,8 @@ func TestCatalog_Sonarr(t *testing.T) {
 		recipe.VarConfigDir:      "/home/ze0s/.config/sonarr",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "sonarr2",
+		recipe.VarBaseURL:        "/sonarr2",
+		recipe.VarRoutePath:      "/sonarr2/",
 		"inputs.host":            "0.0.0.0",
 		"inputs.port":            "8990",
 		"secrets.api_key":        "<key from a file & more>",
@@ -340,9 +351,18 @@ func TestCatalog_Sonarr(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"SONARR__SERVER__BINDADDRESS":   "0.0.0.0",
 		"SONARR__SERVER__PORT":          "8990",
+		"SONARR__SERVER__URLBASE":       "/sonarr2",
 		"SONARR__UPDATE__MECHANISM":     "External",
 		"SONARR__UPDATE__AUTOMATICALLY": "false",
 	}, env)
+
+	// Behind nginx Sonarr answers under its URL base, health check included,
+	// and its API and calendar feed take the key with no login of nginx.
+	health, err := recipe.Render(r.Health.HTTP, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/sonarr2/ping", health)
+	assert.Equal(t, &recipe.Route{Port: "{{inputs.port}}", SkipAuth: []string{"/api", "/feed"}}, r.Route)
+	assert.Empty(t, r.Requires, "Sonarr runs without nginx")
 
 	// The seeded config holds the key, turns the login form on, and holds
 	// the web UI's first user, escaped, since a secret picked by hand can
@@ -374,6 +394,8 @@ func TestCatalog_Radarr(t *testing.T) {
 		recipe.VarConfigDir:      "/home/ze0s/.config/radarr",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "radarr2",
+		recipe.VarBaseURL:        "/radarr2",
+		recipe.VarRoutePath:      "/radarr2/",
 		"inputs.host":            "0.0.0.0",
 		"inputs.port":            "7879",
 		"secrets.api_key":        "<key from a file & more>",
@@ -398,9 +420,18 @@ func TestCatalog_Radarr(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"RADARR__SERVER__BINDADDRESS":   "0.0.0.0",
 		"RADARR__SERVER__PORT":          "7879",
+		"RADARR__SERVER__URLBASE":       "/radarr2",
 		"RADARR__UPDATE__MECHANISM":     "External",
 		"RADARR__UPDATE__AUTOMATICALLY": "false",
 	}, env)
+
+	// Behind nginx Radarr answers under its URL base, health check included,
+	// and its API and calendar feed take the key with no login of nginx.
+	health, err := recipe.Render(r.Health.HTTP, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/radarr2/ping", health)
+	assert.Equal(t, &recipe.Route{Port: "{{inputs.port}}", SkipAuth: []string{"/api", "/feed"}}, r.Route)
+	assert.Empty(t, r.Requires, "Radarr runs without nginx")
 
 	// The seeded config holds the key, turns the login form on, and holds
 	// the web UI's first user, escaped, since a secret picked by hand can
@@ -432,6 +463,8 @@ func TestCatalog_Qui(t *testing.T) {
 		recipe.VarConfigDir:      "/home/ze0s/.config/qui",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "qui2",
+		recipe.VarBaseURL:        "/qui2",
+		recipe.VarRoutePath:      "/qui2/",
 		"inputs.host":            "0.0.0.0",
 		"inputs.port":            "7477",
 		"secrets.session_secret": "a \"secret\" \\ picked by hand",
@@ -453,9 +486,17 @@ func TestCatalog_Qui(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"QUI__HOST":                "0.0.0.0",
 		"QUI__PORT":                "7477",
+		"QUI__BASE_URL":            "/qui2/",
 		"QUI__CHECK_FOR_UPDATES":   "false",
 		"QUI__DISABLE_SELF_UPDATE": "true",
 	}, env)
+
+	// Behind nginx qui answers under its base URL, with the login of nginx
+	// in front of all of it. Its health stays at the root: under the base
+	// URL every path gets the web UI's page.
+	assert.Equal(t, "/health", r.Health.HTTP)
+	assert.Equal(t, &recipe.Route{Port: "{{inputs.port}}"}, r.Route)
+	assert.Empty(t, r.Requires, "qui runs without nginx")
 
 	// qui warns about a session secret under 32 characters.
 	require.NotNil(t, r.Secrets["session_secret"].Length)
@@ -519,6 +560,8 @@ func TestCatalog_Prowlarr(t *testing.T) {
 		recipe.VarConfigDir:      "/home/ze0s/.config/prowlarr",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "prowlarr2",
+		recipe.VarBaseURL:        "/prowlarr2",
+		recipe.VarRoutePath:      "/prowlarr2/",
 		"inputs.host":            "0.0.0.0",
 		"inputs.port":            "9697",
 		"secrets.api_key":        "<key from a file & more>",
@@ -539,9 +582,18 @@ func TestCatalog_Prowlarr(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"PROWLARR__SERVER__BINDADDRESS":   "0.0.0.0",
 		"PROWLARR__SERVER__PORT":          "9697",
+		"PROWLARR__SERVER__URLBASE":       "/prowlarr2",
 		"PROWLARR__UPDATE__MECHANISM":     "External",
 		"PROWLARR__UPDATE__AUTOMATICALLY": "false",
 	}, env)
+
+	// Behind nginx Prowlarr answers under its URL base, health check included,
+	// and its API takes the key with no login of nginx.
+	health, err := recipe.Render(r.Health.HTTP, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/prowlarr2/ping", health)
+	assert.Equal(t, &recipe.Route{Port: "{{inputs.port}}", SkipAuth: []string{"/api"}}, r.Route)
+	assert.Empty(t, r.Requires, "Prowlarr runs without nginx")
 
 	// Prowlarr takes no user from config.xml. The seeded config turns the
 	// login on with none, so no one signs in until the hook sets the owner.

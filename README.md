@@ -72,9 +72,15 @@ nginx is itself a package from the distro's repos. bale installs it once for the
 sudo bale install nginx
 ```
 
-Once nginx is installed, an app whose recipe has a route is served on port 80 under `/<instance>/`, such as `http://your-host/autobrr/`. Of the apps bale installs, autobrr has one so far. An app installed after nginx gets its route with the install. One that was there before gets it from `sudo bale apply`, which also tells the app its new base URL and restarts it. The app keeps listening on its own port, but its web UI is at the route from then on: an app that is told a base URL writes its links under it.
+Once nginx is installed, an app whose recipe has a route is served on port 80 under `/<instance>/`, such as `http://your-host/autobrr/`. Every app bale installs has one. An app installed after nginx gets its route with the install. One that was there before gets it from `sudo bale apply`, which also tells the app its new base URL and restarts it. The app keeps listening on its own port, but its web UI is at the route from then on: an app that is told a base URL writes its links under it.
 
 One login sits in front of every route, as HTTP basic auth. Its user is `bale` unless `--set user=` names another, and `sudo bale secret nginx` prints its password, which bale makes at the install and nginx keeps as a bcrypt hash. An app keeps its own login behind it. `--set basic_auth=false` on an app's install takes the login off that app's route.
+
+The API of Sonarr, Radarr and Prowlarr, and the calendar feed of Sonarr and Radarr, are open without that login, at `/<instance>/api` and `/<instance>/feed`: the app asks for its API key there, which is what an app or a calendar on another machine has. The feeds of Prowlarr's indexers stay behind the login, and an app on the same machine reaches them on Prowlarr's own port.
+
+A qBittorrent that bale installs from now on is set up for nginx. One from before routes has two things to change in its web UI, under Options, Web UI, or it answers 401 to a browser that reached nginx through a tunnel or on a port other than 80, and five failed logins through the route keep everyone from signing in for an hour: turn off "Enable Host header validation", and turn on "Enable reverse proxy support" with `127.0.0.1` as the trusted proxy.
+
+Sonarr, Radarr and Prowlarr redirect a request on their own port to the same path under the base URL. qui does not: once it has a route, its API and its qBittorrent proxy on port 7476 are under `/qui/` too, so an app that calls `http://127.0.0.1:7476/proxy/...` has to call `http://127.0.0.1:7476/qui/proxy/...`, and the other way round once nginx is removed.
 
 > [!WARNING]
 > bale serves the routes over plain HTTP for now, so the login and everything behind it cross the network unencrypted. Until bale sets up TLS, reach port 80 through an SSH tunnel or a VPN, or put your own TLS in front.
