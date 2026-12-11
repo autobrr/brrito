@@ -384,3 +384,56 @@ func TestCatalog_Radarr(t *testing.T) {
 </Config>
 `, config)
 }
+
+func TestCatalog_Qui(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("qui")
+	require.NoError(t, err)
+
+	values := map[string]string{
+		recipe.VarBin:            "/var/lib/bale/instances/ze0s/qui/current/bin",
+		recipe.VarConfigDir:      "/home/ze0s/.config/qui",
+		recipe.VarOwner:          "ze0s",
+		recipe.VarInstance:       "qui2",
+		"inputs.host":            "0.0.0.0",
+		"inputs.port":            "7477",
+		"secrets.session_secret": "a \"secret\" \\ picked by hand",
+	}
+
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/qui/current/bin/qui serve --config-dir=/home/ze0s/.config/qui", exec)
+
+	// Host, port and the updater reach qui through the service, which bale
+	// rewrites on every apply, and win over what config.toml says.
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"QUI__HOST":                "0.0.0.0",
+		"QUI__PORT":                "7477",
+		"QUI__CHECK_FOR_UPDATES":   "false",
+		"QUI__DISABLE_SELF_UPDATE": "true",
+	}, env)
+
+	// qui warns about a session secret under 32 characters.
+	require.NotNil(t, r.Secrets["session_secret"].Length)
+	assert.Equal(t, 64, *r.Secrets["session_secret"].Length)
+
+	// The seeded config holds the session secret, escaped, since a secret
+	// picked by hand can hold any character.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+	assert.Equal(t, recipe.FileFormatTOML, r.Files[0].Format)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
+	require.NoError(t, err)
+	assert.Contains(t, config, "--name qui2 --set port=7477\n")
+	assert.Contains(t, config, `sessionSecret = "a \"secret\" \\ picked by hand"`+"\n")
+}
