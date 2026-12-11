@@ -1,0 +1,20 @@
+schema      = 1
+name        = "nginx"
+description = "Web server and reverse proxy"
+homepage    = "https://nginx.org"
+
+# nginx comes from the distro's repos, which keep it patched, and apt upgrades
+# it with the rest of the machine. There is one nginx on a machine, and it
+# runs as root and www-data, so it has no owner.
+[source]
+default = "package"
+
+[source.package]
+name = "nginx"
+
+# nginx is up when its unit runs: the unit checks the config before it starts,
+# and a start that fails says so. There is no health check, since what nginx
+# answers on any port is up to the sites its admin gave it. One that turned the
+# default site off, or sends port 80 on to https, has an nginx that works.
+[service]
+unit = "nginx.service"
