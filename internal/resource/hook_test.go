@@ -136,9 +136,18 @@ func TestHook_Output(t *testing.T) {
 	// A secret that holds another goes whole.
 	assert.Equal(t, "got [secret] and [secret]", h.output("  got keychain and key\n"))
 
-	// A secret goes as bash's trace quotes it and as JSON does.
+	// A secret goes as bash's trace quotes it, as JSON does, and as bash
+	// quotes the JSON.
 	h = NewHook(nil, "post_install", HookScript{Secrets: []string{`it's "a" \pw`}}, false)
-	assert.Equal(t, "[secret] [secret] [secret]", h.output(`it's "a" \pw it'\''s "a" \pw it's \"a\" \\pw`))
+	forms := []string{
+		`it's "a" \pw`,
+		`it'\''s "a" \pw`,
+		`it\'s "a" \\pw`,
+		`it's \"a\" \\pw`,
+		`it'\''s \"a\" \\pw`,
+		`it\'s \\"a\\" \\\\pw`,
+	}
+	assert.Equal(t, strings.TrimSuffix(strings.Repeat("[secret] ", len(forms)), " "), h.output(strings.Join(forms, " ")))
 
 	// The end of a long stderr is what says what went wrong.
 	long := h.output(strings.Repeat("a", 3000) + "é" + strings.Repeat("b", maxHookOutput-1))

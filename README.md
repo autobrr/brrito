@@ -65,7 +65,7 @@ autobrr and qui have no user until the first visit to their web UI, and whoever 
 
 Some apps need packages from the distro's repos, such as a library. bale installs the missing ones with apt and never removes a package. Once no app needs a package bale installed, bale marks it as installed automatically, and `apt autoremove` takes it when nothing else depends on it. A package someone installed by hand before bale stays as it was.
 
-An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
+An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ## Building
 

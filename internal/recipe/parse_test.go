@@ -1387,6 +1387,13 @@ func TestParse_Hooks_Errors(t *testing.T) {
 			wantErr: "hook post_install env HOME is one bale sets",
 		},
 		{
+			// A locale of the recipe's would bring back the octal trace that
+			// hides a secret from redaction.
+			name:    "env_locale",
+			edit:    replace("recipe.toml", "PORT     = ", "LC_ALL = "),
+			wantErr: "hook post_install env LC_ALL is one bale sets",
+		},
+		{
 			name:    "env_of_two_lines",
 			edit:    replace("recipe.toml", `USERNAME = "{{owner}}"`, `USERNAME = "{{owner}}\nx"`),
 			wantErr: "hook post_install env USERNAME must be one line",

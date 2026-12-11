@@ -232,6 +232,42 @@ func TestInstall_Hook_FailsOnUpgrade(t *testing.T) {
 	assert.Contains(t, recordedOf(t, repo, keeperKey), "hook post_install")
 }
 
+// A first install that a kill cut short leaves the instance in state, and a
+// journal that says it is new. A hook that fails at the next install takes
+// the instance away, as it would have at the first.
+func TestInstall_Hook_FailsAfterKill(t *testing.T) {
+	e, f, repo := newHookedEngine(t, hookedRecipe)
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		if cmd.Name == "/bin/bash" {
+			panic("killed")
+		}
+
+		return host.Result{}, nil
+	})
+
+	assert.PanicsWithValue(t, "killed", func() {
+		_, _ = e.Install(t.Context(), keeperRequest)
+	})
+
+	_, err := repo.FindByKey(keeperKey)
+	require.NoError(t, err)
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		if cmd.Name == "/bin/bash" {
+			return host.Result{Stderr: "refused\n", ExitCode: 1}, nil
+		}
+
+		return host.Result{}, nil
+	})
+
+	_, err = e.Install(t.Context(), keeperRequest)
+	require.EqualError(t, err, "could not apply instance: ze0s/keeper: hook post_install exited 1: refused")
+
+	_, err = repo.FindByKey(keeperKey)
+	require.ErrorIs(t, err, state.ErrNotFound)
+}
+
 // An instance whose recipe gains a hook runs it at its next apply, without a
 // restart of the app.
 func TestInstall_Hook_RecipeGainsOne(t *testing.T) {

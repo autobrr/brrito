@@ -24,12 +24,33 @@ const (
 )
 
 var (
-	// shellQuoted is a value as bash's trace quotes it within single quotes.
-	shellQuoted = strings.NewReplacer("'", `'\''`)
 	// jsonQuoted is a value as JSON quotes it, which jq prints. A secret
 	// holds no control character for it to escape.
 	jsonQuoted = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	// shellQuotes are the ways bash's trace quotes a word: within single
+	// quotes, and as $'...', which bash 5.3 takes for a word with a line
+	// break in it, such as a body jq made.
+	shellQuotes = []*strings.Replacer{
+		strings.NewReplacer("'", `'\''`),
+		strings.NewReplacer(`\`, `\\`, "'", `\'`),
+	}
 )
+
+// quotedForms are the ways a secret can show in a script's trace: as it is or
+// quoted for JSON, each also quoted by bash.
+func quotedForms(secret string) []string {
+	forms := make([]string, 0, 2*(1+len(shellQuotes)))
+
+	for _, form := range []string{secret, jsonQuoted.Replace(secret)} {
+		forms = append(forms, form)
+
+		for _, quote := range shellQuotes {
+			forms = append(forms, quote.Replace(form))
+		}
+	}
+
+	return forms
+}
 
 type commander interface {
 	Run(ctx context.Context, cmd host.Command) (host.Result, error)
@@ -151,18 +172,17 @@ func (h *Hook) Apply(ctx context.Context) error {
 }
 
 // output is what of a failed script's stderr goes into its error: the end of
-// it, with every secret taken out as it is, as bash's trace quotes it and as
-// JSON does. The longest goes first, so one that holds another is taken out
-// whole.
+// it, with every secret taken out in each of its quotedForms. The longest
+// goes first, so one that holds another is taken out whole.
 //
 // What a script makes of a secret stays, such as the base64 of the login that
 // curl -v prints in a basic auth header. A script prints neither.
 func (h *Hook) output(stderr string) string {
-	secrets := make([]string, 0, 3*len(h.Secrets))
+	var secrets []string
 
 	for _, secret := range h.Secrets {
 		if secret != "" {
-			secrets = append(secrets, secret, shellQuoted.Replace(secret), jsonQuoted.Replace(secret))
+			secrets = append(secrets, quotedForms(secret)...)
 		}
 	}
 

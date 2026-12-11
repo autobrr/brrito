@@ -193,8 +193,11 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 		return err
 	}
 
-	// A *HookError still records the instance as the apply left it.
-	failed := e.runHooks(ctx, plan, &instance)
+	// A *HookError still records the instance as the apply left it. The
+	// journal says whether the instance was there before, as it does for
+	// the rollback: state holds a new one from the start of an apply that
+	// was killed, and the next apply picks up its journal.
+	failed := e.runHooks(ctx, plan, &instance, j.Before != nil)
 	if _, ok := errors.AsType[*HookError](failed); failed != nil && !ok {
 		return failed
 	}
@@ -235,14 +238,11 @@ func (e *HookError) Unwrap() error {
 }
 
 // runHooks runs the hooks of a plan in order. The first that fails on an
-// instance that was there before stops the rest, which state goes on
-// recording as they were, and comes back as a *HookError. Any other error
-// fails the apply.
-func (e *Engine) runHooks(ctx context.Context, plan *Plan, instance *state.Instance) error {
-	var failed error
-
+// instance that existed before the apply stops the rest, and comes back as a
+// *HookError. Any other error fails the apply.
+func (e *Engine) runHooks(ctx context.Context, plan *Plan, instance *state.Instance, existed bool) error {
 	for _, step := range plan.Steps {
-		if !isHook(step) || (failed != nil && step.Action != ActionNone) {
+		if !isHook(step) {
 			continue
 		}
 
@@ -252,14 +252,14 @@ func (e *Engine) runHooks(ctx context.Context, plan *Plan, instance *state.Insta
 		case err == nil:
 		case ran:
 			return err
-		case plan.recorded != nil:
-			failed = &HookError{Instance: instance.Key, Err: err}
+		case existed:
+			return &HookError{Instance: instance.Key, Err: err}
 		default:
 			return errors.Wrap(err, "could not apply instance: %s", instance.Key)
 		}
 	}
 
-	return failed
+	return nil
 }
 
 func (e *Engine) step(ctx context.Context, step Step, instance *state.Instance, j *journal) error {
