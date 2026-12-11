@@ -43,7 +43,11 @@ func quiAPI(t *testing.T, instance *incus.Instance, method, path, body, cookie s
 	out := sh(t, instance, `
 exec 3<>/dev/tcp/127.0.0.1/`+quiPort+`
 printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/json\r\nX-Requested-With: XMLHttpRequest\r\n%bContent-Length: %s\r\n\r\n%s' '`+method+`' '`+path+`' '`+quiPort+`' '`+header+`' '`+strconv.Itoa(len(body))+`' '`+body+`' >&3
-tr -d '\r' <&3
+# qui refuses some requests, such as a second signup, without reading their
+# body. The kernel then resets the connection after the answer, and the read
+# can end in an error with the whole answer read. A lost answer still fails
+# the test, which finds no status line.
+tr -d '\r' <&3 || true
 `)
 
 	head, respBody, _ := strings.Cut(out, "\n\n")
