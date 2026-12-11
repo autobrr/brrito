@@ -382,8 +382,9 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 		return err
 	}
 
-	// The sha256 and the version are the request's. The recipe's parts were
-	// checked when it loaded.
+	// The sha256 and the version are the request's. The format and bins are
+	// the recipe's, checked when it loaded, or those of the build the instance
+	// runs, which state holds as the store took them.
 	if err := i.storeArtifact().Validate(); err != nil {
 		return errors.MarkInvalid(errors.Wrap(err, "could not use the build at %s", req.URL))
 	}

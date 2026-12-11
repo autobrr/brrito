@@ -26,6 +26,15 @@ func TestExitCode(t *testing.T) {
 		})
 	}
 
+	// homeMoved installs demo, then moves its owner's home to /, as a
+	// usermod -d / would.
+	homeMoved := func(t *testing.T, a *app, f *host.Fake) {
+		t.Helper()
+
+		mustRun(t, a, "install", "demo", "--owner=ze0s")
+		f.AddUser(host.User{Name: "ze0s", UID: 1000, GID: 1000, Home: "/"})
+	}
+
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, a *app, f *host.Fake)
@@ -46,6 +55,13 @@ func TestExitCode(t *testing.T) {
 		{name: "unknown_version", args: []string{"install", "demo", "--owner=ze0s", "--version=9.9.9"}, want: exitInvalid, wantErr: "recipe demo has no version 9.9.9"},
 		{name: "unknown_input", args: []string{"install", "demo", "--owner=ze0s", "--set=nope=1"}, want: exitInvalid, wantErr: "recipe demo has no input or variant 'nope'"},
 		{name: "bad_sha256", args: []string{"install", "demo", "--owner=ze0s", "--url=https://example.com/demo.tar.gz", "--sha256=zz"}, want: exitInvalid, wantErr: "sha256 must be 64 lowercase hex characters"},
+		{name: "version_extra_argument", args: []string{"version", "extra"}, want: exitInvalid, wantErr: `unknown command "extra"`},
+		{name: "completion_extra_argument", args: []string{"completion", "bash", "extra"}, want: exitInvalid, wantErr: `unknown command "extra"`},
+		{
+			name: "missing_secret_file",
+			args: []string{"install", "keeper", "--owner=ze0s", "--secret-file=password=/nonexistent/bale-secret"},
+			want: exitInvalid, wantErr: "no such file or directory",
+		},
 		{name: "unknown_instance", args: []string{"remove", "nope"}, want: exitInvalid, wantErr: "instance not found"},
 		{
 			name: "name_taken",
@@ -108,6 +124,16 @@ func TestExitCode(t *testing.T) {
 			want:    exitFailed,
 			wantErr: "locked",
 		},
+		{
+			// The request of a repair or a status is state's, so what the
+			// machine changed under it is no input the user gave.
+			name:    "repair_home_moved",
+			setup:   homeMoved,
+			args:    []string{"repair", "demo"},
+			want:    exitFailed,
+			wantErr: "owner ze0s has the home directory '/'",
+		},
+		{name: "status_home_moved", setup: homeMoved, args: []string{"status", "demo"}, want: exitFailed, wantErr: "owner ze0s has the home directory '/'"},
 		{name: "failed_hook", setup: failHooks, args: []string{"install", "hooked", "--owner=ze0s", "--name=demo"}, want: exitFailed, wantErr: "hook post_install exited 1"},
 		{
 			name: "apply_fails_one_and_refuses_one",

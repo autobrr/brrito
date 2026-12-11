@@ -19,7 +19,8 @@ Exit status:
   0  done
   1  failed: on the machine, or bale could not finish
   2  refused the input: a command, a flag, an argument, bale.toml, or a value
-     the recipe does not take. bale changes nothing for what it refuses.
+     the recipe or the machine does not take, such as a port in use. bale
+     changes nothing for what it refuses.
 `
 
 // Exit statuses. A script that runs bale apply can tell a file or a flag it
@@ -87,15 +88,26 @@ func newRootCommand(a *app) *cobra.Command {
 		return errors.MarkInvalid(err)
 	})
 
-	for _, sub := range command.Commands() {
+	// cobra adds help and completion as it runs, after this. Added now, their
+	// arguments are checked the same way.
+	command.InitDefaultHelpCmd()
+	command.InitDefaultCompletionCmd()
+	markArgs(command)
+
+	return command
+}
+
+// markArgs marks the argument errors of every command below c as bad input.
+func markArgs(c *cobra.Command) {
+	for _, sub := range c.Commands() {
 		if args := sub.Args; args != nil {
 			sub.Args = func(c *cobra.Command, given []string) error {
 				return errors.MarkInvalid(args(c, given))
 			}
 		}
-	}
 
-	return command
+		markArgs(sub)
+	}
 }
 
 // notifyContext returns the context every command runs under. The first

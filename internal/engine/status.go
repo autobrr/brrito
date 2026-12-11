@@ -146,9 +146,10 @@ func (e *Engine) health(ctx context.Context, status *Status) (*Health, error) {
 		return nil, nil //nolint:nilnil,nilerr // Without the recipe nothing says where the app answers.
 	}
 
+	// The request is state's, as Repair's is.
 	i, err := e.resolve(ctx, Request{Recipe: instance.Recipe, Owner: instance.Owner, Name: instance.Name})
 	if err != nil {
-		return nil, err
+		return nil, errors.MarkFailed(err)
 	}
 
 	url, err := i.health()

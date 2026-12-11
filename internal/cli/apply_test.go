@@ -228,7 +228,7 @@ func TestRemove_Desired_Canceled(t *testing.T) {
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{"remove", "demo", "--purge"})
 
-	err = command.ExecuteContext(ctx)
+	err = execute(ctx, command)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotContains(t, err.Error(), "did not finish")
 

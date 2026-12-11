@@ -108,9 +108,9 @@ A script can tell input it has to fix from a failure on the machine:
 |---|---|
 | 0 | Done. |
 | 1 | Failed on the machine, or bale could not finish, such as when another bale holds the lock. A retry may get past it. |
-| 2 | bale refused the input: a command, flag or argument, `bale.toml`, or a value the recipe does not take, such as a version it does not have. bale changes nothing for what it refuses. |
+| 2 | bale refused the input: a command, flag or argument, `bale.toml`, or a value the recipe or the machine does not take, such as a version the recipe does not have, a port in use, or an owner who is not there. bale changes nothing for what it refuses. |
 
-`bale apply` exits 2 when every app that failed was refused for what the file asks, and 1 when any failed on the machine. The apps that applied stay applied either way.
+`bale apply` exits 2 when every app that failed was refused for what the file asks, and 1 when any failed on the machine. The apps that applied stay applied either way. `bale repair` and `bale status` read what they need from state, so they exit 1 when the machine changed under an app, such as an owner whose home moved.
 
 ## Building
 

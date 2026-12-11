@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -220,7 +221,7 @@ func readSecretFiles(flags []string) (map[string]string, error) {
 
 		value, err := readSecretFile(path)
 		if err != nil {
-			return nil, errors.MarkInvalid(errors.Wrap(err, "could not read secret '%s'", name))
+			return nil, errors.Wrap(err, "could not read secret '%s'", name)
 		}
 
 		secrets[name] = value
@@ -230,7 +231,13 @@ func readSecretFiles(flags []string) (map[string]string, error) {
 }
 
 func readSecretFile(path string) (string, error) {
+	// A file that is not there is bad input, as a --config that is not
+	// there is. Any other error reading it is a failure.
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", errors.MarkInvalid(errors.Wrap(err, "could not open secret file"))
+	}
+
 	if err != nil {
 		return "", errors.Wrap(err, "could not open secret file")
 	}
@@ -245,7 +252,7 @@ func readSecretFile(path string) (string, error) {
 	}
 
 	if len(data) > maxSecretSize {
-		return "", errors.New("secret file %s holds more than %d bytes", path, maxSecretSize)
+		return "", errors.Invalid("secret file %s holds more than %d bytes", path, maxSecretSize)
 	}
 
 	value := strings.TrimSuffix(string(data), "\n")
