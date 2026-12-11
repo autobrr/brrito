@@ -143,6 +143,17 @@ func (l *Local) RestartUnit(ctx context.Context, name string) error {
 	return nil
 }
 
+// ReloadUnit has a running unit read its config again, the way the unit
+// itself names with ExecReload=. It fails for a unit that does not run, or
+// that names no way to reload.
+func (l *Local) ReloadUnit(ctx context.Context, name string) error {
+	if _, err := l.Run(ctx, Command{Name: "systemctl", Args: []string{"reload", name}}); err != nil {
+		return errors.Wrap(err, "could not reload unit: %s", name)
+	}
+
+	return nil
+}
+
 // ResetFailedUnit clears the failed state of a unit. systemd keeps a failed
 // unit listed, also after its file is gone, and counts the machine as
 // degraded for as long as it does. It fails for a unit systemd does not hold,

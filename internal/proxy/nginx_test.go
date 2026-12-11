@@ -1,0 +1,146 @@
+package proxy
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNginxServer(t *testing.T) {
+	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+
+# An app that talks over a WebSocket asks for an upgrade, and the others get
+# a connection that closes.
+map $http_upgrade $bale_connection {
+    default upgrade;
+    ""      close;
+}
+
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+
+    # A redirect names no host and no port, so it holds behind a tunnel or
+    # another proxy, which nginx knows nothing of.
+    absolute_redirect off;
+
+    include /etc/nginx/bale/routes/*.conf;
+
+    location / {
+        return 404;
+    }
+}
+`, NginxServer())
+}
+
+func TestNginxRoute(t *testing.T) {
+	got, err := NginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true})
+	require.NoError(t, err)
+
+	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+
+location /autobrr/ {
+    auth_basic "bale";
+    auth_basic_user_file /etc/nginx/bale/htpasswd;
+
+    # The login is the proxy's, and the app has no use for it.
+    proxy_set_header Authorization "";
+
+    proxy_pass http://127.0.0.1:7474;
+    proxy_http_version 1.1;
+
+    # How much an upload may hold is the app's to say.
+    client_max_body_size 0;
+
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $bale_connection;
+
+    # An app that streams events or logs sends them as they come, over a
+    # connection that can stay quiet for a long time.
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+}
+`, got)
+
+	// Without the login the app's own stands alone, and gets the header a
+	// client sends it.
+	open, err := NginxRoute(Route{Instance: "qbittorrent-racing", Port: "8081"})
+	require.NoError(t, err)
+
+	assert.Contains(t, open, "location /qbittorrent-racing/ {\n    proxy_pass http://127.0.0.1:8081;\n")
+	assert.NotContains(t, open, "auth_basic")
+	assert.NotContains(t, open, "Authorization")
+
+	// An app that answers at the root gets the path without its base URL.
+	stripped, err := NginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true, Strip: true})
+	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(got, "proxy_pass http://127.0.0.1:7474;", "proxy_pass http://127.0.0.1:7474/;", 1), stripped)
+	assert.NotEqual(t, got, stripped)
+
+	assert.Equal(t, "/etc/nginx/bale/routes/qbittorrent-racing.conf", NginxRoutePath("qbittorrent-racing"))
+	assert.Equal(t, "/qbittorrent-racing", BaseURL("qbittorrent-racing"))
+}
+
+func TestNginxRoute_Errors(t *testing.T) {
+	tests := []struct {
+		name    string
+		route   Route
+		wantErr string
+	}{
+		{name: "no_name", route: Route{Port: "7474"}, wantErr: "instance name '' is not safe in a path"},
+		{name: "a_path", route: Route{Instance: "a/b", Port: "7474"}, wantErr: "instance name 'a/b' is not safe in a path"},
+		{name: "a_way_up", route: Route{Instance: "a..b", Port: "7474"}, wantErr: "is not safe in a path"},
+		{name: "a_dot", route: Route{Instance: ".", Port: "7474"}, wantErr: "is not safe in a path"},
+		{name: "a_brace", route: Route{Instance: "a{", Port: "7474"}, wantErr: "is not safe in a path"},
+		{name: "a_space", route: Route{Instance: "a b", Port: "7474"}, wantErr: "is not safe in a path"},
+		{name: "a_line", route: Route{Instance: "a\n", Port: "7474"}, wantErr: "is not safe in a path"},
+		{name: "upper_case", route: Route{Instance: "Autobrr", Port: "7474"}, wantErr: "is not safe in a path"},
+		{name: "no_port", route: Route{Instance: "autobrr"}, wantErr: "could not write route of autobrr: '' is no port"},
+		{name: "port_zero", route: Route{Instance: "autobrr", Port: "0"}, wantErr: "'0' is no port"},
+		{name: "port_too_high", route: Route{Instance: "autobrr", Port: "65536"}, wantErr: "'65536' is no port"},
+		{name: "port_with_more", route: Route{Instance: "autobrr", Port: "7474; }"}, wantErr: "is no port"},
+		{name: "port_with_a_zero_ahead", route: Route{Instance: "autobrr", Port: "07474"}, wantErr: "is no port"},
+		{name: "port_with_a_sign", route: Route{Instance: "autobrr", Port: "+7474"}, wantErr: "is no port"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NginxRoute(tt.route)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Empty(t, got)
+		})
+	}
+}
+
+// A real hash of "secret", from htpasswd -nbB.
+const testHash = "$2y$05$bvIG6Nmid91Mu9RcmmWZfO5HJIMCT8riNW0hEp8f6/FuA2/mHZFpe"
+
+func TestNginxLogins(t *testing.T) {
+	got, err := NginxLogins("ze0s", testHash)
+	require.NoError(t, err)
+	assert.Equal(t, "ze0s:"+testHash+"\n", got)
+
+	for _, user := range []string{"a", "ze0s@example.com", "first.last", "seed_box-2", strings.Repeat("u", 64)} {
+		require.NoError(t, CheckLoginUser(user), user)
+	}
+}
+
+func TestNginxLogins_Errors(t *testing.T) {
+	for _, user := range []string{"", "a:b", "a b", "a\n", "-a", ".a", "a\tb", "é", strings.Repeat("u", 65)} {
+		_, err := NginxLogins(user, testHash)
+		require.ErrorContains(t, err, "for the proxy's login", "%q", user)
+	}
+
+	for _, hash := range []string{"", "secret", testHash + "\n", testHash + "x", testHash[:len(testHash)-1], "$1$" + testHash[3:], "x:" + testHash, strings.Replace(testHash, "/", ":", 1)} {
+		_, err := NginxLogins("ze0s", hash)
+		require.ErrorContains(t, err, "the password of ze0s is no bcrypt hash", "%q", hash)
+	}
+}
