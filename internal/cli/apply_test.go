@@ -383,11 +383,12 @@ ze0s/torrent 5.3.0 libtorrent=1.2 is up to date
 `, mustRun(t, a, "apply"))
 
 	// What the recipe makes of a value left out stays out: the first port,
-	// and not the one taken past it.
+	// and not the one taken past it. So does the version, which would hold
+	// every instance on what it runs through each upgrade.
 	assert.Equal(t, []desired.Instance{
-		{Recipe: "demo", Owner: "ze0s", Version: "2.0.0"},
-		{Recipe: "demo", Owner: "ze0s", Name: "second", Version: "2.0.0", Set: map[string]string{"port": "7475"}},
-		{Recipe: "torrent", Owner: "ze0s", Version: "5.3.0", Set: map[string]string{"libtorrent": "1.2"}},
+		{Recipe: "demo", Owner: "ze0s"},
+		{Recipe: "demo", Owner: "ze0s", Name: "second", Set: map[string]string{"port": "7475"}},
+		{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}},
 	}, readDesired(t, f))
 }
 

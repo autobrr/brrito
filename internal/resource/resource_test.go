@@ -37,6 +37,7 @@ var (
 	_ resource = (*Dir)(nil)
 	_ resource = (*File)(nil)
 	_ resource = (*Artifact)(nil)
+	_ resource = (*Data)(nil)
 )
 
 // newHost returns a machine with the owner's home on it, as a real one has

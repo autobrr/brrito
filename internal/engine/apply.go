@@ -13,6 +13,7 @@ import (
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -20,8 +21,11 @@ const (
 	defaultHealthTimeout  = 60 * time.Second
 	defaultHealthInterval = 500 * time.Millisecond
 
-	// rollbackTimeout bounds the undo of a failed apply. The undo runs even
-	// when the apply was canceled, so it needs a limit of its own.
+	// rollbackTimeout bounds each part of the undo of a failed apply: the
+	// stop of the app, and every resource it puts back. The undo runs even
+	// when the apply was canceled, so it needs a limit of its own. Putting
+	// back the data files has none: a database takes as long as it is large,
+	// and an undo that gave up halfway would leave the app down.
 	rollbackTimeout = 2 * time.Minute
 
 	// hookTimeout bounds one hook. An apply holds the lock while it runs.
@@ -144,24 +148,287 @@ func (e *Engine) apply(ctx context.Context, plan *Plan) error {
 
 	err = e.run(ctx, plan, j)
 	if err == nil {
-		return j.close()
+		return e.commit(ctx, j)
 	}
 
 	if _, ok := errors.AsType[*HookError](err); ok {
-		return errors.Join(err, j.close())
+		return errors.Join(err, e.commit(ctx, j))
 	}
 
 	e.listener(Event{Type: EventRollback, Instance: key, Err: err})
 
 	// A canceled apply still has to put back what it changed.
-	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
-	defer cancel()
-
-	if undoErr := e.rollback(undo, j, key); undoErr != nil {
+	if undoErr := e.rollback(context.WithoutCancel(ctx), j, key); undoErr != nil {
 		return errors.Join(err, errors.Wrap(undoErr, "could not undo the failed apply of instance: %s", key))
 	}
 
 	return err
+}
+
+// commit ends an apply that stands, or one that is fully undone: it drops
+// the journal, and then the copy of the data files the apply kept.
+//
+// The journal goes first. A bale that is killed in between leaves a copy
+// that no journal names, which the next apply that changes the version
+// writes over and a remove takes. The other way round, a journal would name
+// a copy that is gone, and an undo that follows it could not finish.
+func (e *Engine) commit(ctx context.Context, j *journal) error {
+	if err := j.close(); err != nil {
+		return err
+	}
+
+	for _, recorded := range j.Steps {
+		if recorded.Kind != resource.KindData {
+			continue
+		}
+
+		data, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
+		if err != nil {
+			return err
+		}
+
+		if err := data.Delete(ctx, false); err != nil {
+			return err //nolint:wrapcheck // The resource's error says what and where.
+		}
+	}
+
+	return nil
+}
+
+// keepData copies the instance's data files before a step changes the build
+// it runs, so that an undo can put them back. See resource.Data.
+//
+// The app stops for the copy, and stays down until the apply restarts it on
+// the new build. The download comes before the stop, so the app is not down
+// for as long as that takes.
+func (e *Engine) keepData(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	kept, err := e.keptData(ctx, plan, j)
+	if err != nil {
+		return err
+	}
+
+	if kept {
+		return e.returnData(ctx, plan, j)
+	}
+
+	if plan.data == nil {
+		return nil
+	}
+
+	for _, step := range plan.Steps {
+		if artifact, ok := step.resource.(*resource.Artifact); ok && step.Action != ActionDelete {
+			if err := artifact.Fetch(ctx); err != nil {
+				return errors.Wrap(err, "could not apply instance: %s", key)
+			}
+		}
+	}
+
+	if err := e.stop(ctx, plan, j); err != nil {
+		return err
+	}
+
+	attrs, err := plan.data.Attrs()
+	if err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	e.listener(Event{Type: EventStep, Instance: key, Action: ActionKeep, Kind: plan.data.Kind(), ID: plan.data.ID()})
+
+	if err := keep(ctx, j, plan.data, attrs); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	e.listener(Event{Type: EventStepDone, Instance: key, Action: ActionKeep, Kind: plan.data.Kind(), ID: plan.data.ID()})
+
+	return nil
+}
+
+// keptData reports whether the journal holds a copy of the data files that
+// an undo still has to return to. That is the copy of an apply that was cut
+// off after it moved the link: the app may have run the new build since, and
+// the copy is from before it ever did.
+//
+// A copy from an apply that was cut off before the link moved is dropped.
+// The app has run the old build alone since then, perhaps for weeks, and an
+// undo that put that copy back would take away all it wrote in that time.
+// What the files hold now is what to return to.
+func (e *Engine) keptData(ctx context.Context, plan *Plan, j *journal) (bool, error) {
+	for _, recorded := range slices.Clone(j.Steps) {
+		if recorded.Kind != resource.KindData {
+			continue
+		}
+
+		moved, err := e.linkMoved(ctx, plan, j)
+		if err != nil {
+			return false, err
+		}
+
+		if moved {
+			return true, nil
+		}
+
+		data, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
+		if err != nil {
+			return false, err
+		}
+
+		// The journal forgets the copy before the copy goes, as in commit.
+		if err := j.drop(recorded.Kind, recorded.ID); err != nil {
+			return false, err
+		}
+
+		if err := data.Delete(ctx, false); err != nil {
+			return false, err //nolint:wrapcheck // The resource's error says what and where.
+		}
+	}
+
+	return false, nil
+}
+
+// returnData puts the copy the journal holds back before the apply starts
+// the app, in the two cases where the app would otherwise start on files
+// that are not those of its build.
+//
+// One is an undo that could not put them back, which may have left some of
+// them old and some new. The app then starts on the files from before,
+// whichever build the apply starts: the new one migrates them once more.
+//
+// The other is an apply that goes back to the build the copy is of, as the
+// user does who installs the version before after an upgrade went wrong.
+// That is the undo by another name, and the old build would not read what
+// the new one made of its files.
+//
+// The copy stays in the journal, for the undo of this apply.
+func (e *Engine) returnData(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	back, err := e.goesBack(plan, j)
+	if err != nil {
+		return err
+	}
+
+	if !back && !j.DataPending {
+		return nil
+	}
+
+	if err := e.stop(ctx, plan, j); err != nil {
+		return err
+	}
+
+	for _, recorded := range j.Steps {
+		if recorded.Kind != resource.KindData {
+			continue
+		}
+
+		data, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
+		if err != nil {
+			return err
+		}
+
+		if err := data.Restore(ctx, recorded.Snapshot); err != nil {
+			return errors.Wrap(err, "could not apply instance: %s", key)
+		}
+	}
+
+	return j.pend(false)
+}
+
+// goesBack reports whether the apply puts the instance on the build its
+// link pointed at before the apply the journal is of.
+func (e *Engine) goesBack(plan *Plan, j *journal) (bool, error) {
+	link := resource.NewArtifact(e.host, e.store, e.link(plan.Instance.Key), store.Artifact{})
+
+	before, ok := j.snapshot(link.Kind(), link.ID())
+	if !ok || plan.build == "" {
+		return false, nil
+	}
+
+	target, err := resource.ArtifactTarget(before)
+	if err != nil {
+		return false, errors.Wrap(err, "could not apply instance: %s", plan.Instance.Key)
+	}
+
+	return target == plan.build, nil
+}
+
+// linkMoved reports whether the instance's link points elsewhere than it did
+// before the apply the journal is of. A journal that has yet to record the
+// link is of an apply that never came to move it.
+func (e *Engine) linkMoved(ctx context.Context, plan *Plan, j *journal) (bool, error) {
+	link := resource.NewArtifact(e.host, e.store, e.link(plan.Instance.Key), store.Artifact{})
+
+	before, ok := j.snapshot(link.Kind(), link.ID())
+	if !ok {
+		return false, nil
+	}
+
+	now, err := link.Snapshot(ctx)
+	if err != nil {
+		return false, errors.Wrap(err, "could not apply instance: %s", plan.Instance.Key)
+	}
+
+	same, err := sameJSON(before, now)
+	if err != nil {
+		return false, errors.Wrap(err, "could not apply instance: %s", plan.Instance.Key)
+	}
+
+	return !same, nil
+}
+
+// sameJSON reports whether two values are the same JSON. A journal read from
+// disk holds its snapshots with the indent it was written with, so their
+// bytes differ from those of a snapshot taken now.
+func sameJSON(a, b jsontext.Value) (bool, error) {
+	a, b = slices.Clone(a), slices.Clone(b)
+
+	if err := a.Canonicalize(); err != nil {
+		return false, errors.Wrap(err, "could not read snapshot")
+	}
+
+	if err := b.Canonicalize(); err != nil {
+		return false, errors.Wrap(err, "could not read snapshot")
+	}
+
+	return bytes.Equal(a, b), nil
+}
+
+// stop stops the app of a plan. The journal holds the unit first, so an undo
+// starts the app again.
+//
+// A unit that needs nothing is marked for a restart, which is what starts it
+// again. One with a step of its own is started by that step, on the new
+// build, and a restart on top would end the app in the middle of its first
+// start, where it migrates its data.
+func (e *Engine) stop(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	for n, step := range plan.Steps {
+		unit, ok := step.resource.(runner)
+		if !ok {
+			continue
+		}
+
+		attrs, err := step.resource.Attrs()
+		if err != nil {
+			return errors.Wrap(err, "could not stop instance: %s", key)
+		}
+
+		if err := keep(ctx, j, step.resource, attrs); err != nil {
+			return errors.Wrap(err, "could not stop instance: %s", key)
+		}
+
+		if err := unit.Stop(ctx); err != nil {
+			return errors.Wrap(err, "could not stop instance: %s", key)
+		}
+
+		if step.Action == ActionNone {
+			plan.Steps[n].restart = true
+		}
+	}
+
+	return nil
 }
 
 // run takes the steps of a plan in order, waits for the app to answer and
@@ -181,6 +448,10 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 	}
 
 	if err := e.claimUnit(ctx, plan, &instance, j); err != nil {
+		return err
+	}
+
+	if err := e.keepData(ctx, plan, j); err != nil {
 		return err
 	}
 
@@ -713,7 +984,7 @@ func (e *Engine) rollback(ctx context.Context, j *journal, key state.Key) error 
 			return errors.Wrap(err, "could not restore state of instance: %s", key)
 		}
 
-		return j.close()
+		return e.commit(ctx, j)
 	}
 
 	// Forgetting the instance removes its directory, and the journal with it.
@@ -721,7 +992,7 @@ func (e *Engine) rollback(ctx context.Context, j *journal, key state.Key) error 
 		return errors.Wrap(err, "could not forget instance: %s", key)
 	}
 
-	return j.close()
+	return e.commit(ctx, j)
 }
 
 type undoStep struct {
@@ -744,18 +1015,31 @@ func undone(steps []undoStep) []managed {
 //
 // The app stops first and its unit comes back last. The app then never runs
 // while what it runs on moves under it, and it starts once, on what was put
-// back. All else goes in reverse, the last step first.
+// back. The data files go next, and all else in reverse, the last step
+// first.
+//
+// When the data files cannot be put back, nothing else is. The app stays
+// stopped, on the new build: started on the build from before, it would run
+// on data the newer one changed, which is what the copy is there to prevent.
+// The journal and the copy stay, and the journal says the files are still
+// to go back, which the next apply or repair does before it starts the app.
 func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 	var (
 		failures []error
+		data     []undoStep
 		steps    []undoStep
 		units    []undoStep
+		lost     bool
 	)
+
+	stop, cancel := context.WithTimeout(ctx, rollbackTimeout)
+	defer cancel()
 
 	for _, recorded := range slices.Backward(j.Steps) {
 		r, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
 		if err != nil {
 			failures = append(failures, err)
+			lost = lost || recorded.Kind == resource.KindData
 
 			continue
 		}
@@ -763,17 +1047,34 @@ func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 		step := undoStep{resource: r, snapshot: recorded.Snapshot}
 
 		unit, ok := r.(runner)
-		if !ok {
+
+		switch {
+		case ok:
+			units = append(units, step)
+
+			if err := unit.Stop(stop); err != nil {
+				failures = append(failures, err)
+			}
+		case r.Kind() == resource.KindData:
+			data = append(data, step)
+		default:
 			steps = append(steps, step)
-
-			continue
 		}
+	}
 
-		units = append(units, step)
+	for _, step := range data {
+		if err := restore(ctx, step); err != nil {
+			failures = append(failures, err)
+			lost = true
+		}
+	}
 
-		if err := unit.Stop(ctx); err != nil {
+	if lost {
+		if err := j.pend(true); err != nil {
 			failures = append(failures, err)
 		}
+
+		return append(failures, errors.New("left instance %s stopped: its data could not be put back, and the version before would run on what the newer one made of it", key))
 	}
 
 	if err := e.sharePackages(key, undone(steps)); err != nil {
@@ -782,10 +1083,23 @@ func (e *Engine) undo(ctx context.Context, j *journal, key state.Key) []error {
 
 	// One step that cannot be undone is no reason to leave the others.
 	for _, step := range slices.Concat(steps, units) {
-		if err := step.resource.Restore(ctx, step.snapshot); err != nil {
+		if err := restore(ctx, step); err != nil {
 			failures = append(failures, err)
 		}
 	}
 
 	return failures
+}
+
+// restore puts one resource back, within the undo's limit. The data files
+// take as long as they are large, and get no limit.
+func restore(ctx context.Context, step undoStep) error {
+	if step.resource.Kind() != resource.KindData {
+		var cancel context.CancelFunc
+
+		ctx, cancel = context.WithTimeout(ctx, rollbackTimeout)
+		defer cancel()
+	}
+
+	return step.resource.Restore(ctx, step.snapshot) //nolint:wrapcheck // The resource's error says what and where.
 }

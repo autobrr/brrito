@@ -32,6 +32,12 @@ The flags go into the instance's entry in /etc/bale/bale.toml, which bale
 apply reads, and the entry is what bale installs. So an instance keeps the
 --version, --url and --set it was given until another install changes them.
 
+--version takes a version, a line of versions such as 5.3, or latest. A new
+app gets the newest version within it, and with no --version the newest there
+is. An installed app keeps the version it runs while --version allows it, and
+bale upgrade moves it to a newer one. So --version 5.3 keeps an app on the 5.3
+releases, a full version keeps it on that one, and latest lifts the limit.
+
 --url installs a build of your own in place of one the recipe pins, from an
 https URL or an absolute path on this machine. It needs --sha256, and the
 build has to come as the recipe's builds do: a .tar.gz for autobrr, the
@@ -54,6 +60,7 @@ func CommandInstall(a *app) *cobra.Command {
 		Example: `  bale install autobrr --owner ze0s
   bale install autobrr --owner ze0s --name autobrr2 --set port=7475
   bale install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
+  bale install sonarr --owner ze0s --version 4
   bale install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
   bale install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
   bale install autobrr --owner ze0s --dry-run
@@ -75,7 +82,7 @@ func CommandInstall(a *app) *cobra.Command {
 
 	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo, and none for an app from a package)")
 	command.Flags().StringVar(&name, "name", "", "instance name (default: the recipe's name)")
-	command.Flags().StringVar(&version, "version", "", "version to install (default: the one installed, or the newest built for the variants), or with --url a name for the build (default: the name the build has, or custom)")
+	command.Flags().StringVar(&version, "version", "", "version to install and to keep to: a version, a line such as 5.3, or latest (default: the one installed, or the newest built for the variants), or with --url a name for the build (default: the name the build has, or custom)")
 	command.Flags().StringVar(&url, "url", "", "install the build at this https URL or absolute path, in place of the recipe's")
 	command.Flags().StringVar(&sha256, "sha256", "", "sha256 of the build --url names")
 	command.Flags().StringArrayVar(&sets, "set", nil, "set an input or a variant as name=value, once per name")

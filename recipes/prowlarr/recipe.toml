@@ -58,6 +58,21 @@ template = "templates/config.xml"
 mode     = "seed"
 perm     = "0600"
 
+# Prowlarr migrates its databases at the first start of a new version, and an
+# older Prowlarr does not read what a newer one made of them. bale copies these
+# before it changes the version and puts them back when the change fails.
+# The -wal and -shm files are SQLite's, which has them while Prowlarr runs.
+[data]
+files = [
+    "{{config_dir}}/prowlarr.db",
+    "{{config_dir}}/prowlarr.db-wal",
+    "{{config_dir}}/prowlarr.db-shm",
+    "{{config_dir}}/logs.db",
+    "{{config_dir}}/logs.db-wal",
+    "{{config_dir}}/logs.db-shm",
+    "{{config_dir}}/config.xml",
+]
+
 # On an error it cannot get past, such as a corrupt config.xml or database,
 # Prowlarr waits for someone to restart it, without listening. Its unit would
 # stay active and the install would wait out the whole health timeout.

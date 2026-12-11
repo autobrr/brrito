@@ -82,6 +82,7 @@ type Recipe struct {
 	Source  Source   `toml:"source"`
 	Dirs    []Dir    `toml:"dir"`
 	Files   []File   `toml:"file"`
+	Data    *Data    `toml:"data"`
 	Service *Service `toml:"service"`
 	Health  *Health  `toml:"health"`
 	// Route is how a proxy reaches the app. An instance gets a route when a
@@ -224,6 +225,16 @@ type Package struct {
 type Dir struct {
 	Path string `toml:"path"`
 	Perm Perm   `toml:"perm"`
+}
+
+// Data names what an app keeps that a newer version may change so that the
+// version before cannot read it, such as a database it migrates at its first
+// start. bale copies these before it changes the version of an instance, and
+// puts them back when the change fails.
+type Data struct {
+	// Files are files of the app's own making, which bale does not write. One
+	// that is not there is fine: a database's journal comes and goes.
+	Files []string `toml:"files"`
 }
 
 type FileMode string
@@ -507,6 +518,7 @@ func (r *Recipe) validate() error {
 		r.validateSource,
 		r.validateDirs,
 		r.validateFiles,
+		r.validateData,
 		r.validateLayout,
 		r.validateService,
 		r.validateHealth,
@@ -845,6 +857,45 @@ func (r *Recipe) validateFiles() error {
 
 		if err := r.validateFileTemplate(file); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+func (r *Recipe) validateData() error {
+	if r.Data == nil {
+		return nil
+	}
+
+	if r.Source.Prebuilt == nil {
+		return errors.New("data is for an app bale changes the version of, and apt changes this one's")
+	}
+
+	if len(r.Data.Files) == 0 {
+		return errors.New("data names no files")
+	}
+
+	seen := make(map[string]struct{}, len(r.Data.Files))
+
+	for _, file := range r.Data.Files {
+		if err := r.validatePath(file); err != nil {
+			return errors.Wrap(err, "data file '%s'", file)
+		}
+
+		if file == configDirPath {
+			return errors.New("data file '%s' is the config directory itself", file)
+		}
+
+		if _, ok := seen[file]; ok {
+			return errors.New("data file '%s' is named twice", file)
+		}
+
+		seen[file] = struct{}{}
+
+		// A dir of the recipe's at the same path would make it a directory.
+		if slices.ContainsFunc(r.Dirs, func(dir Dir) bool { return dir.Path == file }) {
+			return errors.New("data file '%s' is a dir of the recipe", file)
 		}
 	}
 

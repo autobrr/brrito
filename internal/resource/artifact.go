@@ -136,6 +136,27 @@ func (a *Artifact) Apply(ctx context.Context) error {
 		return nil
 	}
 
+	dir, err := a.fetch(ctx)
+	if err != nil {
+		return err
+	}
+
+	if err := a.files.MkdirAll(filepath.Dir(a.Link), linkDirMode); err != nil {
+		return errors.Wrap(err, "could not link artifact: %s", a.Link)
+	}
+
+	return a.point(dir)
+}
+
+// Fetch puts the artifact into the store and leaves the link alone. An apply
+// that has to stop the app before the link moves downloads first with it.
+func (a *Artifact) Fetch(ctx context.Context) error {
+	_, err := a.fetch(ctx)
+
+	return err
+}
+
+func (a *Artifact) fetch(ctx context.Context) (string, error) {
 	dir, err := a.store.Add(ctx, store.Artifact{
 		App:     a.App,
 		Version: a.Version,
@@ -145,14 +166,10 @@ func (a *Artifact) Apply(ctx context.Context) error {
 		Bins:    a.Bins,
 	})
 	if err != nil {
-		return errors.Wrap(err, "could not store artifact: %s %s", a.App, a.Version)
+		return "", errors.Wrap(err, "could not store artifact: %s %s", a.App, a.Version)
 	}
 
-	if err := a.files.MkdirAll(filepath.Dir(a.Link), linkDirMode); err != nil {
-		return errors.Wrap(err, "could not link artifact: %s", a.Link)
-	}
-
-	return a.point(dir)
+	return dir, nil
 }
 
 // point moves the link to target in one step, so whoever follows the link
@@ -195,6 +212,17 @@ func (a *Artifact) Delete(_ context.Context, _ bool) error {
 type artifactSnapshot struct {
 	Exists bool   `json:"exists"`
 	Target string `json:"target,omitzero"`
+}
+
+// ArtifactTarget returns where an artifact link pointed when the snapshot
+// was taken, and nothing for a link that was not there.
+func ArtifactTarget(snapshot jsontext.Value) (string, error) {
+	var found artifactSnapshot
+	if err := json.Unmarshal(snapshot, &found); err != nil {
+		return "", errors.Wrap(err, "could not read snapshot of artifact link")
+	}
+
+	return found.Target, nil
 }
 
 func (a *Artifact) Snapshot(_ context.Context) (jsontext.Value, error) {

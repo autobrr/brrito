@@ -68,6 +68,12 @@ type Plan struct {
 	// HealthTimeout is how long the app gets to answer after its unit
 	// started. It is zero when the recipe leaves it to the engine.
 	HealthTimeout time.Duration
+	// Running is the version the instance ran when the plan was made, empty
+	// for a new one.
+	Running string
+	// HeldFrom is the newest version the instance could run, when its
+	// version constraint keeps it on an older one.
+	HeldFrom string
 	// Secrets names the secrets the instance keeps, which `bale secret`
 	// prints. The plan holds no value of one.
 	Secrets []string
@@ -81,6 +87,12 @@ type Plan struct {
 	// unit is the systemd unit the instance runs as, which the health wait
 	// watches.
 	unit string
+	// data is set when the apply changes the build an instance runs and the
+	// recipe names data files: the apply copies them first.
+	data *resource.Data
+	// build is the store directory of the build the apply puts the instance
+	// on, none for an instance that runs no artifact.
+	build string
 }
 
 // Changes reports whether an apply of the plan would change the machine.
@@ -116,6 +128,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 			Inputs:   i.inputs,
 			Variants: i.variants,
 		},
+		HeldFrom: i.heldFrom,
 		Secrets:  slices.Sorted(maps.Keys(i.secrets)),
 		recorded: i.recorded,
 		unit:     i.unit(),
@@ -126,6 +139,10 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		plan.Instance.URL, plan.Instance.SHA256 = i.artifact.URL, i.artifact.SHA256
 	}
 
+	if i.recorded != nil {
+		plan.Running = i.recorded.Version
+	}
+
 	if plan.Health, err = i.health(); err != nil {
 		return nil, err
 	}
@@ -133,6 +150,32 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 	if i.recipe.Health != nil {
 		plan.HealthTimeout = i.recipe.Health.Timeout.Or(0)
 	}
+
+	if plan.Steps, err = e.steps(ctx, i, desired); err != nil {
+		return nil, err
+	}
+
+	if err := e.resume(plan); err != nil {
+		return nil, err
+	}
+
+	if plan.data, err = e.data(i); err != nil {
+		return nil, err
+	}
+
+	// Only a recipe with data files has a copy that asks where the apply
+	// is headed, and such a recipe has an artifact.
+	if i.recipe.Data != nil {
+		plan.build = e.store.Dir(i.storeArtifact())
+	}
+
+	return plan, nil
+}
+
+// steps compares each resource the instance needs with the machine, and adds
+// a step for each one state recorded that it no longer asks for.
+func (e *Engine) steps(ctx context.Context, i *instance, desired []managed) ([]Step, error) {
+	steps := make([]Step, 0, len(desired))
 
 	wanted := make(map[string]struct{}, len(desired))
 
@@ -150,7 +193,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 			change.Differences = append(variantChanges(i), change.Differences...)
 		}
 
-		plan.Steps = append(plan.Steps, Step{
+		steps = append(steps, Step{
 			Action:      Action(change.Action),
 			Kind:        r.Kind(),
 			ID:          r.ID(),
@@ -164,13 +207,42 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		return nil, err
 	}
 
-	plan.Steps = append(plan.Steps, stale...)
+	return append(steps, stale...), nil
+}
 
-	if err := e.resume(plan); err != nil {
+// dataDir is where an apply keeps the copy of an instance's data files.
+const dataDir = "data"
+
+// data returns the data files to copy before the apply, or nil when it has
+// none to copy: the instance is new, it keeps the build it runs, or its
+// recipe names no data.
+func (e *Engine) data(i *instance) (*resource.Data, error) {
+	if i.recorded == nil || i.recipe.Data == nil {
+		return nil, nil //nolint:nilnil // No data to copy is an answer, not an error.
+	}
+
+	changes, err := e.changesBuild(i)
+	if err != nil || !changes {
 		return nil, err
 	}
 
-	return plan, nil
+	var (
+		files = make([]string, 0, len(i.recipe.Data.Files))
+		paths = make(map[string]string, len(i.recipe.Data.Files))
+	)
+
+	for _, file := range i.recipe.Data.Files {
+		path, err := i.path(file, paths)
+		if err != nil {
+			return nil, err
+		}
+
+		files = append(files, path)
+	}
+
+	dir := filepath.Join(e.state.InstanceDir(i.key), dataDir)
+
+	return resource.NewData(e.host, dir, files, resource.Owner{UID: i.owner.UID, GID: i.owner.GID}), nil
 }
 
 // variantChanges returns a difference for each variant whose value the
@@ -536,6 +608,46 @@ func dropAction(r managed, purge bool) Action {
 	return ActionDelete
 }
 
+// changesBuild reports whether the apply moves the instance's link to
+// another build.
+//
+// It goes by where the link points and not by the version state recorded. A
+// custom build, or other variants, is other code under the same version. And
+// an apply that was cut off left its version and its artifact in state from
+// before the link moved, so state can name a build the app never ran.
+//
+// With no link there is nothing to say what the app ran last, and the
+// artifact state recorded is the best account of it.
+func (e *Engine) changesBuild(i *instance) (bool, error) {
+	want := e.store.Dir(i.storeArtifact())
+
+	target, err := e.host.Readlink(e.link(i.key))
+	if err == nil {
+		return target != want, nil
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Wrap(err, "could not plan instance: %s", i.key)
+	}
+
+	for _, recorded := range i.recorded.Resources {
+		if recorded.Kind != resource.KindArtifact {
+			continue
+		}
+
+		loaded, err := e.load(recorded)
+		if err != nil {
+			return false, err
+		}
+
+		if artifact, ok := loaded.(*resource.Artifact); ok && artifact.Dir != want {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 // load builds a resource from what state recorded of it.
 func (e *Engine) load(recorded state.Resource) (managed, error) {
 	var (
@@ -564,6 +676,8 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 		r, err = resource.LoadCertificate(e.host, e.host, recorded.ID, recorded.Attrs)
 	case resource.KindTimer:
 		r, err = resource.LoadTimer(e.host, e.host, recorded.ID, recorded.Attrs)
+	case resource.KindData:
+		r, err = resource.LoadData(e.host, recorded.ID, recorded.Attrs)
 	default:
 		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
 	}

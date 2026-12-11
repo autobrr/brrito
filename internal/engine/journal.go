@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"io/fs"
 	"path/filepath"
+	"slices"
 
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
@@ -40,6 +41,9 @@ type journal struct {
 	// Before is the instance as state held it, null for a new instance.
 	Before *state.Instance `json:"before"`
 	Steps  []journalStep   `json:"steps"`
+	// DataPending says an undo could not put the data files back. The copy
+	// is then still what the app has to start on, whatever starts it.
+	DataPending bool `json:"data_pending,omitzero"`
 
 	files journalFiles
 	path  string
@@ -104,10 +108,8 @@ func readJournal(files journalFiles, path string, data []byte) (*journal, error)
 // record keeps what a resource was before its step runs. A resource the
 // journal already holds keeps its first snapshot.
 func (j *journal) record(kind, id string, attrs, snapshot jsontext.Value) error {
-	for _, step := range j.Steps {
-		if step.Kind == kind && step.ID == id {
-			return nil
-		}
+	if j.holds(kind, id) {
+		return nil
 	}
 
 	j.Steps = append(j.Steps, journalStep{
@@ -118,6 +120,44 @@ func (j *journal) record(kind, id string, attrs, snapshot jsontext.Value) error 
 	})
 
 	return j.write()
+}
+
+// snapshot returns what the journal keeps of a resource.
+func (j *journal) snapshot(kind, id string) (jsontext.Value, bool) {
+	for _, step := range j.Steps {
+		if step.Kind == kind && step.ID == id {
+			return step.Snapshot, true
+		}
+	}
+
+	return nil, false
+}
+
+// drop takes a resource out of the journal, whose undo then leaves it alone.
+func (j *journal) drop(kind, id string) error {
+	j.Steps = slices.DeleteFunc(j.Steps, func(step journalStep) bool {
+		return step.Kind == kind && step.ID == id
+	})
+
+	return j.write()
+}
+
+// pend notes whether the data files still have to go back.
+func (j *journal) pend(pending bool) error {
+	if j.DataPending == pending {
+		return nil
+	}
+
+	j.DataPending = pending
+
+	return j.write()
+}
+
+// holds reports whether the journal has a resource on record.
+func (j *journal) holds(kind, id string) bool {
+	return slices.ContainsFunc(j.Steps, func(step journalStep) bool {
+		return step.Kind == kind && step.ID == id
+	})
 }
 
 func (j *journal) write() error {

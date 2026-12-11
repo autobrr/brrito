@@ -291,6 +291,22 @@ func (f *Fake) Open(name string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(at.node.data)), nil
 }
 
+func (f *Fake) OpenRegular(name string) (io.ReadCloser, FileInfo, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	at, err := f.existing(name, false)
+	if err != nil {
+		return nil, FileInfo{}, errors.Wrap(err, "could not open file: %s", name)
+	}
+
+	if !at.node.mode.IsRegular() {
+		return nil, FileInfo{}, errors.Wrap(ErrNotFile, "could not open file: %s", name)
+	}
+
+	return io.NopCloser(bytes.NewReader(at.node.data)), at.node.info(), nil
+}
+
 func (f *Fake) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	f.m.Lock()
 	defer f.m.Unlock()

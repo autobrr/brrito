@@ -318,14 +318,15 @@ func TestFromState(t *testing.T) {
 	}, recipes)
 
 	assert.Equal(t, []Instance{
-		{Recipe: "autobrr", Owner: "ze0s", Version: "1.50.0"},
+		// A version the instance runs is no limit the user set.
+		{Recipe: "autobrr", Owner: "ze0s"},
 		{
 			Recipe: "qbittorrent", Owner: "ze0s", Name: "qbittorrent2", Version: "own",
 			URL: "/root/qbittorrent-nox", SHA256: "abc",
 			Set: map[string]string{"port": "8081", "token": "abc", "libtorrent": "1.2"},
 		},
-		{Recipe: "qbittorrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"token": "def"}},
-		{Recipe: "gone", Owner: "ze0s", Version: "1.0.0", Set: map[string]string{"port": "9000"}},
+		{Recipe: "qbittorrent", Owner: "ze0s", Set: map[string]string{"token": "def"}},
+		{Recipe: "gone", Owner: "ze0s", Set: map[string]string{"port": "9000"}},
 	}, f.Instances)
 
 	require.NoError(t, f.Validate())

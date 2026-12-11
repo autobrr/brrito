@@ -23,6 +23,10 @@ var ErrUserNotFound = errors.Sentinel("user not found")
 // ErrLocked reports a lock that another holder has.
 var ErrLocked = errors.Sentinel("locked")
 
+// ErrNotFile is returned by OpenRegular for what is no regular file: a
+// symlink, a directory, a pipe or a device.
+var ErrNotFile = errors.Sentinel("not a regular file")
+
 var errRelative = errors.Sentinel("path is not absolute")
 
 // FileInfo describes a file, a directory or a symlink.

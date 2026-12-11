@@ -43,9 +43,10 @@ type Instance struct {
 	Owner string
 	// Name defaults to the recipe's name.
 	Name string
-	// Version, URL and SHA256 are --version, --url and --sha256. With none
-	// of them the instance keeps the build it runs, or a new one gets the
-	// newest.
+	// Version, URL and SHA256 are --version, --url and --sha256. The version
+	// is a constraint: a version, a line such as 5.1, or latest. With none of
+	// the three the instance keeps the build it runs, or a new one gets the
+	// newest, and an upgrade moves it to the newest.
 	Version string
 	URL     string
 	SHA256  string
@@ -585,8 +586,12 @@ func (f *File) Delete(key state.Key) bool {
 }
 
 // FromState writes the file a machine has had so far: each instance as state
-// records it, with its version and its custom build. A machine that bale set
-// up before it kept the file then loses nothing at its first apply.
+// records it, with its custom build. A machine that bale set up before it
+// kept the file then loses nothing at its first apply.
+//
+// The version an instance runs is left out, but for the name of a custom
+// build. An instance keeps the version it runs without it, and with it every
+// instance would be held on that version through each upgrade.
 //
 // An input or variant is set where it is not what its recipe makes of one
 // left out: a value the user gave, a port the engine took because the
@@ -599,11 +604,14 @@ func FromState(instances []state.Instance, recipes map[string]*recipe.Recipe) *F
 
 	for _, instance := range instances {
 		entry := Instance{
-			Recipe:  instance.Recipe,
-			Owner:   instance.Owner,
-			Version: instance.Version,
-			URL:     instance.URL,
-			SHA256:  instance.SHA256,
+			Recipe: instance.Recipe,
+			Owner:  instance.Owner,
+			URL:    instance.URL,
+			SHA256: instance.SHA256,
+		}
+
+		if instance.URL != "" {
+			entry.Version = instance.Version
 		}
 
 		if instance.Name != instance.Recipe {

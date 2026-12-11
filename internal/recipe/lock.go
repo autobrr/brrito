@@ -76,6 +76,100 @@ func (l *Lock) Newest(arch string, variants map[string]string) (LockVersion, boo
 	return LockVersion{}, false
 }
 
+// Latest is the constraint every version is within.
+const Latest = "latest"
+
+// rxpLine is a constraint that names a line of versions, such as 5 or 5.1.
+var rxpLine = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+
+// Within reports whether a version is within a constraint: an exact version,
+// a line such as 5.1, which holds 5.1.0 and 5.1.2 and not 5.10.0, or latest,
+// which holds every version. An empty constraint is latest.
+//
+// A constraint that is a version the lock lists is that version alone. So
+// 5.3.1 never takes in a 5.3.1.1 that comes later.
+func (l *Lock) Within(constraint, version string) bool {
+	switch {
+	case constraint == "" || constraint == Latest || constraint == version:
+		return true
+	case !rxpLine.MatchString(constraint):
+		return false
+	}
+
+	if _, listed := l.Find(constraint); listed {
+		return false
+	}
+
+	return strings.HasPrefix(version, constraint+".")
+}
+
+// NewestWithin returns the newest version within a constraint that has an
+// artifact for arch and the variant values.
+func (l *Lock) NewestWithin(constraint, arch string, variants map[string]string) (LockVersion, bool) {
+	for _, v := range l.Versions {
+		if !l.Within(constraint, v.Version) {
+			continue
+		}
+
+		if _, ok := v.Artifact(arch, variants); ok {
+			return v, true
+		}
+	}
+
+	return LockVersion{}, false
+}
+
+// Lists reports whether the lock lists a version within a constraint,
+// whatever it is built for.
+func (l *Lock) Lists(constraint string) bool {
+	return slices.ContainsFunc(l.Versions, func(v LockVersion) bool {
+		return l.Within(constraint, v.Version)
+	})
+}
+
+// Newer reports whether version a is newer than version b. It goes by the
+// numbers a version starts with, so 5.1.0-rc1 is newer than 5.0.3, listed or
+// not. Two versions that start with the same numbers, or with none, go by
+// the lock, which lists the newest first. One of those that the lock does
+// not list is not known to be newer or older.
+func (l *Lock) Newer(a, b string) bool {
+	if a == b {
+		return false
+	}
+
+	left, right := leadingNumbers(a), leadingNumbers(b)
+
+	if order := slices.Compare(left, right); left != nil && right != nil && order != 0 {
+		return order > 0
+	}
+
+	at := func(version string) int {
+		return slices.IndexFunc(l.Versions, func(v LockVersion) bool { return v.Version == version })
+	}
+
+	first, second := at(a), at(b)
+
+	return first >= 0 && second >= 0 && first < second
+}
+
+// leadingNumbers returns the numbers a version starts with: 5.0.3 for
+// 5.0.3-rc1 and for v5.0.3, and none for a version such as nightly.
+func leadingNumbers(version string) []uint64 {
+	version = strings.TrimPrefix(version, "v")
+
+	end := strings.IndexFunc(version, func(r rune) bool { return r != '.' && (r < '0' || r > '9') })
+	if end < 0 {
+		end = len(version)
+	}
+
+	numbers, ok := versionNumbers(strings.TrimRight(version[:end], "."))
+	if !ok {
+		return nil
+	}
+
+	return numbers
+}
+
 // Artifact returns the version's artifact for arch and the variant values.
 func (v LockVersion) Artifact(arch string, variants map[string]string) (Artifact, bool) {
 	for _, a := range v.Prebuilt {
@@ -101,6 +195,10 @@ func (l *Lock) validate(r *Recipe) error {
 
 		if !rxpVersion.MatchString(v.Version) {
 			return errors.New("invalid version '%s': must be letters, digits and any of . _ + ~ -", v.Version)
+		}
+
+		if v.Version == Latest {
+			return errors.New("invalid version '%s': the word stands for the newest version", v.Version)
 		}
 
 		if _, ok := seen[v.Version]; ok {

@@ -24,6 +24,7 @@ type machine interface {
 	Lstat(name string) (FileInfo, error)
 	ReadFile(name string) ([]byte, error)
 	Open(name string) (io.ReadCloser, error)
+	OpenRegular(name string) (io.ReadCloser, FileInfo, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	CreateFile(name string, r io.Reader, perm fs.FileMode) error
 	Sync(name string) error
@@ -172,6 +173,58 @@ func TestConformance_Open(t *testing.T) {
 
 		_, err = h.Open(root)
 		assert.ErrorIs(t, err, syscall.EISDIR)
+	})
+}
+
+func TestConformance_OpenRegular(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, root string) {
+		name := filepath.Join(root, "database")
+		require.NoError(t, h.WriteFile(name, []byte("first"), 0o640))
+
+		stream, info, err := h.OpenRegular(name)
+		require.NoError(t, err)
+		assert.True(t, info.Mode.IsRegular())
+		assert.Equal(t, fs.FileMode(0o640), info.Mode.Perm())
+		assert.Equal(t, int64(5), info.Size)
+
+		// The stream and the description are of the file it opened,
+		// whatever replaces the name later.
+		require.NoError(t, h.Remove(name))
+		require.NoError(t, h.Symlink(root, name))
+
+		data, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		assert.Equal(t, "first", string(data))
+		assert.NoError(t, stream.Close())
+
+		// A symlink is not followed, to a file or to anything else.
+		_, _, err = h.OpenRegular(name)
+		require.ErrorIs(t, err, ErrNotFile)
+
+		target := filepath.Join(root, "target")
+		link := filepath.Join(root, "link")
+		require.NoError(t, h.WriteFile(target, []byte("secret"), 0o600))
+		require.NoError(t, h.Symlink(target, link))
+
+		_, _, err = h.OpenRegular(link)
+		require.ErrorIs(t, err, ErrNotFile)
+
+		_, _, err = h.OpenRegular(root)
+		require.ErrorIs(t, err, ErrNotFile)
+
+		_, _, err = h.OpenRegular(filepath.Join(root, "missing"))
+		require.ErrorIs(t, err, fs.ErrNotExist)
+
+		// A symlink on the way to the file is followed, as every path
+		// call does.
+		dir := filepath.Join(root, "dir")
+		require.NoError(t, h.Mkdir(dir, 0o755))
+		require.NoError(t, h.WriteFile(filepath.Join(dir, "file"), []byte("inside"), 0o600))
+		require.NoError(t, h.Symlink(dir, filepath.Join(root, "way")))
+
+		stream, _, err = h.OpenRegular(filepath.Join(root, "way", "file"))
+		require.NoError(t, err)
+		assert.NoError(t, stream.Close())
 	})
 }
 
