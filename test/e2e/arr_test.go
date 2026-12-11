@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/base64"
 	"encoding/json/v2"
 	"net"
 	"slices"
@@ -20,8 +21,8 @@ import (
 )
 
 // arr is one of the apps that share Sonarr's code base. They read config.xml
-// and the same settings from the environment, answer the same API under
-// /api/v3, and have the same login form.
+// and the same settings from the environment, answer the same API, and have
+// the same login form.
 type arr struct {
 	// name is the recipe's, and the name of its first instance.
 	name string
@@ -31,6 +32,15 @@ type arr struct {
 
 	// port is where the recipe has the web UI listen by default.
 	port string
+
+	// api is the version in the path of the app's API: v3 for Sonarr and
+	// Radarr, v1 for Prowlarr.
+	api string
+}
+
+// path is the path of an API endpoint of the app.
+func (a arr) path(endpoint string) string {
+	return "/api/" + a.api + endpoint
 }
 
 func (a arr) config() string {
@@ -47,9 +57,17 @@ func (a arr) unit() string {
 
 // arrAPI asks an arr app's API on port and returns the status code and the
 // body. bash speaks the HTTP, so the image needs no curl. The key goes into
-// the request as it is, which the letters and digits of a key from bale need
-// no escape for. With no key, the request carries none.
+// the request as it is, which the letters and digits of a key from bale or
+// the app need no escape for. With no key, the request carries none.
 func arrAPI(t *testing.T, instance *incus.Instance, method, port, path, key string) (int, string) {
+	t.Helper()
+
+	return arrSend(t, instance, method, port, path, key, "")
+}
+
+// arrSend is arrAPI with a JSON body, which goes through base64 so that no
+// quote in it ends the shell's string.
+func arrSend(t *testing.T, instance *incus.Instance, method, port, path, key, body string) (int, string) {
 	t.Helper()
 
 	header := ""
@@ -57,9 +75,14 @@ func arrAPI(t *testing.T, instance *incus.Instance, method, port, path, key stri
 		header = `X-Api-Key: ` + key + `\r\n`
 	}
 
+	if body != "" {
+		header += `Content-Type: application/json\r\n`
+	}
+
 	out := sh(t, instance, `
+body=$(printf '%s' '`+base64.StdEncoding.EncodeToString([]byte(body))+`' | base64 --decode)
 exec 3<>/dev/tcp/127.0.0.1/`+port+`
-printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n%bContent-Length: 0\r\n\r\n' '`+method+`' '`+path+`' '`+port+`' '`+header+`' >&3
+printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n%bContent-Length: %s\r\n\r\n%s' '`+method+`' '`+path+`' '`+port+`' '`+header+`' '`+strconv.Itoa(len(body))+`' "$body" >&3
 tr -d '\r' <&3
 `)
 
@@ -154,8 +177,9 @@ done
 }
 
 // testArr installs an arr app with the apt packages it needs, checks what it
-// takes from bale, restarts it and shuts it down from its own web UI, and
-// removes it.
+// takes from bale, restarts it and shuts it down from its own web UI, changes
+// its login and key there and installs it again over its config, and removes
+// it.
 func testArr(t *testing.T, app arr) {
 	instance := launch(t)
 	online(t, instance)
@@ -174,13 +198,18 @@ func testArr(t *testing.T, app arr) {
 		key := apiKey(t, instance, app.name)
 		password := strings.TrimSpace(bale(t, instance, "secret", app.name, "webui_password"))
 		assert.Contains(t, out, "bale secret "+app.name+" prints its api_key and webui_password\n")
+
+		if shipped(t, app.name).Hooks != nil {
+			assert.Contains(t, out, "\nrun hook post_install\n")
+		}
 		assert.NotContains(t, out, key)
 		assert.NotContains(t, out, password)
 
 		// The web UI's first user is the owner, with the password bale made.
-		// The app makes the user from config.xml once it has started, which
-		// can be seconds after it answers, and then takes both out of the
-		// file.
+		// Sonarr and Radarr make the user from config.xml once they have
+		// started, which can be seconds after they answer, and then take both
+		// out of the file. Prowlarr's comes from bale's hook, before the
+		// install returns.
 		sh(t, instance, `
 for _ in $(seq 240); do
 	grep --quiet --extended-regexp '<(Username|Password)>' `+app.config()+`/config.xml || exit 0
@@ -213,7 +242,7 @@ exit 1
 		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' "+app.secrets()))
 
 		// The API takes the key bale made, and only that one.
-		code, body := arrAPI(t, instance, "GET", app.port, "/api/v3/system/status", key)
+		code, body := arrAPI(t, instance, "GET", app.port, app.path("/system/status"), key)
 		require.Equal(t, 200, code, body)
 
 		var system struct {
@@ -225,7 +254,7 @@ exit 1
 		// that has a build for the machine, which is the first on both arches.
 		assert.Equal(t, shipped(t, app.name).Lock.Versions[0].Version, system.Version)
 
-		code, _ = arrAPI(t, instance, "GET", app.port, "/api/v3/system/status", key[1:])
+		code, _ = arrAPI(t, instance, "GET", app.port, app.path("/system/status"), key[1:])
 		assert.Equal(t, 401, code)
 
 		// The web UI asks for the owner's password before it shows anything,
@@ -265,7 +294,7 @@ exit 1
 		}))
 
 		// The app leaves versions to bale.
-		code, body := arrAPI(t, instance, "GET", app.port, "/api/v3/config/host", apiKey(t, instance, app.name))
+		code, body := arrAPI(t, instance, "GET", app.port, app.path("/config/host"), apiKey(t, instance, app.name))
 		require.Equal(t, 200, code, body)
 
 		var host struct {
@@ -280,7 +309,7 @@ exit 1
 	})
 
 	step(t, "restart_from_the_web_ui", func(t *testing.T) {
-		// Sonarr 5 and Radarr 7 restart inside their own process. The app
+		// Sonarr 5, Radarr 7 and Prowlarr 3 restart inside their own process. The app
 		// listens again, and says so, and the unit keeps its run, so a crash
 		// that systemd started again would not pass.
 		unit := "systemctl show " + app.unit() + " --property=InvocationID,NRestarts"
@@ -289,7 +318,7 @@ exit 1
 		started := `journalctl --unit=` + app.unit() + ` --output=cat | grep --count 'Now listening on'`
 		before := sh(t, instance, started)
 
-		code, body := arrAPI(t, instance, "POST", app.port, "/api/v3/system/restart", apiKey(t, instance, app.name))
+		code, body := arrAPI(t, instance, "POST", app.port, app.path("/system/restart"), apiKey(t, instance, app.name))
 		require.Equal(t, 200, code, body)
 
 		sh(t, instance, `
@@ -316,7 +345,7 @@ exit 1
 		// or bale stops an app.
 		run := sh(t, instance, "systemctl show "+app.unit()+" --property=InvocationID --value")
 
-		code, body := arrAPI(t, instance, "POST", app.port, "/api/v3/system/shutdown", apiKey(t, instance, app.name))
+		code, body := arrAPI(t, instance, "POST", app.port, app.path("/system/shutdown"), apiKey(t, instance, app.name))
 		require.Equal(t, 200, code, body)
 
 		sh(t, instance, `
@@ -335,6 +364,70 @@ exit 1
 
 		assertUp(t, instance, app.name)
 		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact "+app.program))
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "changed_in_the_web_ui", func(t *testing.T) {
+		// bale makes the login and the key once. What the owner changes in
+		// the web UI stays with the app, through a remove that keeps its
+		// config and an install over it.
+		key := apiKey(t, instance, app.name)
+		password := strings.TrimSpace(bale(t, instance, "secret", app.name, "webui_password"))
+
+		code, body := arrAPI(t, instance, "GET", app.port, app.path("/config/host"), key)
+		require.Equal(t, 200, code, body)
+
+		var host map[string]any
+		require.NoError(t, json.Unmarshal([]byte(body), &host))
+
+		host["password"] = "changed-in-the-web-ui"
+		host["passwordConfirmation"] = "changed-in-the-web-ui"
+
+		change, err := json.Marshal(host)
+		require.NoError(t, err)
+
+		code, body = arrSend(t, instance, "PUT", app.port, app.path("/config/host/1"), key, string(change))
+		require.Equal(t, 202, code, body)
+
+		code, body = arrSend(t, instance, "POST", app.port, app.path("/command"), key, `{"name":"ResetApiKey"}`)
+		require.Equal(t, 201, code, body)
+
+		// The app runs the command in the background and saves the new key
+		// in config.xml.
+		reset := sh(t, instance, `
+for _ in $(seq 120); do
+	key=$(sed --quiet 's:.*<ApiKey>\(.*\)</ApiKey>.*:\1:p' `+app.config()+`/config.xml)
+	if [ -n "$key" ] && [ "$key" != '`+key+`' ]; then
+		echo "$key"
+		exit 0
+	fi
+	sleep 0.5
+done
+
+echo "`+app.program+` kept its key" >&2
+exit 1
+`)
+
+		bale(t, instance, "remove", app.name)
+		out := bale(t, instance, "install", app.name, "--owner", owner)
+		assertUp(t, instance, app.name)
+
+		// The remove forgot the hook, which ran again over the kept config.
+		if shipped(t, app.name).Hooks != nil {
+			assert.Contains(t, out, "\nrun hook post_install\n")
+		}
+
+		assert.Equal(t, "/", arrLogin(t, instance, app.port, owner, "changed-in-the-web-ui"))
+		assert.Contains(t, arrLogin(t, instance, app.port, owner, password), "loginFailed=true")
+
+		code, body = arrAPI(t, instance, "GET", app.port, app.path("/system/status"), reset)
+		assert.Equal(t, 200, code, body)
+
+		code, _ = arrAPI(t, instance, "GET", app.port, app.path("/system/status"), key)
+		assert.Equal(t, 401, code)
+
+		// bale goes on printing the ones it made.
+		assert.Equal(t, key, apiKey(t, instance, app.name))
 		bale(t, instance, "doctor")
 	})
 
@@ -364,9 +457,13 @@ exit 1
 }
 
 func TestSonarr(t *testing.T) {
-	testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989"})
+	testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989", api: "v3"})
 }
 
 func TestRadarr(t *testing.T) {
-	testArr(t, arr{name: "radarr", program: "Radarr", port: "7878"})
+	testArr(t, arr{name: "radarr", program: "Radarr", port: "7878", api: "v3"})
+}
+
+func TestProwlarr(t *testing.T) {
+	testArr(t, arr{name: "prowlarr", program: "Prowlarr", port: "9696", api: "v1"})
 }

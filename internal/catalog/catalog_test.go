@@ -1,9 +1,17 @@
 package catalog
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/secret"
@@ -436,4 +444,268 @@ func TestCatalog_Qui(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, config, "--name qui2 --set port=7477\n")
 	assert.Contains(t, config, `sessionSecret = "a \"secret\" \\ picked by hand"`+"\n")
+}
+
+func TestCatalog_Prowlarr(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+
+	values := map[string]string{
+		recipe.VarBin:            "/var/lib/bale/instances/ze0s/prowlarr/current/bin",
+		recipe.VarConfigDir:      "/home/ze0s/.config/prowlarr",
+		recipe.VarOwner:          "ze0s",
+		recipe.VarInstance:       "prowlarr2",
+		"inputs.host":            "0.0.0.0",
+		"inputs.port":            "9697",
+		"secrets.api_key":        "<key from a file & more>",
+		"secrets.webui_password": "pass\"word",
+	}
+
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/prowlarr/current/bin/Prowlarr -nobrowser -exitimmediately -data=/home/ze0s/.config/prowlarr", exec)
+
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"PROWLARR__SERVER__BINDADDRESS":   "0.0.0.0",
+		"PROWLARR__SERVER__PORT":          "9697",
+		"PROWLARR__UPDATE__MECHANISM":     "External",
+		"PROWLARR__UPDATE__AUTOMATICALLY": "false",
+	}, env)
+
+	// Prowlarr takes no user from config.xml. The seeded config turns the
+	// login on with none, so no one signs in until the hook sets the owner.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
+	require.NoError(t, err)
+	assert.Equal(t, `<Config>
+  <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
+</Config>
+`, config)
+
+	// The hook gets the password as it is, in its environment, the port it
+	// reaches Prowlarr on, and config.xml, which holds the key.
+	hook := r.Hooks.PostInstall
+	require.NotNil(t, hook)
+
+	hookEnv := make(map[string]string, len(hook.Env))
+
+	for name, text := range hook.Env {
+		hookEnv[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"PORT":     "9697",
+		"CONFIG":   "/home/ze0s/.config/prowlarr/config.xml",
+		"USERNAME": "ze0s",
+		"PASSWORD": "pass\"word",
+	}, hookEnv)
+	assert.Contains(t, r.Scripts[hook.Script], "/api/v1/config/host")
+}
+
+// prowlarrHook returns the Prowlarr hook's script.
+func prowlarrHook(t *testing.T) string {
+	t.Helper()
+
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+
+	return r.Scripts[r.Hooks.PostInstall.Script]
+}
+
+// hookFunction returns a bash function of the Prowlarr hook, to run alone.
+func hookFunction(t *testing.T, name string) string {
+	t.Helper()
+
+	script := prowlarrHook(t)
+	start := strings.Index(script, name+"() {")
+	require.GreaterOrEqual(t, start, 0, "no %s in the hook", name)
+
+	end := strings.Index(script[start:], "\n}\n")
+	require.GreaterOrEqual(t, end, 0, "no end of %s in the hook", name)
+
+	return script[start : start+end+3]
+}
+
+// runHookFunction runs a function of the Prowlarr hook with bash, and
+// returns what it printed.
+func runHookFunction(t *testing.T, name string, env []string, stdin string) string {
+	t.Helper()
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+
+	cmd := exec.CommandContext(t.Context(), bash, "-c", hookFunction(t, name)+name)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, env...)
+	cmd.Stdin = strings.NewReader(stdin)
+
+	out, err := cmd.Output()
+	require.NoError(t, err)
+
+	return string(out)
+}
+
+// TestProwlarrHook_APIKey runs the hook's api_key on config.xml as bale seeds
+// it and as Prowlarr saves it, which escape a key apart.
+func TestProwlarrHook_APIKey(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+
+	const key = `"it's" <a> & \ key, \" or &amp;`
+
+	seeded, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, map[string]string{"secrets.api_key": key})
+	require.NoError(t, err)
+
+	saved := "<Config>\n  <BindAddress>*</BindAddress>\n  <ApiKey>\"it's\" &lt;a&gt; &amp; \\ key, \\\" or &amp;amp;</ApiKey>\n</Config>\n"
+
+	for name, config := range map[string]string{"seeded": seeded, "saved": saved} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.xml")
+			require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+
+			assert.Equal(t, key+"\n", runHookFunction(t, "api_key", []string{"CONFIG=" + path}, ""))
+		})
+	}
+
+	// Prowlarr rewrites config.xml in place around its start, and the hook
+	// can find it empty.
+	t.Run("rewritten", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.xml")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+		written := make(chan error, 1)
+
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			written <- os.WriteFile(path, []byte(saved), 0o600)
+		}()
+
+		assert.Equal(t, key+"\n", runHookFunction(t, "api_key", []string{"CONFIG=" + path}, ""))
+		require.NoError(t, <-written)
+	})
+}
+
+// A refused login goes out by field and reason, and without the value
+// Prowlarr got, which can be the password.
+func TestProwlarrHook_Refusals(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("no jq")
+	}
+
+	refused := `[{"propertyName":"Password","errorMessage":"Password must be at least 6 characters","attemptedValue":"hunter","severity":"error"},` +
+		`{"propertyName":"Branch","errorMessage":"Branch name is required","attemptedValue":"","severity":"error"}]`
+
+	assert.Equal(t, "Password: Password must be at least 6 characters\nBranch: Branch name is required\n", runHookFunction(t, "refusals", nil, refused))
+
+	// An answer that is no list of fields, or no JSON, adds nothing.
+	assert.Empty(t, runHookFunction(t, "refusals", nil, `{"message":"Unauthorized"}`))
+	assert.Empty(t, runHookFunction(t, "refusals", nil, "<html>Bad Request</html>"))
+}
+
+// A URL base set in the web UI moves the API, and Prowlarr redirects the old
+// path there. The hook follows it, and sends the login to where it ended up.
+func TestProwlarrHook_URLBase(t *testing.T) {
+	for _, tool := range []string{"curl", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+
+	const key = "0123456789abcdef"
+
+	tests := []struct {
+		name     string
+		username string
+		wantPut  bool
+	}{
+		{name: "no_user", wantPut: true},
+		// A user set in the web UI stays.
+		{name: "user_there", username: "someone"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var put map[string]any
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("X-Api-Key") != key {
+					w.WriteHeader(http.StatusUnauthorized)
+
+					return
+				}
+
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/config/host":
+					http.Redirect(w, req, "/base/api/v1/config/host", http.StatusTemporaryRedirect)
+				case req.Method == http.MethodGet && req.URL.Path == "/base/api/v1/config/host":
+					_, _ = fmt.Fprintf(w, `{"id":1,"bindAddress":"*","username":%q}`, tt.username)
+				case req.Method == http.MethodPut && req.URL.Path == "/base/api/v1/config/host/1":
+					assert.NoError(t, json.NewDecoder(req.Body).Decode(&put))
+					w.WriteHeader(http.StatusAccepted)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			config := filepath.Join(t.TempDir(), "config.xml")
+			require.NoError(t, os.WriteFile(config, []byte("<Config><ApiKey>"+key+"</ApiKey></Config>\n"), 0o600))
+
+			//nolint:gosec // G204: the script is the recipe's own hook, embedded in bale.
+			cmd := exec.CommandContext(t.Context(), bash, "-c", prowlarrHook(t))
+			cmd.Env = []string{
+				"PATH=/usr/bin:/bin",
+				"PORT=" + strings.TrimPrefix(srv.URL, "http://127.0.0.1:"),
+				"CONFIG=" + config,
+				"USERNAME=ze0s",
+				"PASSWORD=hunter22",
+			}
+
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+
+			// Close waits for the handlers, which put was written in.
+			srv.Close()
+
+			if !tt.wantPut {
+				assert.Nil(t, put)
+
+				return
+			}
+
+			assert.Equal(t, map[string]any{
+				"id":                   float64(1),
+				"bindAddress":          "*",
+				"authenticationMethod": "forms",
+				"username":             "ze0s",
+				"password":             "hunter22",
+				"passwordConfirmation": "hunter22",
+			}, put)
+		})
+	}
 }

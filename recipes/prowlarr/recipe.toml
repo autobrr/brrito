@@ -1,0 +1,98 @@
+schema      = 1
+name        = "prowlarr"
+description = "Indexer manager for Sonarr, Radarr and torrent and usenet clients"
+homepage    = "https://prowlarr.com"
+
+[inputs.host]
+type        = "string"
+description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+default     = "127.0.0.1"
+
+[inputs.port]
+type        = "port"
+description = "Port the web UI listens on"
+default     = 9696
+
+# Sonarr and Radarr reach the indexers Prowlarr hands them with this key. A
+# key reset in the web UI goes into the config, which bale leaves to the app,
+# and bale secret goes on printing the one bale made.
+[secrets.api_key]
+description = "Key of Prowlarr's API, of 20 characters or more"
+
+# Prowlarr takes its first user only through its API, which the hook below
+# calls.
+[secrets.webui_password]
+description = "Password of Prowlarr's web UI, whose user is the owner"
+
+# Prowlarr comes with its .NET runtime and SQLite. The runtime loads ICU and
+# OpenSSL from the system, and does not start without them. Prowlarr reaches
+# indexers over TLS. ICU and OpenSSL carry their version in their name. The
+# hook calls Prowlarr's API with curl, and edits its answer with jq.
+[apt]
+packages = ["ca-certificates", "curl", "jq"]
+
+[apt.release]
+debian-12      = ["libicu72", "libssl3"]
+debian-13      = ["libicu76", "libssl3t64"]
+"ubuntu-22.04" = ["libicu70", "libssl3"]
+"ubuntu-24.04" = ["libicu74", "libssl3t64"]
+"ubuntu-26.04" = ["libicu78", "libssl3t64"]
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["Prowlarr/Prowlarr"]
+
+# The database in here holds the keys and passwords of indexers and of the
+# apps Prowlarr hands them to.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# Prowlarr adds its own settings to this file at its first start and writes it
+# again whenever they change, so bale writes it once and leaves it to the app.
+[[file]]
+path     = "{{config_dir}}/config.xml"
+template = "templates/config.xml"
+mode     = "seed"
+perm     = "0600"
+
+# On an error it cannot get past, such as a corrupt config.xml or database,
+# Prowlarr waits for someone to restart it, without listening. Its unit would
+# stay active and the install would wait out the whole health timeout.
+# -exitimmediately makes it exit instead, so systemd starts it again and the
+# install gives up after a few starts.
+[service]
+exec = "{{bin}}/Prowlarr -nobrowser -exitimmediately -data={{config_dir}}"
+
+# Prowlarr takes these over what config.xml says, so a change to an input
+# reaches an installed instance through here.
+#
+# Versions are bale's to change. The program is in bale's store, which its
+# owner cannot write, so Prowlarr's own updater fails on it. With the
+# mechanism external, the web UI offers no update, and Prowlarr updates on no
+# schedule whatever config.xml says.
+[service.env]
+PROWLARR__SERVER__BINDADDRESS   = "{{inputs.host}}"
+PROWLARR__SERVER__PORT          = "{{inputs.port}}"
+PROWLARR__UPDATE__MECHANISM     = "External"
+PROWLARR__UPDATE__AUTOMATICALLY = "false"
+
+# Prowlarr migrates its database before it listens, which can take minutes on
+# a large one after a new version.
+[health]
+http    = "/ping"
+port    = "{{inputs.port}}"
+timeout = "10m"
+
+# The seeded config.xml turns the login on with no user, so no one can sign in
+# until this sets the owner's.
+[hooks.post_install]
+script = "hooks/set-login.sh"
+
+[hooks.post_install.env]
+PORT     = "{{inputs.port}}"
+CONFIG   = "{{config_dir}}/config.xml"
+USERNAME = "{{owner}}"
+PASSWORD = "{{secrets.webui_password}}"
