@@ -103,6 +103,10 @@ func (e *Engine) removal(key state.Key) (*state.Instance, map[string]bool, error
 		return nil, nil, err //nolint:wrapcheck // Remove wraps it.
 	}
 
+	if err := e.checkRequired(key, instance.Recipe, nil); err != nil {
+		return nil, nil, err
+	}
+
 	if !recordsPackage(instance.Resources) {
 		return instance, nil, nil
 	}

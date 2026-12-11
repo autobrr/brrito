@@ -64,6 +64,7 @@ type machine interface {
 
 type recipeFinder interface {
 	FindByName(name string) (*recipe.Recipe, error)
+	List() []*recipe.Recipe
 }
 
 type stateRepo interface {

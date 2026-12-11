@@ -138,6 +138,7 @@ exec = "{{bin}}/demo"
 const testWebRecipe = `
 schema      = 1
 name        = "web"
+provides    = ["gateway"]
 description = "A web server from the distro's package"
 
 [source]
@@ -153,6 +154,25 @@ unit = "nginx.service"
 http = "/"
 port = "80"
 `
+
+// testSiteRecipe is the demo app as one that cannot run without a gateway,
+// which the web app provides.
+var testSiteRecipe = strings.NewReplacer(
+	`name        = "demo"`, "name        = \"site\"\nrequires    = [\"gateway\"]",
+	"default = 7474", "default = 7490",
+).Replace(testRecipe)
+
+// testEggRecipe and testHenRecipe each require what only the other provides.
+var (
+	testEggRecipe = strings.NewReplacer(
+		`name        = "demo"`, "name        = \"egg\"\nrequires    = [\"hen\"]\nprovides    = [\"egg\"]",
+		"default = 7474", "default = 7492",
+	).Replace(testRecipe)
+	testHenRecipe = strings.NewReplacer(
+		`name        = "demo"`, "name        = \"hen\"\nrequires    = [\"egg\"]\nprovides    = [\"hen\"]",
+		"default = 7474", "default = 7493",
+	).Replace(testRecipe)
+)
 
 // testArchive is a release of the demo app: a tar.gz with its one program.
 func testArchive(t *testing.T) []byte {
@@ -215,6 +235,8 @@ func newTestApp(t *testing.T) (*app, *host.Fake) {
 			unit = "bale-second.service"
 		case strings.Contains(url, ":80/"):
 			unit = testWebUnit
+		case strings.Contains(url, ":7490/"):
+			unit = "bale-site.service"
 		}
 
 		if f.Unit(unit).Active != host.UnitActive {
@@ -270,6 +292,18 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hooked/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
 		"hooked/hooks/setup.sh":         {Data: []byte("#!/bin/bash\ntrue\n")},
 		"web/recipe.toml":               {Data: []byte(testWebRecipe)},
+		"egg/recipe.toml":               {Data: []byte(testEggRecipe)},
+		"egg/versions.lock":             {Data: []byte(lock)},
+		"egg/templates/config.toml":     {Data: []byte("port = {{inputs.port}}\n")},
+		"egg/templates/managed.conf":    {Data: []byte("port={{inputs.port}}\n")},
+		"hen/recipe.toml":               {Data: []byte(testHenRecipe)},
+		"hen/versions.lock":             {Data: []byte(lock)},
+		"hen/templates/config.toml":     {Data: []byte("port = {{inputs.port}}\n")},
+		"hen/templates/managed.conf":    {Data: []byte("port={{inputs.port}}\n")},
+		"site/recipe.toml":              {Data: []byte(testSiteRecipe)},
+		"site/versions.lock":            {Data: []byte(lock)},
+		"site/templates/config.toml":    {Data: []byte("port = {{inputs.port}}\n")},
+		"site/templates/managed.conf":   {Data: []byte("port={{inputs.port}}\n")},
 	})
 	require.NoError(t, err)
 

@@ -39,6 +39,7 @@ type engineService interface {
 	Repair(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Doctor(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Remove(ctx context.Context, key state.Key, purge bool) error
+	CheckRemove(key state.Key, gone []state.Key) error
 	Secrets(key state.Key) (map[string]string, error)
 
 	Find(name string) (state.Key, error)

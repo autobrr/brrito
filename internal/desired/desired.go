@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
@@ -262,6 +263,114 @@ func (f *File) CheckRecipes(find func(name string) (*recipe.Recipe, error)) erro
 	}
 
 	return nil
+}
+
+// Ordered returns entries in the order an apply takes them: as they come,
+// but for an entry that needs what another one provides, which waits until
+// one such entry is ahead of it. A remove takes them the other way round.
+//
+// An entry provides to one of the same owner, and one with no owner to
+// everyone. find returns the recipe of a name, and an entry whose recipe it
+// does not have stays where it is. Entries that each need what only the
+// other provides have no order, which is bad input.
+func Ordered(entries []Instance, find func(name string) (*recipe.Recipe, error)) ([]Instance, error) {
+	o := ordering{entries: entries, recipes: make([]*recipe.Recipe, len(entries)), placed: make([]bool, len(entries))}
+
+	for n, entry := range entries {
+		// An entry without a recipe provides and needs nothing.
+		o.recipes[n], _ = find(entry.Recipe)
+	}
+
+	ordered := make([]Instance, 0, len(entries))
+
+	for len(ordered) < len(entries) {
+		next := o.next()
+		if next < 0 {
+			return nil, errors.Invalid("%s each need what another of them provides, so none can go first", strings.Join(o.left(), ", "))
+		}
+
+		o.placed[next] = true
+
+		ordered = append(ordered, entries[next])
+	}
+
+	return ordered, nil
+}
+
+// ordering is the state of one run of Ordered: the entries, the recipe of
+// each, nil for one bale does not have, and which of them have a place.
+type ordering struct {
+	entries []Instance
+	recipes []*recipe.Recipe
+	placed  []bool
+}
+
+// provides reports whether entry m provides the capability to entry n.
+func (o *ordering) provides(m, n int, capability string) bool {
+	if n == m || o.recipes[m] == nil {
+		return false
+	}
+
+	if o.entries[m].Owner != "" && o.entries[m].Owner != o.entries[n].Owner {
+		return false
+	}
+
+	return slices.Contains(o.recipes[m].Provides, capability)
+}
+
+// ready reports whether entry n can go next: each thing it needs is either
+// provided by an entry that has a place, or by none of the entries, in which
+// case what is installed has to provide it.
+//
+// One provider ahead is enough. An entry that waited for every provider
+// would wait for one that needs the entry itself, in a file whose order an
+// install after the other made, and which applies as it stands.
+func (o *ordering) ready(n int) bool {
+	if o.recipes[n] == nil {
+		return true
+	}
+
+	for _, capability := range o.recipes[n].Needs() {
+		listed, ahead := false, false
+
+		for m := range o.entries {
+			if o.provides(m, n, capability) {
+				listed = true
+				ahead = ahead || o.placed[m]
+			}
+		}
+
+		if listed && !ahead {
+			return false
+		}
+	}
+
+	return true
+}
+
+// next returns the first entry without a place that is ready for one, or -1
+// when none is.
+func (o *ordering) next() int {
+	for n := range o.entries {
+		if !o.placed[n] && o.ready(n) {
+			return n
+		}
+	}
+
+	return -1
+}
+
+// left names the entries without a place.
+func (o *ordering) left() []string {
+	var names []string
+
+	for n, entry := range o.entries {
+		if !o.placed[n] {
+			names = append(names, entry.Key().String())
+		}
+	}
+
+	return names
 }
 
 // CheckEntry holds an entry to what its recipe says of the fields it can

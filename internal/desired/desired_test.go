@@ -1,6 +1,7 @@
 package desired
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/autobrr/bale/internal/recipe"
@@ -472,6 +473,127 @@ func TestFile_CheckRecipes(t *testing.T) {
 			}
 
 			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestOrdered(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"app":    {Name: "app"},
+		"nginx":  {Name: "nginx", Provides: []string{"proxy"}},
+		"site":   {Name: "site", Requires: []string{"proxy"}},
+		"client": {Name: "client", Provides: []string{"torrent-client"}},
+		"needy":  {Name: "needy", Requires: []string{"torrent-client", "proxy"}},
+		"chain":  {Name: "chain", Requires: []string{"torrent-client"}, Provides: []string{"indexer"}},
+		"last":   {Name: "last", Requires: []string{"indexer"}},
+		"one":    {Name: "one", Provides: []string{"a"}},
+		"two":    {Name: "two", Requires: []string{"a"}, Provides: []string{"b"}},
+		"three":  {Name: "three", Requires: []string{"b"}, Provides: []string{"a"}},
+		"egg":    {Name: "egg", Requires: []string{"hen"}, Provides: []string{"egg"}},
+		"hen":    {Name: "hen", Requires: []string{"egg"}, Provides: []string{"hen"}},
+	}
+
+	find := func(name string) (*recipe.Recipe, error) {
+		if r, ok := recipes[name]; ok {
+			return r, nil
+		}
+
+		return nil, errors.New("could not find recipe: %s", name)
+	}
+
+	names := func(entries []Instance) []string {
+		out := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			out = append(out, entry.Key().String())
+		}
+
+		return out
+	}
+
+	tests := []struct {
+		name    string
+		entries []Instance
+		want    []string
+		wantErr string
+	}{
+		{name: "none", want: []string{}},
+		{
+			name:    "as_they_come",
+			entries: []Instance{{Recipe: "site", Owner: "ze0s"}, {Recipe: "app", Owner: "ze0s"}, {Recipe: "client", Owner: "ze0s"}},
+			want:    []string{"ze0s/site", "ze0s/app", "ze0s/client"},
+		},
+		{
+			name:    "the_machines_provider_first",
+			entries: []Instance{{Recipe: "app", Owner: "ze0s"}, {Recipe: "site", Owner: "ze0s"}, {Recipe: "site", Owner: "bob", Name: "site2"}, {Recipe: "nginx"}, {Recipe: "app", Owner: "bob", Name: "app2"}},
+			want:    []string{"ze0s/app", "nginx", "ze0s/site", "bob/site2", "bob/app2"},
+		},
+		{
+			name:    "its_owners_provider_first",
+			entries: []Instance{{Recipe: "needy", Owner: "ze0s"}, {Recipe: "client", Owner: "ze0s"}, {Recipe: "nginx"}},
+			want:    []string{"ze0s/client", "nginx", "ze0s/needy"},
+		},
+		{
+			// bob's client is nothing to ze0s.
+			name:    "another_owners_provider_stays",
+			entries: []Instance{{Recipe: "chain", Owner: "ze0s"}, {Recipe: "client", Owner: "bob"}},
+			want:    []string{"ze0s/chain", "bob/client"},
+		},
+		{
+			name:    "a_chain",
+			entries: []Instance{{Recipe: "last", Owner: "ze0s"}, {Recipe: "chain", Owner: "ze0s"}, {Recipe: "client", Owner: "ze0s"}},
+			want:    []string{"ze0s/client", "ze0s/chain", "ze0s/last"},
+		},
+		{
+			name:    "two_providers",
+			entries: []Instance{{Recipe: "chain", Owner: "ze0s"}, {Recipe: "client", Owner: "ze0s"}, {Recipe: "client", Owner: "ze0s", Name: "client2"}},
+			want:    []string{"ze0s/client", "ze0s/chain", "ze0s/client2"},
+		},
+		{
+			// The file three installs made, one after the other. The last
+			// provides what the second needs, and needs the second. One
+			// provider ahead is enough, so the file applies as it stands.
+			name:    "a_provider_that_needs_the_one_it_provides_to",
+			entries: []Instance{{Recipe: "one", Owner: "ze0s"}, {Recipe: "two", Owner: "ze0s"}, {Recipe: "three", Owner: "ze0s"}},
+			want:    []string{"ze0s/one", "ze0s/two", "ze0s/three"},
+		},
+		{
+			name:    "the_same_from_its_end",
+			entries: []Instance{{Recipe: "three", Owner: "ze0s"}, {Recipe: "two", Owner: "ze0s"}, {Recipe: "one", Owner: "ze0s"}},
+			want:    []string{"ze0s/one", "ze0s/two", "ze0s/three"},
+		},
+		{
+			name:    "the_two_alone_have_no_order",
+			entries: []Instance{{Recipe: "two", Owner: "ze0s"}, {Recipe: "three", Owner: "ze0s"}},
+			wantErr: "ze0s/two, ze0s/three each need what another of them provides, so none can go first",
+		},
+		{
+			name:    "a_recipe_bale_does_not_have",
+			entries: []Instance{{Recipe: "gone", Owner: "ze0s"}, {Recipe: "site", Owner: "ze0s"}, {Recipe: "nginx"}},
+			want:    []string{"ze0s/gone", "nginx", "ze0s/site"},
+		},
+		{
+			name:    "each_needs_the_other",
+			entries: []Instance{{Recipe: "app", Owner: "ze0s"}, {Recipe: "egg", Owner: "ze0s"}, {Recipe: "hen", Owner: "ze0s"}},
+			wantErr: "ze0s/egg, ze0s/hen each need what another of them provides, so none can go first",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := slices.Clone(tt.entries)
+
+			got, err := Ordered(tt.entries, find)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				assert.True(t, errors.IsInvalid(err))
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, names(got))
+
+			// The entries it was given are as they were.
+			assert.Equal(t, before, tt.entries)
 		})
 	}
 }
