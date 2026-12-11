@@ -31,6 +31,7 @@ type fakeUnit struct {
 	invocation string
 	started    []byte
 	starts     int
+	reloads    int
 	failing    bool
 }
 
@@ -45,6 +46,8 @@ type FakeUnit struct {
 	Started string
 	// Starts counts the times the unit was started or restarted.
 	Starts int
+	// Reloads counts the times the unit was told to read its config again.
+	Reloads int
 }
 
 // Unit returns what the fake systemd holds of a unit.
@@ -62,6 +65,7 @@ func (f *Fake) Unit(name string) FakeUnit {
 		Active:  u.active,
 		Started: string(u.started),
 		Starts:  u.starts,
+		Reloads: u.reloads,
 	}
 }
 
@@ -313,6 +317,30 @@ func (f *Fake) RestartUnit(ctx context.Context, name string) error {
 	}
 
 	return f.start(name, "could not restart unit: %s")
+}
+
+// ReloadUnit counts a reload of a unit that runs. systemd refuses to reload
+// one that does not.
+func (f *Fake) ReloadUnit(ctx context.Context, name string) error {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not reload unit: %s", name)
+	}
+
+	u, err := f.load(name)
+	if err != nil {
+		return errors.Wrap(err, "could not reload unit: %s", name)
+	}
+
+	if u.active != UnitActive {
+		return errors.New("could not reload unit: %s: it is not active", name)
+	}
+
+	u.reloads++
+
+	return nil
 }
 
 func (f *Fake) start(name, msg string) error {

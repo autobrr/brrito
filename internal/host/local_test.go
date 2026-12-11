@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -399,4 +400,14 @@ func TestLocal_HTTPStatus(t *testing.T) {
 	_, err = l.HTTPStatus(t.Context(), server.URL+"/healthz")
 	require.ErrorIs(t, err, syscall.ECONNREFUSED)
 	assert.ErrorContains(t, err, "could not reach: "+server.URL+"/healthz")
+}
+
+// A program that is not on the machine is told apart from one that ran and
+// failed: the caller may have nothing to run it for.
+func TestLocal_Run_NoProgram(t *testing.T) {
+	_, err := NewLocal().Run(t.Context(), Command{Name: filepath.Join(t.TempDir(), "no-such-program")})
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	_, exited := errors.AsType[*ExitError](err)
+	assert.False(t, exited)
 }

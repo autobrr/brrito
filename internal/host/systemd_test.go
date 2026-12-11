@@ -169,6 +169,12 @@ exit 0
 			wantErr: "could not restart unit: " + testUnit,
 		},
 		{
+			name:    "reload",
+			call:    func(ctx context.Context) error { return l.ReloadUnit(ctx, testUnit) },
+			want:    "reload " + testUnit,
+			wantErr: "could not reload unit: " + testUnit,
+		},
+		{
 			name:    "reset_failed",
 			call:    func(ctx context.Context) error { return l.ResetFailedUnit(ctx, testUnit) },
 			want:    "reset-failed " + testUnit,
@@ -485,4 +491,31 @@ func TestFake_ShipUnit_Overridden(t *testing.T) {
 	require.NoError(t, f.StartUnit(t.Context(), "nginx.service"))
 
 	assert.Equal(t, "[Service]\nExecStart=/opt/nginx\n", f.Unit("nginx.service").Started)
+}
+
+// A reload is for a unit that runs, as systemctl has it.
+func TestFake_ReloadUnit(t *testing.T) {
+	f := NewFake()
+	ctx := t.Context()
+
+	require.ErrorIs(t, f.ReloadUnit(ctx, testUnit), ErrUnitNotFound)
+
+	require.NoError(t, f.MkdirAll(fakeUnitDir, 0o755))
+	require.NoError(t, f.WriteFile(fakeUnitDir+"/"+testUnit, []byte("v1"), 0o644))
+	require.NoError(t, f.ReloadUnits(ctx))
+
+	require.ErrorContains(t, f.ReloadUnit(ctx, testUnit), "could not reload unit: "+testUnit+": it is not active")
+	assert.Zero(t, f.Unit(testUnit).Reloads)
+
+	require.NoError(t, f.StartUnit(ctx, testUnit))
+	require.NoError(t, f.ReloadUnit(ctx, testUnit))
+	require.NoError(t, f.ReloadUnit(ctx, testUnit))
+
+	// It is the same run, with its config read again.
+	assert.Equal(t, FakeUnit{Active: UnitActive, Started: "v1", Starts: 1, Reloads: 2}, f.Unit(testUnit))
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+
+	require.ErrorIs(t, f.ReloadUnit(canceled, testUnit), context.Canceled)
 }
