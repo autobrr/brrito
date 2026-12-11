@@ -409,8 +409,13 @@ exit 1
 `)
 
 		bale(t, instance, "remove", app.name)
-		bale(t, instance, "install", app.name, "--owner", owner)
+		out := bale(t, instance, "install", app.name, "--owner", owner)
 		assertUp(t, instance, app.name)
+
+		// The remove forgot the hook, which ran again over the kept config.
+		if shipped(t, app.name).Hooks != nil {
+			assert.Contains(t, out, "\nrun hook post_install\n")
+		}
 
 		assert.Equal(t, "/", arrLogin(t, instance, app.port, owner, "changed-in-the-web-ui"))
 		assert.Contains(t, arrLogin(t, instance, app.port, owner, password), "loginFailed=true")

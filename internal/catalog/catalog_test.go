@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/secret"
@@ -513,12 +514,47 @@ func TestCatalog_Prowlarr(t *testing.T) {
 
 // TestProwlarrHook_APIKey runs the hook's api_key on config.xml as bale seeds
 // it and as Prowlarr saves it, which escape a key apart.
-func TestProwlarrHook_APIKey(t *testing.T) {
+// hookFunction returns a bash function of the Prowlarr hook, to run alone.
+func hookFunction(t *testing.T, name string) string {
+	t.Helper()
+
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+
+	script := r.Scripts[r.Hooks.PostInstall.Script]
+	start := strings.Index(script, name+"() {")
+	require.GreaterOrEqual(t, start, 0, "no %s in the hook", name)
+
+	end := strings.Index(script[start:], "\n}\n")
+	require.GreaterOrEqual(t, end, 0, "no end of %s in the hook", name)
+
+	return script[start : start+end+3]
+}
+
+// runHookFunction runs a function of the Prowlarr hook with bash, and
+// returns what it printed.
+func runHookFunction(t *testing.T, name string, env []string, stdin string) string {
+	t.Helper()
+
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
 	}
 
+	cmd := exec.CommandContext(t.Context(), bash, "-c", hookFunction(t, name)+name)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, env...)
+	cmd.Stdin = strings.NewReader(stdin)
+
+	out, err := cmd.Output()
+	require.NoError(t, err)
+
+	return string(out)
+}
+
+func TestProwlarrHook_APIKey(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
 	require.NoError(t, err)
 
@@ -532,25 +568,46 @@ func TestProwlarrHook_APIKey(t *testing.T) {
 
 	saved := "<Config>\n  <BindAddress>*</BindAddress>\n  <ApiKey>\"it's\" &lt;a&gt; &amp; \\ key, \\\" or &amp;amp;</ApiKey>\n</Config>\n"
 
-	script := r.Scripts[r.Hooks.PostInstall.Script]
-	start := strings.Index(script, "api_key() {")
-	require.GreaterOrEqual(t, start, 0, "no api_key in the hook")
-
-	end := strings.Index(script[start:], "\n}\n")
-	require.GreaterOrEqual(t, end, 0, "no end of api_key in the hook")
-
 	for name, config := range map[string]string{"seeded": seeded, "saved": saved} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.xml")
 			require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
 
-			//nolint:gosec // G204: the script is the hook bale ships, which this test runs.
-			cmd := exec.CommandContext(t.Context(), bash, "-c", script[start:start+end+3]+"api_key")
-			cmd.Env = []string{"CONFIG=" + path, "PATH=/usr/bin:/bin"}
-
-			out, err := cmd.Output()
-			require.NoError(t, err)
-			assert.Equal(t, key+"\n", string(out))
+			assert.Equal(t, key+"\n", runHookFunction(t, "api_key", []string{"CONFIG=" + path}, ""))
 		})
 	}
+
+	// Prowlarr rewrites config.xml in place around its start, and the hook
+	// can find it empty.
+	t.Run("rewritten", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.xml")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+		written := make(chan error, 1)
+
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			written <- os.WriteFile(path, []byte(saved), 0o600)
+		}()
+
+		assert.Equal(t, key+"\n", runHookFunction(t, "api_key", []string{"CONFIG=" + path}, ""))
+		require.NoError(t, <-written)
+	})
+}
+
+// A refused login goes out by field and reason, and without the value
+// Prowlarr got, which can be the password.
+func TestProwlarrHook_Refusals(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("no jq")
+	}
+
+	refused := `[{"propertyName":"Password","errorMessage":"Password must be at least 6 characters","attemptedValue":"hunter","severity":"error"},` +
+		`{"propertyName":"Branch","errorMessage":"Branch name is required","attemptedValue":"","severity":"error"}]`
+
+	assert.Equal(t, "Password: Password must be at least 6 characters\nBranch: Branch name is required\n", runHookFunction(t, "refusals", nil, refused))
+
+	// An answer that is no list of fields, or no JSON, adds nothing.
+	assert.Empty(t, runHookFunction(t, "refusals", nil, `{"message":"Unauthorized"}`))
+	assert.Empty(t, runHookFunction(t, "refusals", nil, "<html>Bad Request</html>"))
 }
