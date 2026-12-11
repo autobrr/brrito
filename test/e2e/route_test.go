@@ -28,11 +28,7 @@ const (
 // is not empty, and returns the status code and the body. bash speaks the
 // HTTP, so the image needs no curl. A password from bale is letters and
 // digits, and the header carries it as base64 either way.
-//
-// A reload returns before nginx has read its config. The install of nginx
-// reloads it once with the package's site off and bale's server not yet
-// read, so port 80 can be closed for a moment after bale is done, and the
-// request waits for it.
+
 func routeGet(t *testing.T, instance *incus.Instance, path, user, password string) (int, string) {
 	t.Helper()
 
@@ -41,11 +37,7 @@ func routeGet(t *testing.T, instance *incus.Instance, path, user, password strin
 		header = `Authorization: Basic ` + base64.StdEncoding.EncodeToString([]byte(user+":"+password)) + `\r\n`
 	}
 
-	out := sh(t, instance, `
-for try in $(seq 50); do
-  if exec 3<>/dev/tcp/127.0.0.1/80; then break; fi 2>/dev/null
-  sleep 0.1
-done
+	out := sh(t, instance, nginxConnect+`
 printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n%b\r\n' '`+path+`' '`+header+`' >&3
 tr -d '\r' <&3
 `)

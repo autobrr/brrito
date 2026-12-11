@@ -19,13 +19,25 @@ const (
 	nginxState = "/var/lib/bale/instances/@machine/nginx/state.json"
 )
 
+// nginxConnect opens descriptor 3 to nginx on port 80, in bash.
+//
+// A reload returns before nginx has read its config. The install of nginx
+// reloads it once with the package's site off and bale's server not yet
+// read, so port 80 can be closed for a moment after bale is done, and the
+// connect waits for it.
+const nginxConnect = `
+for try in $(seq 50); do
+  if exec 3<>/dev/tcp/127.0.0.1/80; then break; fi 2>/dev/null
+  sleep 0.1
+done
+`
+
 // nginxGet asks nginx on port 80 for path and returns the status code and
 // the Server header. bash speaks the HTTP, so the image needs no curl.
 func nginxGet(t *testing.T, instance *incus.Instance, path string) (int, string) {
 	t.Helper()
 
-	out := sh(t, instance, `
-exec 3<>/dev/tcp/127.0.0.1/80
+	out := sh(t, instance, nginxConnect+`
 printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n' '`+path+`' >&3
 tr -d '\r' <&3
 `)
