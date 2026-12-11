@@ -186,7 +186,41 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 
 	installed(out, plan)
 
+	routeHint(ctx, out, e, plan)
+
 	return nil
+}
+
+// routeHint says that the apps with a route need an apply to get one from
+// the proxy an install brought. An install changes the one instance it
+// names, and the routes belong to the others.
+func routeHint(ctx context.Context, out *printer, e engineService, plan *engine.Plan) {
+	if !plan.StartsProxy() {
+		return
+	}
+
+	if apps := routed(ctx, e); len(apps) > 0 {
+		out.line("bale apply routes %s through %s", strings.Join(apps, " and "), plan.Instance.Name)
+	}
+}
+
+// routed names the instances on the machine whose recipes declare a route.
+// One that cannot be read is left out: this only words a hint.
+func routed(ctx context.Context, e engineService) []string {
+	statuses, err := e.List(ctx)
+	if err != nil {
+		return nil
+	}
+
+	var names []string
+
+	for _, status := range statuses {
+		if r, err := e.Recipe(status.Instance.Recipe); err == nil && r.Route != nil {
+			names = append(names, status.Instance.Name)
+		}
+	}
+
+	return names
 }
 
 // owner is who the instance of a request belongs to: the user --owner names,
@@ -226,6 +260,10 @@ func installed(out *printer, plan *engine.Plan) {
 	// value.
 	if len(plan.Secrets) > 0 {
 		out.line("bale secret %s prints its %s", plan.Instance.Name, strings.Join(plan.Secrets, " and "))
+	}
+
+	if plan.Route != "" {
+		out.line("%s is served at %s", plan.Instance.Name, plan.Route)
 	}
 }
 

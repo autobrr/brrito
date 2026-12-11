@@ -174,6 +174,45 @@ var (
 	).Replace(testRecipe)
 )
 
+// testGateRecipe is a proxy, from a package of its own so that it sits next
+// to the web app.
+const testGateRecipe = `
+schema      = 1
+name        = "gate"
+provides    = ["proxy"]
+description = "The proxy in front of the apps"
+
+[inputs.user]
+type    = "string"
+default = "bale"
+
+[secrets.password]
+form = "bcrypt"
+
+[source]
+default = "package"
+
+[source.package]
+name = "gate"
+
+[service]
+unit = "gate.service"
+
+[proxy]
+type = "nginx"
+`
+
+// testRoutedRecipe is the demo app with a route, told its base URL.
+var testRoutedRecipe = strings.NewReplacer(
+	`name        = "demo"`, `name        = "routed"`,
+	"default = 7474", "default = 7491",
+	`http = "/healthz"`, `http = "{{base_url}}/healthz"`,
+	`exec = "{{bin}}/demo --config={{config_dir}}"`, `exec = "{{bin}}/demo --config={{config_dir}} --base={{base_url}}/"`,
+).Replace(testRecipe) + `
+[route]
+port = "{{inputs.port}}"
+`
+
 // testArchive is a release of the demo app: a tar.gz with its one program.
 func testArchive(t *testing.T) []byte {
 	t.Helper()
@@ -225,6 +264,11 @@ func newTestApp(t *testing.T) (*app, *host.Fake) {
 	f.AddMirrorPackage("nginx")
 	f.ShipUnit("nginx", testWebUnit, true)
 
+	// And the package of the proxy, whose workers run as www-data.
+	f.AddMirrorPackage("gate")
+	f.ShipUnit("gate", "gate.service", true)
+	f.AddUser(host.User{Name: "www-data", UID: 33, GID: 33, Home: "/var/www"})
+
 	// An app answers for as long as its unit runs. The tests install a
 	// second instance, which gets the next port up.
 	f.OnHTTP(func(url string) (int, error) {
@@ -237,6 +281,8 @@ func newTestApp(t *testing.T) (*app, *host.Fake) {
 			unit = testWebUnit
 		case strings.Contains(url, ":7490/"):
 			unit = "bale-site.service"
+		case strings.Contains(url, ":7491/"):
+			unit = "bale-routed.service"
 		}
 
 		if f.Unit(unit).Active != host.UnitActive {
@@ -300,6 +346,11 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hen/versions.lock":             {Data: []byte(lock)},
 		"hen/templates/config.toml":     {Data: []byte("port = {{inputs.port}}\n")},
 		"hen/templates/managed.conf":    {Data: []byte("port={{inputs.port}}\n")},
+		"gate/recipe.toml":              {Data: []byte(testGateRecipe)},
+		"routed/recipe.toml":            {Data: []byte(testRoutedRecipe)},
+		"routed/versions.lock":          {Data: []byte(lock)},
+		"routed/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
+		"routed/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
 		"site/recipe.toml":              {Data: []byte(testSiteRecipe)},
 		"site/versions.lock":            {Data: []byte(lock)},
 		"site/templates/config.toml":    {Data: []byte("port = {{inputs.port}}\n")},

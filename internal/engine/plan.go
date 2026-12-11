@@ -71,6 +71,9 @@ type Plan struct {
 	// Secrets names the secrets the instance keeps, which `bale secret`
 	// prints. The plan holds no value of one.
 	Secrets []string
+	// Route is the path a proxy serves the app under, such as /autobrr/. It
+	// is empty for an app with no route and on a machine with no proxy.
+	Route string
 
 	// recorded is the instance as state held it when the plan was made, nil
 	// for a new one.
@@ -116,6 +119,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		Secrets:  slices.Sorted(maps.Keys(i.secrets)),
 		recorded: i.recorded,
 		unit:     i.unit(),
+		Route:    i.routePath(),
 	}
 
 	if i.custom {
@@ -198,6 +202,10 @@ func variantChanges(i *instance) []resource.Difference {
 // restart that would have made it read it. Every resource then looks right,
 // and the app runs on what was there before. The journal is the one thing
 // that knows, so a unit that needs nothing restarts all the same.
+//
+// A file of the proxy's is the same: the kill can come between the write
+// and the reload, and the proxy is another instance's unit as often as not.
+// The proxy is told of each again.
 func (e *Engine) resume(plan *Plan) error {
 	cutOff, err := e.cutOff(plan.Instance.Key)
 	if err != nil || !cutOff {
@@ -205,7 +213,24 @@ func (e *Engine) resume(plan *Plan) error {
 	}
 
 	for n, step := range plan.Steps {
-		if _, runs := step.resource.(runner); !runs || step.Action != ActionNone {
+		if step.Action != ActionNone {
+			continue
+		}
+
+		if file, ok := step.resource.(*resource.ProxyFile); ok {
+			file.Reread()
+
+			plan.Steps[n].Action = ActionUpdate
+			plan.Steps[n].Differences = append(plan.Steps[n].Differences, resource.Difference{
+				Field: "proxy",
+				Have:  "may not have read it in an apply that did not finish",
+				Want:  "read",
+			})
+
+			continue
+		}
+
+		if _, runs := step.resource.(runner); !runs {
 			continue
 		}
 
@@ -238,9 +263,12 @@ func (e *Engine) cutOff(key state.Key) (bool, error) {
 
 // desired builds the resources the instance needs, in the order they have to
 // exist: its secrets, the apt packages the app needs, the program, then
-// where it keeps its data, then its config, the unit that starts it, and
-// last its hooks, which run once the app answers. An app that comes as a
-// package has that package for a program, and the package's unit.
+// where it keeps its data, then its config, the unit that starts it, its
+// route, and last its hooks, which run once the app answers. An app that
+// comes as a package has that package for a program, and the package's unit.
+//
+// The route follows the unit, so a remove takes it first: the proxy stops
+// sending requests before the app stops answering them.
 func (e *Engine) desired(i *instance) ([]managed, error) {
 	var desired []managed
 
@@ -265,6 +293,13 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 	if !i.recipe.Machine() {
 		desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
 	}
+
+	config, err := e.proxyConfig(i)
+	if err != nil {
+		return nil, err
+	}
+
+	desired = append(desired, config...)
 
 	owner := resource.Owner{UID: i.owner.UID, GID: i.owner.GID}
 	paths := make(map[string]string, len(i.recipe.Dirs)+len(i.recipe.Files))
@@ -301,6 +336,13 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 
 		desired = append(desired, resource.NewUnit(e.host, e.host, i.unit(), []byte(text)))
 	}
+
+	route, err := e.route(i)
+	if err != nil {
+		return nil, err
+	}
+
+	desired = append(desired, route...)
 
 	hooks, err := e.hooks(i)
 	if err != nil {
@@ -407,7 +449,13 @@ func (i *instance) health() (string, error) {
 		return "", errors.Wrap(err, "could not render health port of recipe: %s", i.recipe.Name)
 	}
 
-	return "http://127.0.0.1:" + port + i.recipe.Health.HTTP, nil
+	// The path starts with the base URL for an app that answers under it.
+	path, err := recipe.Render(i.recipe.Health.HTTP, i.values)
+	if err != nil {
+		return "", errors.Wrap(err, "could not render health path of recipe: %s", i.recipe.Name)
+	}
+
+	return "http://127.0.0.1:" + port + path, nil
 }
 
 // stale returns a step for every resource state recorded that the instance
@@ -479,6 +527,10 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 		r, err = resource.LoadPackage(e.host, recorded.ID, recorded.Attrs)
 	case resource.KindHook:
 		r, err = resource.LoadHook(recorded.ID, recorded.Attrs)
+	case resource.KindProxyFile:
+		r, err = resource.LoadProxyFile(e.host, e.host, recorded.ID, recorded.Attrs)
+	case resource.KindDisabledSite:
+		r, err = resource.LoadDisabledSite(e.host, e.host, recorded.ID, recorded.Attrs)
 	default:
 		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
 	}

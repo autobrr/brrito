@@ -117,7 +117,8 @@ func (p *printer) event(event engine.Event) {
 
 // planJSON is a plan. Recipe, version and inputs are left out only in a
 // doctor report for an instance that could not be planned. Variants are left
-// out for an app that has none, and the URL for a build from the lock.
+// out for an app that has none, the URL for a build from the lock, and the
+// route for an app no proxy serves.
 type planJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`
@@ -127,6 +128,7 @@ type planJSON struct {
 	Variants map[string]string `json:"variants,omitzero"`
 	URL      string            `json:"url,omitzero"`
 	Health   string            `json:"health,omitzero"`
+	Route    string            `json:"route,omitzero"`
 	Changes  bool              `json:"changes"`
 	Steps    []stepJSON        `json:"steps"`
 }
@@ -154,6 +156,7 @@ func newPlanJSON(plan *engine.Plan) planJSON {
 		Variants: plan.Instance.Variants,
 		URL:      plan.Instance.URL,
 		Health:   plan.Health,
+		Route:    plan.Route,
 		Changes:  plan.Changes(),
 		Steps:    make([]stepJSON, 0, len(plan.Steps)),
 	}

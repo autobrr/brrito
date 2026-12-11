@@ -50,6 +50,8 @@ if it is stopped. To see what a repair would do, run doctor.`,
 			out.line("%s needs no repair", key)
 		}
 
+		routeHint(cmd.Context(), out, e, plan)
+
 		return nil
 	}
 

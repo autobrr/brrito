@@ -90,8 +90,15 @@ func (a *app) remove(ctx context.Context, out *printer, name string, purge bool)
 
 	if err := e.Remove(ctx, key, purge); err != nil {
 		_, untouched := errors.AsType[*engine.UntouchedError](err)
+		_, hook := errors.AsType[*engine.HookError](err)
 
 		switch {
+		case hook:
+			// The instance is gone. The hook is of an app that the proxy
+			// served, whose route went with it.
+			out.line("%s is removed", key)
+
+			return err
 		case !untouched:
 			return errors.Wrap(err, "%s", unfinished(key, name, purge))
 		case write:

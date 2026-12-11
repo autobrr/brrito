@@ -629,6 +629,14 @@ func set(instance state.Instance, r *recipe.Recipe) map[string]string {
 			continue
 		}
 
+		// The login in front of a route is on unless the instance turned
+		// it off, which state keeps with the inputs.
+		if name == recipe.SetBasicAuth && r.Route != nil && value == "false" {
+			values[name] = value
+
+			continue
+		}
+
 		input, ok := r.Inputs[name]
 		if !ok {
 			continue

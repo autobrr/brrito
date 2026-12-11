@@ -530,6 +530,12 @@ func changed(steps []Step) bool {
 			return false
 		}
 
+		// The proxy reads its config again as each file of it changes, and
+		// an app reads nothing of its route.
+		if step.Kind == resource.KindProxyFile || step.Kind == resource.KindDisabledSite {
+			return false
+		}
+
 		// A package that is there and only gets another mark in apt's
 		// records is the same files as before.
 		return step.Kind != resource.KindPackage || step.Action != ActionUpdate
