@@ -84,7 +84,12 @@ type Recipe struct {
 	Files   []File   `toml:"file"`
 	Service *Service `toml:"service"`
 	Health  *Health  `toml:"health"`
-	Hooks   *Hooks   `toml:"hooks"`
+	// Route is how a proxy reaches the app. An instance gets a route when a
+	// proxy is on the machine, and runs without one when none is.
+	Route *Route `toml:"route"`
+	// Proxy makes the app the proxy that serves the routes of the others.
+	Proxy *Proxy `toml:"proxy"`
+	Hooks *Hooks `toml:"hooks"`
 
 	// Lock is the recipe's versions.lock.
 	Lock *Lock `toml:"-"`
@@ -260,6 +265,52 @@ type Service struct {
 	Env map[string]string `toml:"env"`
 }
 
+// CapabilityProxy is what a proxy provides: it serves the routes of the apps
+// on the machine.
+const CapabilityProxy = "proxy"
+
+// SetBasicAuth is the setting every app with a route takes beside its
+// inputs, as --set basic_auth=false: whether its route sits behind the login
+// of the proxy. It is on unless set to false.
+const SetBasicAuth = "basic_auth"
+
+// baseURLExpression is the base URL as a template names it.
+const baseURLExpression = "{{" + VarBaseURL + "}}"
+
+// rxpBaseURLPrefix matches the base URL at the start of a text, with the
+// spaces a template may put inside the braces.
+var rxpBaseURLPrefix = regexp.MustCompile(`^\{\{\s*` + VarBaseURL + `\s*\}\}`)
+
+// Route is how a proxy reaches the app: the port it listens on, on loopback.
+// The proxy serves the instance under /<instance>/, and the app is told so
+// through {{base_url}}.
+type Route struct {
+	// Port is the app's port, as one port input.
+	Port string `toml:"port"`
+	// Strip has the proxy take the base URL off the path before the app
+	// gets the request. It is for an app that writes its links under its
+	// base URL and still answers at the root, as autobrr and qBittorrent
+	// do. An app that answers under its base URL leaves it out.
+	Strip bool `toml:"strip"`
+}
+
+// ProxyType is a kind of proxy bale can write the config of.
+type ProxyType string
+
+// ProxyNginx is nginx as Debian and Ubuntu package it.
+const ProxyNginx ProxyType = "nginx"
+
+// The names a proxy's recipe gives the login in front of the routes.
+const (
+	ProxyUserInput      = "user"
+	ProxyPasswordSecret = "password"
+)
+
+// Proxy makes an app the proxy of the machine.
+type Proxy struct {
+	Type ProxyType `toml:"type"`
+}
+
 // Health is how the engine knows the app is up after it started the service.
 type Health struct {
 	// HTTP is the path of an endpoint that answers 2xx once the app is ready.
@@ -391,6 +442,10 @@ func (r *Recipe) Variables() []string {
 		names = []string{VarInstance}
 	}
 
+	if r.Route != nil {
+		names = append(names, VarBaseURL, VarRoutePath)
+	}
+
 	for _, name := range slices.Sorted(maps.Keys(r.Inputs)) {
 		names = append(names, VarInput(name))
 	}
@@ -428,6 +483,8 @@ func (r *Recipe) validate() error {
 		r.validateLayout,
 		r.validateService,
 		r.validateHealth,
+		r.validateRoute,
+		r.validateProxy,
 		r.validateHooks,
 	}
 	for _, check := range checks {
@@ -469,9 +526,16 @@ func (r *Recipe) validateCapabilities() error {
 }
 
 // Needs returns the capabilities an instance of the recipe comes after in an
-// apply, and goes before in a remove.
+// apply, and goes before in a remove: what it requires, and the proxy when
+// it has a route. An app with a route runs without a proxy, so that one is
+// no requirement, but a proxy that is installed first routes the app in the
+// same apply.
 func (r *Recipe) Needs() []string {
-	return r.Requires
+	if r.Route == nil || slices.Contains(r.Requires, CapabilityProxy) {
+		return r.Requires
+	}
+
+	return append(slices.Clone(r.Requires), CapabilityProxy)
 }
 
 func (r *Recipe) validateHomepage() error {
@@ -695,9 +759,10 @@ func (r *Recipe) validatePackage() error {
 		what string
 		is   bool
 	}{
-		{"inputs", len(r.Inputs) > 0},
+		// A proxy has a login, which is nobody's but the machine's.
+		{"inputs", len(r.Inputs) > 0 && r.Proxy == nil},
 		{"variants", len(r.Variants) > 0},
-		{"secrets", len(r.Secrets) > 0},
+		{"secrets", len(r.Secrets) > 0 && r.Proxy == nil},
 		{"a dir", len(r.Dirs) > 0},
 		{"a file", len(r.Files) > 0},
 		{"hooks", len(r.Hooks.Each()) > 0},
@@ -904,6 +969,100 @@ func (r *Recipe) validateUnit() error {
 	return nil
 }
 
+// validateRoute checks the route of an app. The route's port is the app's own,
+// on loopback, as the health check's is.
+func (r *Recipe) validateRoute() error {
+	if r.Route == nil {
+		return nil
+	}
+
+	if r.Machine() {
+		return errors.New("source.package does not go with a route: the app has no owner, and no proxy serves it")
+	}
+
+	if r.Service == nil {
+		return errors.New("route needs a service to reach")
+	}
+
+	// Whether an instance sits behind the login of the proxy is set as an
+	// input is, with a name every routed app shares.
+	if _, ok := r.Inputs[SetBasicAuth]; ok {
+		return errors.New("input '%s' has the name of the setting every app with a route takes", SetBasicAuth)
+	}
+
+	if _, ok := r.Variants[SetBasicAuth]; ok {
+		return errors.New("variant '%s' has the name of the setting every app with a route takes", SetBasicAuth)
+	}
+
+	name, ok := inputOf(r.Route.Port)
+	if !ok {
+		return errors.New("route port '%s' must be one port input, such as {{inputs.port}}", r.Route.Port)
+	}
+
+	input, ok := r.Inputs[name]
+	if !ok {
+		return errors.New("route port uses input '%s', which the recipe does not declare", name)
+	}
+
+	if input.Type != InputTypePort {
+		return errors.New("route port uses input '%s', which is a %s and not a port", name, input.Type)
+	}
+
+	// A seeded file is written once, and the base URL changes when a proxy
+	// comes or goes.
+	for _, file := range r.Files {
+		if file.Mode != FileModeSeed {
+			continue
+		}
+
+		names, err := Variables(r.Templates[file.Template])
+		if err != nil {
+			return errors.Wrap(err, "file '%s'", file.Path)
+		}
+
+		if name, ok := routeVariable(names); ok {
+			return errors.New("file '%s' is seeded and uses {{%s}}, which changes after the file is written: set it in the service's env or in a managed file", file.Path, name)
+		}
+	}
+
+	return nil
+}
+
+// validateProxy checks an app that serves the routes of the others. It is
+// the machine's, it provides the proxy, and it declares the login that sits
+// in front of the routes: the user as an input and the password as a secret.
+func (r *Recipe) validateProxy() error {
+	provides := slices.Contains(r.Provides, CapabilityProxy)
+
+	if r.Proxy == nil {
+		if provides {
+			return errors.New("provides '%s' and has no [proxy] table to say which kind", CapabilityProxy)
+		}
+
+		return nil
+	}
+
+	switch {
+	case !provides:
+		return errors.New("proxy needs provides to name '%s'", CapabilityProxy)
+	case r.Proxy.Type != ProxyNginx:
+		return errors.New("invalid proxy type '%s': must be %s", r.Proxy.Type, ProxyNginx)
+	case !r.Machine() || r.Service == nil:
+		return errors.New("proxy needs source.package and the unit its package ships, which bale reloads")
+	}
+
+	if input, ok := r.Inputs[ProxyUserInput]; !ok || input.Type != InputTypeString {
+		return errors.New("proxy needs a string input '%s', the user of the login in front of the routes", ProxyUserInput)
+	}
+
+	// nginx reads a bcrypt hash, and never the password itself.
+	if s, ok := r.Secrets[ProxyPasswordSecret]; !ok || s.Form != secret.FormBcrypt {
+		return errors.New("proxy needs a secret '%s' of form %s, the password of the login in front of the routes", ProxyPasswordSecret, secret.FormBcrypt)
+	}
+
+	return nil
+}
+
 func (r *Recipe) validateHealth() error {
 	if r.Health == nil {
 		return nil
@@ -913,12 +1072,33 @@ func (r *Recipe) validateHealth() error {
 		return errors.New("health needs a service to check")
 	}
 
-	if !strings.HasPrefix(r.Health.HTTP, "/") {
+	// An app that is told its base URL answers under it, so the path of a
+	// recipe with a route may start with the variable, and with nothing else.
+	//
+	// One whose route strips the base URL answers at the root, where bale
+	// asks it: the check goes to the app's port and not through the proxy.
+	path := r.Health.HTTP
+	underBaseURL := r.Route != nil && !r.Route.Strip
+
+	if r.Route != nil {
+		path = rxpBaseURLPrefix.ReplaceAllString(path, "")
+
+		if r.Route.Strip && path != r.Health.HTTP {
+			return errors.New("health http '%s' starts with %s, and the route strips it: the app answers at the root", r.Health.HTTP, baseURLExpression)
+		}
+	}
+
+	if !strings.HasPrefix(path, "/") {
 		return errors.New("health http '%s' must be a path that starts with /", r.Health.HTTP)
 	}
 
-	// The engine puts the path into the URL as it is written here.
-	if strings.Contains(r.Health.HTTP, "{{") || strings.ContainsFunc(r.Health.HTTP, isSpaceOrControl) {
+	// The engine puts the rest of the path into the URL as it is written
+	// here.
+	if strings.Contains(path, "{{") || strings.ContainsFunc(path, isSpaceOrControl) {
+		if underBaseURL {
+			return errors.New("health http '%s' must be a plain path after a leading %s: no other variable and no spaces", r.Health.HTTP, baseURLExpression)
+		}
+
 		return errors.New("health http '%s' must be a plain path: no variables and no spaces", r.Health.HTTP)
 	}
 
@@ -1016,7 +1196,8 @@ func (r *Recipe) validateHealthPort() error {
 		case isPort(port, lowest):
 			return nil
 		case r.Machine():
-			// It has no inputs to take a port from.
+			// The one input a recipe of the machine has is the user of a
+			// proxy's login, which is no port.
 			return errors.New("health port '%s' must be a port between %d and %d", port, lowest, highestPort)
 		default:
 			return errors.New("health port '%s' must be a port between %d and %d, or one port input such as {{inputs.port}}", port, lowest, highestPort)
@@ -1068,7 +1249,32 @@ func (r *Recipe) validatePath(text string) error {
 		return errors.New("path must be a plain path below %s", configDirPath)
 	}
 
-	return r.validateText(text)
+	if err := r.validateText(text); err != nil {
+		return err
+	}
+
+	// The base URL comes and goes with the proxy, and a path made of it
+	// would move with it: a seeded file would be written a second time, and
+	// a directory left behind. It is empty with no proxy, too, which can
+	// make the path the config directory itself.
+	names, _ := Variables(text)
+	if name, ok := routeVariable(names); ok {
+		return errors.New("path uses {{%s}}, which changes when a proxy comes or goes: a path stays where it is", name)
+	}
+
+	return nil
+}
+
+// routeVariable returns the first of names that is a variable of the route,
+// which changes when a proxy comes or goes.
+func routeVariable(names []string) (string, bool) {
+	for _, name := range names {
+		if name == VarBaseURL || name == VarRoutePath {
+			return name, true
+		}
+	}
+
+	return "", false
 }
 
 // validateText checks that text only uses variables this recipe has, and no
