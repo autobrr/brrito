@@ -1,6 +1,10 @@
 package catalog
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -512,10 +516,8 @@ func TestCatalog_Prowlarr(t *testing.T) {
 	assert.Contains(t, r.Scripts[hook.Script], "/api/v1/config/host")
 }
 
-// TestProwlarrHook_APIKey runs the hook's api_key on config.xml as bale seeds
-// it and as Prowlarr saves it, which escape a key apart.
-// hookFunction returns a bash function of the Prowlarr hook, to run alone.
-func hookFunction(t *testing.T, name string) string {
+// prowlarrHook returns the Prowlarr hook's script.
+func prowlarrHook(t *testing.T) string {
 	t.Helper()
 
 	c, err := NewCatalog(recipes.FS)
@@ -524,7 +526,14 @@ func hookFunction(t *testing.T, name string) string {
 	r, err := c.FindByName("prowlarr")
 	require.NoError(t, err)
 
-	script := r.Scripts[r.Hooks.PostInstall.Script]
+	return r.Scripts[r.Hooks.PostInstall.Script]
+}
+
+// hookFunction returns a bash function of the Prowlarr hook, to run alone.
+func hookFunction(t *testing.T, name string) string {
+	t.Helper()
+
+	script := prowlarrHook(t)
 	start := strings.Index(script, name+"() {")
 	require.GreaterOrEqual(t, start, 0, "no %s in the hook", name)
 
@@ -554,6 +563,8 @@ func runHookFunction(t *testing.T, name string, env []string, stdin string) stri
 	return string(out)
 }
 
+// TestProwlarrHook_APIKey runs the hook's api_key on config.xml as bale seeds
+// it and as Prowlarr saves it, which escape a key apart.
 func TestProwlarrHook_APIKey(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
 	require.NoError(t, err)
@@ -610,4 +621,91 @@ func TestProwlarrHook_Refusals(t *testing.T) {
 	// An answer that is no list of fields, or no JSON, adds nothing.
 	assert.Empty(t, runHookFunction(t, "refusals", nil, `{"message":"Unauthorized"}`))
 	assert.Empty(t, runHookFunction(t, "refusals", nil, "<html>Bad Request</html>"))
+}
+
+// A URL base set in the web UI moves the API, and Prowlarr redirects the old
+// path there. The hook follows it, and sends the login to where it ended up.
+func TestProwlarrHook_URLBase(t *testing.T) {
+	for _, tool := range []string{"curl", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+
+	const key = "0123456789abcdef"
+
+	tests := []struct {
+		name     string
+		username string
+		wantPut  bool
+	}{
+		{name: "no_user", wantPut: true},
+		// A user set in the web UI stays.
+		{name: "user_there", username: "someone"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var put map[string]any
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("X-Api-Key") != key {
+					w.WriteHeader(http.StatusUnauthorized)
+
+					return
+				}
+
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/config/host":
+					http.Redirect(w, req, "/base/api/v1/config/host", http.StatusTemporaryRedirect)
+				case req.Method == http.MethodGet && req.URL.Path == "/base/api/v1/config/host":
+					_, _ = fmt.Fprintf(w, `{"id":1,"bindAddress":"*","username":%q}`, tt.username)
+				case req.Method == http.MethodPut && req.URL.Path == "/base/api/v1/config/host/1":
+					assert.NoError(t, json.NewDecoder(req.Body).Decode(&put))
+					w.WriteHeader(http.StatusAccepted)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			config := filepath.Join(t.TempDir(), "config.xml")
+			require.NoError(t, os.WriteFile(config, []byte("<Config><ApiKey>"+key+"</ApiKey></Config>\n"), 0o600))
+
+			//nolint:gosec // G204: the script is the recipe's own hook, embedded in bale.
+			cmd := exec.CommandContext(t.Context(), bash, "-c", prowlarrHook(t))
+			cmd.Env = []string{
+				"PATH=/usr/bin:/bin",
+				"PORT=" + strings.TrimPrefix(srv.URL, "http://127.0.0.1:"),
+				"CONFIG=" + config,
+				"USERNAME=ze0s",
+				"PASSWORD=hunter22",
+			}
+
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+
+			// Close waits for the handlers, which put was written in.
+			srv.Close()
+
+			if !tt.wantPut {
+				assert.Nil(t, put)
+
+				return
+			}
+
+			assert.Equal(t, map[string]any{
+				"id":                   float64(1),
+				"bindAddress":          "*",
+				"authenticationMethod": "forms",
+				"username":             "ze0s",
+				"password":             "hunter22",
+				"passwordConfirmation": "hunter22",
+			}, put)
+		})
+	}
 }
