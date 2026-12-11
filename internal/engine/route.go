@@ -294,6 +294,7 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 		Port:      port,
 		BasicAuth: i.basicAuth == "true",
 		Strip:     i.recipe.Route.Strip,
+		SkipAuth:  i.recipe.Route.SkipAuth,
 	})
 	if err != nil {
 		return nil, errors.Wrap(err, "could not route instance: %s", i.key)

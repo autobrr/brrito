@@ -4,6 +4,7 @@ package proxy
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -87,46 +88,60 @@ type Route struct {
 	// for an app that answers at the root. nginx then sends the path on as
 	// it reads it, decoded, so a %2F in it reaches the app as a slash.
 	Strip bool
+	// SkipAuth lists the paths under the route that the login is not in
+	// front of, such as /api for an API that takes a key of the app's.
+	SkipAuth []string
 }
 
-// A name goes into a path, a file name and nginx's config as it is.
-var rxpInstance = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+var (
+	// A name goes into a path, a file name and nginx's config as it is.
+	rxpInstance = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+	// A path that skips the login goes into nginx's config as it is. Each
+	// part starts with a letter or a digit, so none is a . that nginx
+	// takes out of a path before it looks for the location.
+	rxpSkipAuth = regexp.MustCompile(`^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$`)
+)
 
-// NginxRoute returns the location of a route. The app is told its base URL,
-// so the request goes on as it came, with its path whole, unless the route
-// strips it: a proxy_pass that ends in a path has nginx put that path in
-// place of the location's.
-func NginxRoute(r Route) (string, error) {
-	if !rxpInstance.MatchString(r.Instance) || strings.Contains(r.Instance, "..") {
-		return "", errors.New("could not write route: instance name '%s' is not safe in a path", r.Instance)
+// checkSkipAuth reports whether the paths can be ones the login is not in
+// front of: each made of whole parts of letters, digits and . _ -, with no
+// slash at the end, and listed once.
+func checkSkipAuth(paths []string) error {
+	for n, path := range paths {
+		if !rxpSkipAuth.MatchString(path) {
+			return errors.New("skip_auth path '%s' must be a path such as /api, of letters, digits and . _ -, with no slash at its end", path)
+		}
+
+		if slices.Contains(paths[:n], path) {
+			return errors.New("skip_auth lists '%s' twice", path)
+		}
 	}
 
-	if port, err := strconv.Atoi(r.Port); err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != r.Port {
-		return "", errors.New("could not write route of %s: '%s' is no port", r.Instance, r.Port)
-	}
+	return nil
+}
 
-	var b strings.Builder
-
-	b.WriteString(nginxHeader)
-	b.WriteString("\nlocation " + BaseURL(r.Instance) + "/ {\n")
-
-	if r.BasicAuth {
-		b.WriteString(`    auth_basic "bale";
+// The login in front of a route. The app never gets it.
+const nginxLogin = `    auth_basic "bale";
     auth_basic_user_file ` + NginxLoginsPath + `;
 
     # The login is the proxy's, and the app has no use for it.
     proxy_set_header Authorization "";
 
-`)
-	}
+`
 
-	upstream := "http://127.0.0.1:" + r.Port
-	if r.Strip {
-		upstream += "/"
-	}
+// What a path without the login gets of the Authorization header. nginx
+// reads an if with nothing but a set in it before it picks what to send.
+const nginxNoLogin = `    # A browser that holds the proxy's login sends it here too, and the app
+    # has no use for it. Any other credentials are for the app.
+    set $bale_authorization $http_authorization;
+    if ($http_authorization ~* "^basic ") {
+        set $bale_authorization "";
+    }
+    proxy_set_header Authorization $bale_authorization;
 
-	b.WriteString(`    proxy_pass ` + upstream + `;
-    proxy_http_version 1.1;
+`
+
+// What every location sends on with the request.
+const nginxForward = `    proxy_http_version 1.1;
 
     # How much an upload may hold is the app's to say.
     client_max_body_size 0;
@@ -145,9 +160,88 @@ func NginxRoute(r Route) (string, error) {
     proxy_buffering off;
     proxy_read_timeout 1h;
 }
-`)
+`
+
+// NginxRoute returns the locations of a route. The app is told its base
+// URL, so the request goes on as it came, with its path whole, unless the
+// route strips it: a proxy_pass that ends in a path has nginx put that path
+// in place of the location's.
+//
+// A path that skips the login gets two locations of its own: the path
+// itself, and what is under it, which nginx picks over the route's for
+// being the longer one. One location that ends in a slash would have nginx
+// answer the path itself with a redirect to the slash. A route with no
+// login has nothing to skip.
+func NginxRoute(r Route) (string, error) {
+	if !rxpInstance.MatchString(r.Instance) || strings.Contains(r.Instance, "..") {
+		return "", errors.New("could not write route: instance name '%s' is not safe in a path", r.Instance)
+	}
+
+	if port, err := strconv.Atoi(r.Port); err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != r.Port {
+		return "", errors.New("could not write route of %s: '%s' is no port", r.Instance, r.Port)
+	}
+
+	if err := checkSkipAuth(r.SkipAuth); err != nil {
+		return "", errors.Wrap(err, "could not write route of %s", r.Instance)
+	}
+
+	var b strings.Builder
+
+	b.WriteString(nginxHeader)
+
+	login := ""
+	if r.BasicAuth {
+		login = nginxLogin
+	}
+
+	r.location(&b, "", "/", "", login)
+
+	if !r.BasicAuth {
+		return b.String(), nil
+	}
+
+	for _, path := range r.SkipAuth {
+		asked := r.asked(path)
+
+		r.location(&b, "= ", path, asked, nginxNoLogin)
+		r.location(&b, "", path+"/", asked, nginxNoLogin)
+	}
 
 	return b.String(), nil
+}
+
+// asked returns what has a path that skips the login refuse a request that
+// was not for it as the client wrote it.
+//
+// nginx picks a location by the path it has tidied: decoded, with the . and
+// .. parts and the doubled slashes taken out. An app that is told its base
+// URL gets the path as the client wrote it, so /sonarr/x/..%2fapi/ would
+// be picked as the API and could be read by the app as another page, with
+// no login in front of it. A dot in the pattern stands for itself.
+func (r Route) asked(path string) string {
+	return `    # The path is as the client wrote it, and not one that only reads
+    # as this one once nginx has tidied it.
+    if ($request_uri !~ "^` + regexp.QuoteMeta(BaseURL(r.Instance)+path) + `(/|\?|$)") {
+        return 404;
+    }
+
+`
+}
+
+// location writes the location of one path under the route, with what it
+// refuses and what it does about a login. match is how nginx compares the
+// path: nothing for all that starts with it, and "= " for the path alone.
+func (r Route) location(b *strings.Builder, match, path, refuse, login string) {
+	upstream := "http://127.0.0.1:" + r.Port
+	if r.Strip {
+		upstream += path
+	}
+
+	b.WriteString("\nlocation " + match + BaseURL(r.Instance) + path + " {\n")
+	b.WriteString(refuse)
+	b.WriteString(login)
+	b.WriteString("    proxy_pass " + upstream + ";\n")
+	b.WriteString(nginxForward)
 }
 
 var (

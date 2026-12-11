@@ -747,6 +747,43 @@ func TestInstall_Routed_Strip(t *testing.T) {
 	assert.Contains(t, read(t, f, appRoute), "proxy_pass http://127.0.0.1:7474/;")
 }
 
+// The paths a recipe guards with a key of the app's get no login, until the
+// instance turns the login off for all of its route.
+func TestInstall_Routed_SkipAuth(t *testing.T) {
+	e, f, _ := newGateEngine(t, true)
+
+	text := strings.Replace(appRecipe(t), "[route]\n", "[route]\nskip_auth = [\"/api\"]\n", 1)
+	require.Contains(t, text, "skip_auth")
+
+	c, err := catalog.NewCatalog(fstest.MapFS{
+		"gate/recipe.toml":           {Data: []byte(gateRecipe)},
+		"app/recipe.toml":            {Data: []byte(text)},
+		"app/versions.lock":          {Data: []byte(demoLock)},
+		"app/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
+		"app/templates/managed.conf": {Data: []byte("peer_port={{inputs.port}}\n")},
+	})
+	require.NoError(t, err)
+
+	e.recipes = c
+
+	mustInstall(t, e, gateRequest)
+	mustInstall(t, e, appRequest)
+
+	route := read(t, f, appRoute)
+	assert.Contains(t, route, "location /app/ {\n    auth_basic \"bale\";")
+	assert.Contains(t, route, "location = /app/api {\n    # The path is as the client wrote it")
+	assert.Contains(t, route, "location /app/api/ {\n    # The path is as the client wrote it")
+	assert.Equal(t, 1, strings.Count(route, "auth_basic_user_file"))
+
+	open := appRequest
+	open.Set = map[string]string{"basic_auth": "false"}
+	mustInstall(t, e, open)
+
+	route = read(t, f, appRoute)
+	assert.NotContains(t, route, "auth_basic")
+	assert.NotContains(t, route, "location /app/api/")
+}
+
 // A dry run of a file that lists the proxy ahead of an app shows the app
 // with its route, though the proxy is not on the machine yet.
 func TestPlan_Routed_Provided(t *testing.T) {

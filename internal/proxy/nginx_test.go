@@ -90,6 +90,72 @@ location /autobrr/ {
 	assert.Equal(t, "/qbittorrent-racing", BaseURL("qbittorrent-racing"))
 }
 
+// A path that skips the login gets locations of its own, with all the route
+// has but the login: one for the path, and one for what is under it.
+func TestNginxRoute_SkipAuth(t *testing.T) {
+	got, err := NginxRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true, SkipAuth: []string{"/api", "/feed"}})
+	require.NoError(t, err)
+
+	whole, err := NginxRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true})
+	require.NoError(t, err)
+
+	rest, ok := strings.CutPrefix(got, whole)
+	require.True(t, ok, "the route itself is as it is without the paths")
+
+	var want strings.Builder
+
+	for _, path := range []string{"api", "feed"} {
+		for _, location := range []string{"= /sonarr/" + path, "/sonarr/" + path + "/"} {
+			want.WriteString("\nlocation " + location + ` {
+    # The path is as the client wrote it, and not one that only reads
+    # as this one once nginx has tidied it.
+    if ($request_uri !~ "^/sonarr/` + path + `(/|\?|$)") {
+        return 404;
+    }
+
+    # A browser that holds the proxy's login sends it here too, and the app
+    # has no use for it. Any other credentials are for the app.
+    set $bale_authorization $http_authorization;
+    if ($http_authorization ~* "^basic ") {
+        set $bale_authorization "";
+    }
+    proxy_set_header Authorization $bale_authorization;
+
+    proxy_pass http://127.0.0.1:8989;
+` + nginxForward)
+		}
+	}
+
+	assert.Equal(t, want.String(), rest)
+	assert.Equal(t, 1, strings.Count(got, "auth_basic_user_file"))
+
+	// An app that answers at the root gets each path without its base URL.
+	// A dot in a name or a path stands for itself where nginx reads a
+	// pattern.
+	stripped, err := NginxRoute(Route{Instance: "app.2", Port: "8080", BasicAuth: true, Strip: true, SkipAuth: []string{"/api/v2.1"}})
+	require.NoError(t, err)
+
+	asked := `    # The path is as the client wrote it, and not one that only reads
+    # as this one once nginx has tidied it.
+    if ($request_uri !~ "^/app\.2/api/v2\.1(/|\?|$)") {
+        return 404;
+    }
+
+`
+
+	assert.Contains(t, stripped, "location /app.2/ {\n"+nginxLogin+"    proxy_pass http://127.0.0.1:8080/;\n")
+	assert.Contains(t, stripped, "location = /app.2/api/v2.1 {\n"+asked+nginxNoLogin+"    proxy_pass http://127.0.0.1:8080/api/v2.1;\n")
+	assert.Contains(t, stripped, "location /app.2/api/v2.1/ {\n"+asked+nginxNoLogin+"    proxy_pass http://127.0.0.1:8080/api/v2.1/;\n")
+
+	// With no login on the route there is nothing to skip.
+	open, err := NginxRoute(Route{Instance: "sonarr", Port: "8989", SkipAuth: []string{"/api"}})
+	require.NoError(t, err)
+
+	plain, err := NginxRoute(Route{Instance: "sonarr", Port: "8989"})
+	require.NoError(t, err)
+	assert.Equal(t, plain, open)
+}
+
 func TestNginxRoute_Errors(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -110,6 +176,14 @@ func TestNginxRoute_Errors(t *testing.T) {
 		{name: "port_with_more", route: Route{Instance: "autobrr", Port: "7474; }"}, wantErr: "is no port"},
 		{name: "port_with_a_zero_ahead", route: Route{Instance: "autobrr", Port: "07474"}, wantErr: "is no port"},
 		{name: "port_with_a_sign", route: Route{Instance: "autobrr", Port: "+7474"}, wantErr: "is no port"},
+		{name: "skip_with_a_slash_after", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"/api/"}}, wantErr: "could not write route of autobrr: skip_auth path '/api/' must be a path such as /api"},
+		{name: "skip_the_whole", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"/"}}, wantErr: "skip_auth path '/' must be"},
+		{name: "skip_a_way_up", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"/api/../x"}}, wantErr: "skip_auth path '/api/../x' must be"},
+		{name: "skip_a_dot", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"/api/."}}, wantErr: "skip_auth path '/api/.' must be"},
+		{name: "skip_a_brace", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"/api {"}}, wantErr: "must be a path such as /api"},
+		{name: "skip_a_line", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"/api\n"}}, wantErr: "must be a path such as /api"},
+		{name: "skip_twice", route: Route{Instance: "autobrr", Port: "7474", BasicAuth: true, SkipAuth: []string{"/api", "/api"}}, wantErr: "could not write route of autobrr: skip_auth lists '/api' twice"},
+		{name: "skip_checked_with_no_login", route: Route{Instance: "autobrr", Port: "7474", SkipAuth: []string{"api"}}, wantErr: "skip_auth path 'api' must be"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
