@@ -100,6 +100,18 @@ The environment gives secrets, as `BALE_SECRET_<NAME>`, that an app does not hav
 
 bale applies the file as root, so it reads the file only when root owns it and no one else can write it, and refuses a symlink, since it writes the file whole. It checks the file and not `/etc/bale`, so keep that directory root's too. When bale writes the file for the first time, from what is installed, an input or variant goes in only where it is not the recipe's default.
 
+### Exit status
+
+A script can tell input it has to fix from a failure on the machine:
+
+| Status | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Failed on the machine, or bale could not finish, such as when another bale holds the lock. A retry may get past it. |
+| 2 | bale refused the input: a command, flag or argument, `bale.toml`, or a value the recipe or the machine does not take, such as a version the recipe does not have, a port in use, or an owner who is not there. bale changes nothing for what it refuses. |
+
+`bale apply` exits 2 when every app that failed was refused for what the file asks, and 1 when any failed on the machine. The apps that applied stay applied either way. `bale repair` and `bale status` read what they need from state, so they exit 1 when the machine changed under an app, such as an owner whose home moved.
+
 ## Building
 
 bale needs the Go version named in `go.mod`.

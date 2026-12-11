@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -106,7 +107,7 @@ func CommandInstall(a *app) *cobra.Command {
 
 		// bale never guesses who an app belongs to.
 		if req.Owner == "" {
-			return errors.New("no owner: name the user the app runs as with --owner")
+			return errors.Invalid("no owner: name the user the app runs as with --owner")
 		}
 
 		return a.install(cmd.Context(), out, req, dryRun)
@@ -211,11 +212,11 @@ func readSecretFiles(flags []string) (map[string]string, error) {
 	for _, flag := range flags {
 		name, path, ok := strings.Cut(flag, "=")
 		if !ok || name == "" || path == "" {
-			return nil, errors.New("invalid --secret-file '%s': must be name=path", flag)
+			return nil, errors.Invalid("invalid --secret-file '%s': must be name=path", flag)
 		}
 
 		if _, ok := secrets[name]; ok {
-			return nil, errors.New("invalid --secret-file '%s': '%s' is given twice", flag, name)
+			return nil, errors.Invalid("invalid --secret-file '%s': '%s' is given twice", flag, name)
 		}
 
 		value, err := readSecretFile(path)
@@ -230,12 +231,23 @@ func readSecretFiles(flags []string) (map[string]string, error) {
 }
 
 func readSecretFile(path string) (string, error) {
+	// A file that is not there is bad input, as a --config that is not
+	// there is. Any other error reading it is a failure.
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", errors.MarkInvalid(errors.Wrap(err, "could not open secret file"))
+	}
+
 	if err != nil {
 		return "", errors.Wrap(err, "could not open secret file")
 	}
 
 	defer f.Close()
+
+	// A pipe, such as <(...), is fine, and a directory is the wrong path.
+	if info, err := f.Stat(); err == nil && info.IsDir() {
+		return "", errors.Invalid("secret file %s is a directory", path)
+	}
 
 	// A pipe or a device could go on without end, so the read stops one byte
 	// past the most a secret may hold.
@@ -245,7 +257,7 @@ func readSecretFile(path string) (string, error) {
 	}
 
 	if len(data) > maxSecretSize {
-		return "", errors.New("secret file %s holds more than %d bytes", path, maxSecretSize)
+		return "", errors.Invalid("secret file %s holds more than %d bytes", path, maxSecretSize)
 	}
 
 	value := strings.TrimSuffix(string(data), "\n")
@@ -284,11 +296,11 @@ func parseSet(sets []string) (map[string]string, error) {
 	for _, set := range sets {
 		name, value, ok := strings.Cut(set, "=")
 		if !ok || name == "" {
-			return nil, errors.New("invalid --set '%s': must be name=value", set)
+			return nil, errors.Invalid("invalid --set '%s': must be name=value", set)
 		}
 
 		if _, ok := values[name]; ok {
-			return nil, errors.New("invalid --set '%s': '%s' is set twice", set, name)
+			return nil, errors.Invalid("invalid --set '%s': '%s' is set twice", set, name)
 		}
 
 		values[name] = value

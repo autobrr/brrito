@@ -72,7 +72,12 @@ func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
 		return nil, err
 	}
 
-	return e.install(ctx, req)
+	// The request is state's. A value the plan refuses, such as an owner
+	// whose home moved or a recipe that is gone, comes from the machine and
+	// not from the user.
+	plan, err := e.install(ctx, req)
+
+	return plan, errors.MarkFailed(err)
 }
 
 // install plans a request and applies the plan. The caller holds the lock.

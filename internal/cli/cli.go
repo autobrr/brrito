@@ -6,19 +6,67 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/autobrr/bale/pkg/errors"
+
 	"github.com/spf13/cobra"
 )
 
 const usage = `bale
 
 Seedbox app installer for Debian and Ubuntu.
+
+Exit status:
+  0  done
+  1  failed: on the machine, or bale could not finish
+  2  refused the input: a command, a flag, an argument, bale.toml, or a value
+     the recipe or the machine does not take, such as a port in use. bale
+     changes nothing for what it refuses.
 `
 
-func Execute() error {
+// Exit statuses. A script that runs bale apply can tell a file or a flag it
+// has to fix from a failure on the machine, which a retry may get past.
+const (
+	exitFailed  = 1
+	exitInvalid = 2
+)
+
+// Execute runs bale and returns its exit status.
+func Execute() int {
 	ctx, stop := notifyContext()
 	defer stop()
 
-	return newRootCommand(newApp()).ExecuteContext(ctx)
+	return exitCode(execute(ctx, newRootCommand(newApp())))
+}
+
+// execute runs a command line. The root runs nothing itself, so an error it
+// returns is about the command line: an unknown command, or a flag cobra
+// could not parse.
+func execute(ctx context.Context, root *cobra.Command) error {
+	// cobra adds the completion command as it runs, after this, and its shell
+	// commands write to the output the root has when they are made. Made here,
+	// once the caller set the output, their arguments are checked as every
+	// other command's are.
+	root.InitDefaultCompletionCmd()
+	markArgs(root)
+
+	command, err := root.ExecuteContextC(ctx)
+	if err != nil && command == root {
+		return errors.MarkInvalid(err)
+	}
+
+	return err
+}
+
+// exitCode is 2 when all bale refused was its input, and 1 for any failure.
+func exitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.IsInvalid(err):
+		return exitInvalid
+	default:
+		return exitFailed
+	}
 }
 
 func newRootCommand(a *app) *cobra.Command {
@@ -42,7 +90,26 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandSecret(a))
 	command.AddCommand(CommandVersion())
 
+	// Wrong flags are bad input, as a broken bale.toml is. execute marks
+	// wrong arguments.
+	command.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return errors.MarkInvalid(err)
+	})
+
 	return command
+}
+
+// markArgs marks the argument errors of every command below c as bad input.
+func markArgs(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		if args := sub.Args; args != nil {
+			sub.Args = func(c *cobra.Command, given []string) error {
+				return errors.MarkInvalid(args(c, given))
+			}
+		}
+
+		markArgs(sub)
+	}
 }
 
 // notifyContext returns the context every command runs under. The first

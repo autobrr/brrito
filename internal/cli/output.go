@@ -40,7 +40,7 @@ func newPrinter(w io.Writer, output string) (*printer, error) {
 	case outputJSON:
 		return &printer{w: w, json: true}, nil
 	default:
-		return nil, errors.New("unsupported output '%s': must be text or json", output)
+		return nil, errors.Invalid("unsupported output '%s': must be text or json", output)
 	}
 }
 

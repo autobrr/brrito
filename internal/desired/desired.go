@@ -73,8 +73,15 @@ func (i Instance) Key() state.Key {
 	return state.Key{Owner: i.Owner, Name: cmp.Or(i.Name, i.Recipe)}
 }
 
-// Parse reads a file. name is what errors call it.
+// Parse reads a file. name is what errors call it. Every error it returns
+// is bad input.
 func Parse(name string, data []byte) (*File, error) {
+	f, err := parse(name, data)
+
+	return f, errors.MarkInvalid(err)
+}
+
+func parse(name string, data []byte) (*File, error) {
 	var head struct {
 		Schema int `toml:"schema"`
 	}
@@ -345,7 +352,14 @@ func (f *File) index(key state.Key) int {
 // adds one, and returns the entry as it now is. The flags change an entry as
 // they change an installed instance: a url moves it onto a custom build, a
 // version alone moves it off one, and each value set replaces the one before.
+// Every error it returns is bad input.
 func (f *File) Ask(asked Instance) (Instance, error) {
+	entry, err := f.ask(asked)
+
+	return entry, errors.MarkInvalid(err)
+}
+
+func (f *File) ask(asked Instance) (Instance, error) {
 	if asked.SHA256 != "" && asked.URL == "" {
 		return Instance{}, errors.New("a sha256 pins the build at a url, and no url was given")
 	}

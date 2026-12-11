@@ -24,7 +24,7 @@ func CommandLogs(a *app) *cobra.Command {
 
 	command.RunE = func(cmd *cobra.Command, args []string) error {
 		if lines < 1 {
-			return errors.New("invalid --lines %d: must be at least 1", lines)
+			return errors.Invalid("invalid --lines %d: must be at least 1", lines)
 		}
 
 		e, err := a.engine()

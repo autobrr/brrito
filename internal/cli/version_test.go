@@ -53,7 +53,7 @@ func TestCommandVersion(t *testing.T) {
 			command.SetErr(io.Discard)
 			command.SetArgs(tt.args.args)
 
-			err := command.Execute()
+			err := execute(t.Context(), command)
 			if tt.wantErr {
 				assert.Error(t, err)
 				assert.Empty(t, out.String())

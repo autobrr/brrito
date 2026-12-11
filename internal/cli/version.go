@@ -14,6 +14,7 @@ func CommandVersion() *cobra.Command {
 		Use:     "version",
 		Short:   "Print version info",
 		Example: "  bale version\n  bale version --output=json",
+		Args:    cobra.NoArgs,
 	}
 
 	var output string
@@ -34,7 +35,7 @@ func CommandVersion() *cobra.Command {
 			fmt.Fprint(cmd.OutOrStdout(), buildinfo.String())
 
 		default:
-			return errors.New("unsupported output '%s': must be text or json", output)
+			return errors.Invalid("unsupported output '%s': must be text or json", output)
 		}
 
 		return nil

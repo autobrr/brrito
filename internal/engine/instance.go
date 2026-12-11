@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
@@ -95,6 +96,10 @@ type instance struct {
 func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 	r, err := e.recipes.FindByName(req.Recipe)
 	if err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			return nil, errors.MarkInvalid(err)
+		}
+
 		return nil, err //nolint:wrapcheck // The catalog's error names the recipe, and a wrap would say it twice.
 	}
 
@@ -104,7 +109,7 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 
 	key := state.Key{Owner: req.Owner, Name: cmp.Or(req.Name, r.Name)}
 	if err := key.Validate(); err != nil {
-		return nil, errors.Wrap(err, "could not use instance name")
+		return nil, errors.MarkInvalid(errors.Wrap(err, "could not use instance name"))
 	}
 
 	if err := e.nameFree(key); err != nil {
@@ -191,7 +196,7 @@ func splitSet(r *recipe.Recipe, set map[string]string) (inputs, variants map[str
 			continue
 		}
 
-		return nil, nil, errors.New("recipe %s has no input or variant '%s'", r.Name, name)
+		return nil, nil, errors.Invalid("recipe %s has no input or variant '%s'", r.Name, name)
 	}
 
 	return inputs, variants, nil
@@ -209,7 +214,7 @@ func (i *instance) resolveVariants(asked map[string]string) (map[string]string, 
 		// The value the instance runs can be named even when the recipe no
 		// longer lists it, as the version it runs can.
 		if !slices.Contains(variant.Values, value) && value != variants[name] {
-			return nil, errors.New("variant '%s' is '%s' and has to be one of %s", name, value, strings.Join(variant.Values, ", "))
+			return nil, errors.Invalid("variant '%s' is '%s' and has to be one of %s", name, value, strings.Join(variant.Values, ", "))
 		}
 
 		variants[name] = value
@@ -253,19 +258,23 @@ func (i *instance) keptVariants() map[string]string {
 // as.
 func (e *Engine) owner(key state.Key) (host.User, error) {
 	owner, err := e.host.LookupUser(key.Owner)
+	if errors.Is(err, host.ErrUserNotFound) {
+		return host.User{}, errors.MarkInvalid(errors.Wrap(err, "could not find owner of instance: %s", key))
+	}
+
 	if err != nil {
 		return host.User{}, errors.Wrap(err, "could not find owner of instance: %s", key)
 	}
 
 	if owner.UID == 0 {
-		return host.User{}, errors.New("instance %s would run as root, and apps do not run as root", key)
+		return host.User{}, errors.Invalid("instance %s would run as root, and apps do not run as root", key)
 	}
 
 	// The config directory is made from the home, and bale works as root. A
 	// home that is not a path of its own would put the app's files into the
 	// directory bale runs in, or at the top of the file system.
 	if !filepath.IsAbs(owner.Home) || filepath.Clean(owner.Home) == "/" {
-		return host.User{}, errors.New("owner %s has the home directory '%s', and an instance needs one of its own", key.Owner, owner.Home)
+		return host.User{}, errors.Invalid("owner %s has the home directory '%s', and an instance needs one of its own", key.Owner, owner.Home)
 	}
 
 	return owner, nil
@@ -281,7 +290,7 @@ func (e *Engine) nameFree(key state.Key) error {
 
 	for _, other := range keys {
 		if other.Name == key.Name && other.Owner != key.Owner {
-			return errors.New("instance name '%s' is taken by %s, and a name can be used once on a machine", key.Name, other)
+			return errors.Invalid("instance name '%s' is taken by %s, and a name can be used once on a machine", key.Name, other)
 		}
 	}
 
@@ -300,7 +309,7 @@ func (e *Engine) recorded(key state.Key, r *recipe.Recipe) (*state.Instance, err
 	}
 
 	if recorded.Recipe != r.Name {
-		return nil, errors.New("instance %s is an install of %s and not of %s", key, recorded.Recipe, r.Name)
+		return nil, errors.Invalid("instance %s is an install of %s and not of %s", key, recorded.Recipe, r.Name)
 	}
 
 	return recorded, nil
@@ -330,7 +339,7 @@ func (e *Engine) resolveBuild(i *instance, req Request) error {
 	case req.URL != "":
 		return e.resolveCustom(i, req)
 	case req.SHA256 != "":
-		return errors.New("a sha256 pins the build at a url, and no url was given")
+		return errors.Invalid("a sha256 pins the build at a url, and no url was given")
 	case req.Version == "" && i.recorded != nil && i.recorded.URL != "":
 		return e.keepCustom(i)
 	default:
@@ -348,7 +357,7 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 	}
 
 	if req.SHA256 == "" {
-		return errors.New("the build at %s needs its sha256, which bale checks the download against", req.URL)
+		return errors.Invalid("the build at %s needs its sha256, which bale checks the download against", req.URL)
 	}
 
 	i.version = req.Version
@@ -373,8 +382,11 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 		return err
 	}
 
+	// The sha256 and the version are the request's. The format and bins are
+	// the recipe's, checked when it loaded, or those of the build the instance
+	// runs, which state holds as the store took them.
 	if err := i.storeArtifact().Validate(); err != nil {
-		return errors.Wrap(err, "could not use the build at %s", req.URL)
+		return errors.MarkInvalid(errors.Wrap(err, "could not use the build at %s", req.URL))
 	}
 
 	return nil
@@ -396,7 +408,7 @@ func (e *Engine) keepCustom(i *instance) error {
 // instance runs.
 func (i *instance) sameVariants() error {
 	if !maps.Equal(i.variants, i.keptVariants()) {
-		return errors.New("instance %s runs a custom build: give the url of a build%s, or a version from the lock", i.key, withVariants(i.variants))
+		return errors.Invalid("instance %s runs a custom build: give the url of a build%s, or a version from the lock", i.key, withVariants(i.variants))
 	}
 
 	return nil
@@ -435,7 +447,7 @@ func (e *Engine) useCustom(i *instance, rawURL, sha256 string) error {
 // output of status, so it may not hold a control character or a password.
 func checkURL(rawURL string) error {
 	if strings.ContainsFunc(rawURL, unicode.IsControl) {
-		return errors.New("url %q holds a control character", rawURL)
+		return errors.Invalid("url %q holds a control character", rawURL)
 	}
 
 	if filepath.IsAbs(rawURL) {
@@ -444,16 +456,16 @@ func checkURL(rawURL string) error {
 
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("url '%s' is neither an https url nor an absolute path", rawURL)
+		return errors.Invalid("url '%s' is neither an https url nor an absolute path", rawURL)
 	}
 
 	// The error leaves the URL out, since what it holds is a secret.
 	if u.User != nil {
-		return errors.New("url must not hold a user or a password: download the build and give its path")
+		return errors.Invalid("url must not hold a user or a password: download the build and give its path")
 	}
 
 	if strings.Trim(u.Path, "/") == "" {
-		return errors.New("url '%s' names no file", rawURL)
+		return errors.Invalid("url '%s' names no file", rawURL)
 	}
 
 	return nil
@@ -481,7 +493,7 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 	if i.version == "" {
 		newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
 		if !ok {
-			return errors.New("recipe %s has no %s build%s", i.recipe.Name, e.arch, withVariants(i.variants))
+			return errors.Invalid("recipe %s has no %s build%s", i.recipe.Name, e.arch, withVariants(i.variants))
 		}
 
 		i.version = newest.Version
@@ -502,7 +514,7 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 	}
 
 	if !listed {
-		return errors.New("recipe %s has no version %s", i.recipe.Name, i.version)
+		return errors.Invalid("recipe %s has no version %s", i.recipe.Name, i.version)
 	}
 
 	return e.noBuild(i)
@@ -536,10 +548,10 @@ func (e *Engine) noBuild(i *instance) error {
 	}
 
 	if len(hints) == 0 {
-		return errors.New("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+		return errors.Invalid("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
 	}
 
-	return errors.New("recipe %s has no %s build of version %s%s: %s", i.recipe.Name, e.arch, i.version, withVariants(i.variants), strings.Join(hints, ", and "))
+	return errors.Invalid("recipe %s has no %s build of version %s%s: %s", i.recipe.Name, e.arch, i.version, withVariants(i.variants), strings.Join(hints, ", and "))
 }
 
 // resolveRunning takes the build of the version an instance runs from state,
@@ -574,10 +586,10 @@ func (e *Engine) resolveRunning(i *instance) error {
 	// or not, so the error names one to move to.
 	newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
 	if !ok {
-		return errors.New("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s build%s", i.key, i.recipe.Name, i.version, e.arch, withVariants(i.variants))
+		return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s build%s", i.key, i.recipe.Name, i.version, e.arch, withVariants(i.variants))
 	}
 
-	return errors.New("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
+	return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
 }
 
 // withVariants writes variant values for the end of an error message, such
@@ -662,7 +674,7 @@ func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, inp
 			// The value reaches config files, the unit, and the terminal
 			// that status prints it to.
 			if err := recipe.CheckValue(value); err != nil {
-				return "", errors.Wrap(err, "invalid value for input '%s'", name)
+				return "", errors.MarkInvalid(errors.Wrap(err, "invalid value for input '%s'", name))
 			}
 
 			return value, nil
@@ -687,7 +699,7 @@ func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, inp
 	}
 
 	if !hasDefault {
-		return "", errors.New("input '%s' has no default and needs a value", name)
+		return "", errors.Invalid("input '%s' has no default and needs a value", name)
 	}
 
 	return value, nil
@@ -717,7 +729,7 @@ func keptPort(recorded *state.Instance, name string, input recipe.Input, asked m
 func (e *Engine) askedPort(ctx context.Context, name, value string, taken map[string]struct{}) (string, error) {
 	port, err := strconv.Atoi(value)
 	if err != nil || port < lowestPort || port > highestPort {
-		return "", errors.New("input '%s' is '%s' and has to be a port from %d to %d: lower ports need root, and apps do not run as root", name, value, lowestPort, highestPort)
+		return "", errors.Invalid("input '%s' is '%s' and has to be a port from %d to %d: lower ports need root, and apps do not run as root", name, value, lowestPort, highestPort)
 	}
 
 	free, err := e.portFree(ctx, port, taken)
@@ -726,7 +738,7 @@ func (e *Engine) askedPort(ctx context.Context, name, value string, taken map[st
 	}
 
 	if !free {
-		return "", errors.New("input '%s' is port %d, which is in use", name, port)
+		return "", errors.Invalid("input '%s' is port %d, which is in use", name, port)
 	}
 
 	return strconv.Itoa(port), nil

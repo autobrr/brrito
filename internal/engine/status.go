@@ -52,7 +52,7 @@ func (e *Engine) Find(name string) (state.Key, error) {
 		return key.Name == name || key.String() == name
 	})
 	if n < 0 {
-		return state.Key{}, errors.Wrap(state.ErrNotFound, "could not find instance: %s", name)
+		return state.Key{}, errors.MarkInvalid(errors.Wrap(state.ErrNotFound, "could not find instance: %s", name))
 	}
 
 	return keys[n], nil
@@ -146,9 +146,10 @@ func (e *Engine) health(ctx context.Context, status *Status) (*Health, error) {
 		return nil, nil //nolint:nilnil,nilerr // Without the recipe nothing says where the app answers.
 	}
 
+	// The request is state's, as Repair's is.
 	i, err := e.resolve(ctx, Request{Recipe: instance.Recipe, Owner: instance.Owner, Name: instance.Name})
 	if err != nil {
-		return nil, err
+		return nil, errors.MarkFailed(err)
 	}
 
 	url, err := i.health()
