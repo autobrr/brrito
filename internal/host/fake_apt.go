@@ -32,12 +32,18 @@ func (f *Fake) AddMirrorPackage(name string, depends ...string) {
 }
 
 // PutPackage installs a package as another tool did: by hand, or as the
-// dependency of another package when auto is set.
+// dependency of another package when auto is set. A package that was not
+// installed sets up the units it ships.
 func (f *Fake) PutPackage(name string, auto bool) {
 	f.m.Lock()
 	defer f.m.Unlock()
 
+	_, installed := f.packages[name]
 	f.packages[name] = &fakePackage{auto: auto}
+
+	if !installed {
+		f.installUnits(name)
+	}
 }
 
 // RemovePackage takes a package away, as an admin's apt-get remove does.
@@ -46,6 +52,7 @@ func (f *Fake) RemovePackage(name string) {
 	defer f.m.Unlock()
 
 	delete(f.packages, name)
+	f.removeUnits(name)
 }
 
 // LockApt makes another apt run hold dpkg's lock, or let go of it. While it
@@ -193,6 +200,8 @@ func (f *Fake) install(name string) {
 	for _, dependency := range f.lists[name] {
 		f.install(dependency)
 	}
+
+	f.installUnits(name)
 }
 
 func (f *Fake) MarkPackagesAuto(ctx context.Context, names []string) error {

@@ -50,8 +50,13 @@ type systemd interface {
 type Unit struct {
 	// Name is the unit's full name, such as bale-autobrr.service.
 	Name string `json:"-"`
-	// SHA256 is the hash of the unit file bale writes.
-	SHA256 string `json:"sha256"`
+	// SHA256 is the hash of the unit file bale writes. A packaged unit has
+	// none.
+	SHA256 string `json:"sha256,omitzero"`
+	// Packaged marks a unit that a package ships, such as nginx.service.
+	// bale has it start at boot and keeps it running. Its file is the
+	// package's, and bale never writes, changes or removes it.
+	Packaged bool `json:"packaged,omitzero"`
 
 	content []byte
 	// recorded marks a unit built from state, which keeps the hash and not
@@ -107,6 +112,10 @@ func (u *Unit) Attrs() (jsontext.Value, error) {
 }
 
 func (u *Unit) Diff(ctx context.Context) (Change, error) {
+	if u.Packaged {
+		return u.diffPackaged(ctx)
+	}
+
 	data, err := u.files.ReadFile(u.Path())
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -146,6 +155,10 @@ func (u *Unit) Diff(ctx context.Context) (Change, error) {
 }
 
 func (u *Unit) Apply(ctx context.Context) error {
+	if u.Packaged {
+		return u.applyPackaged(ctx)
+	}
+
 	if u.recorded {
 		return errors.New("could not write unit %s: state keeps its hash and not its content", u.Name)
 	}
@@ -253,14 +266,19 @@ func (u *Unit) Stop(ctx context.Context) error {
 	return nil
 }
 
-// Stays is always false: the unit is bale's own and holds nothing of the
-// user's.
+// Stays is always false: the unit holds nothing of the user's. A packaged
+// unit's file is not bale's to remove, and its Delete leaves the file.
 func (u *Unit) Stays(_ bool) bool {
 	return false
 }
 
-// Delete stops the unit, takes it out of the boot and removes its file.
+// Delete stops the unit, takes it out of the boot and removes its file. The
+// file of a packaged unit stays, with its package.
 func (u *Unit) Delete(ctx context.Context, _ bool) error {
+	if u.Packaged {
+		return u.deletePackaged(ctx)
+	}
+
 	return u.remove(ctx, true)
 }
 
@@ -354,20 +372,31 @@ type unitSnapshot struct {
 func (u *Unit) Snapshot(ctx context.Context) (jsontext.Value, error) {
 	var snapshot unitSnapshot
 
-	content, err := u.files.ReadFile(u.Path())
+	if !u.Packaged {
+		content, err := u.files.ReadFile(u.Path())
 
-	switch {
-	case err == nil:
-		snapshot.Exists = true
-		snapshot.Content = content
-	case errors.Is(err, fs.ErrNotExist):
-	default:
-		return nil, errors.Wrap(err, "could not keep a copy of unit: %s", u.Name)
+		switch {
+		case err == nil:
+			snapshot.Exists = true
+			snapshot.Content = content
+		case errors.Is(err, fs.ErrNotExist):
+		default:
+			return nil, errors.Wrap(err, "could not keep a copy of unit: %s", u.Name)
+		}
 	}
 
 	state, err := u.systemd.UnitState(ctx, u.Name)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not check unit: %s", u.Name)
+	}
+
+	// Whether a packaged unit has a file is systemd's to say.
+	if u.Packaged {
+		snapshot.Exists = state.Exists
+	}
+
+	if !snapshot.Exists && u.Packaged {
+		return json.Marshal(snapshot) //nolint:wrapcheck // A struct of one bool always encodes.
 	}
 
 	snapshot.Enabled = state.Enabled
@@ -387,6 +416,10 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 	var snapshot unitSnapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return errors.Wrap(err, "could not read snapshot of unit: %s", u.Name)
+	}
+
+	if u.Packaged {
+		return u.restorePackaged(ctx, snapshot)
 	}
 
 	// A unit can run without its file, when the file was deleted under it.
@@ -412,16 +445,8 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 }
 
 func (u *Unit) restoreState(ctx context.Context, snapshot unitSnapshot, state host.UnitState) error {
-	switch {
-	case snapshot.Enabled && !state.Enabled:
-		if err := u.systemd.EnableUnit(ctx, u.Name); err != nil {
-			return errors.Wrap(err, "could not restore unit: %s", u.Name)
-		}
-
-	case !snapshot.Enabled && state.Enabled:
-		if err := u.systemd.DisableUnit(ctx, u.Name); err != nil {
-			return errors.Wrap(err, "could not restore unit: %s", u.Name)
-		}
+	if err := u.restoreEnabled(ctx, snapshot.Enabled, state.Enabled); err != nil {
+		return err
 	}
 
 	switch {
@@ -434,6 +459,23 @@ func (u *Unit) restoreState(ctx context.Context, snapshot unitSnapshot, state ho
 	case state.Active != host.UnitInactive:
 		if err := u.rest(ctx, "could not restore unit: %s"); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+// restoreEnabled puts the unit back into the boot, or takes it out again.
+func (u *Unit) restoreEnabled(ctx context.Context, was, is bool) error {
+	switch {
+	case was && !is:
+		if err := u.systemd.EnableUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+
+	case !was && is:
+		if err := u.systemd.DisableUnit(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
 		}
 	}
 

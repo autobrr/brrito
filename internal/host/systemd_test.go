@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -398,4 +399,90 @@ func TestFake_Units_Canceled(t *testing.T) {
 	require.ErrorIs(t, f.RestartUnit(ctx, testUnit), context.Canceled)
 	require.ErrorIs(t, f.StopUnit(ctx, testUnit), context.Canceled)
 	require.ErrorIs(t, f.ResetFailedUnit(ctx, testUnit), context.Canceled)
+}
+
+func TestFake_ShipUnit(t *testing.T) {
+	const unit = "nginx.service"
+
+	tests := []struct {
+		name    string
+		started bool
+		want    FakeUnit
+	}{
+		{name: "started", started: true, want: FakeUnit{Enabled: true, Active: UnitActive, Started: "# Shipped by the package nginx.\n", Starts: 1}},
+		// What a policy-rc.d leaves: in the boot and not running.
+		{name: "not_started", want: FakeUnit{Enabled: true, Active: UnitInactive}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := NewFake()
+			f.AddMirrorPackage("nginx", "nginx-common")
+			f.ShipUnit("nginx", unit, tt.started)
+			require.NoError(t, f.UpdatePackageLists(t.Context()))
+
+			// Without the package systemd knows no such unit.
+			state, err := f.UnitState(t.Context(), unit)
+			require.NoError(t, err)
+			assert.Equal(t, UnitState{Active: UnitInactive}, state)
+			require.ErrorIs(t, f.StartUnit(t.Context(), unit), ErrUnitNotFound)
+			require.ErrorIs(t, f.EnableUnit(t.Context(), unit), ErrUnitNotFound)
+
+			require.NoError(t, f.InstallPackages(t.Context(), []string{"nginx"}))
+			assert.Equal(t, tt.want, f.Unit(unit))
+
+			state, err = f.UnitState(t.Context(), unit)
+			require.NoError(t, err)
+			assert.True(t, state.Exists)
+			assert.False(t, state.NeedsReload)
+
+			// The unit's file is not among the admin's.
+			_, err = f.Stat("/etc/systemd/system/" + unit)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+
+			// A second install of the package runs no script again.
+			require.NoError(t, f.StopUnit(t.Context(), unit))
+			require.NoError(t, f.InstallPackages(t.Context(), []string{"nginx"}))
+			assert.Equal(t, UnitInactive, f.Unit(unit).Active)
+
+			require.NoError(t, f.StartUnit(t.Context(), unit))
+
+			// A removed package takes its unit along, and the link that
+			// started it at boot stays behind.
+			f.RemovePackage("nginx")
+
+			state, err = f.UnitState(t.Context(), unit)
+			require.NoError(t, err)
+			assert.Equal(t, UnitState{Active: UnitInactive}, state)
+			assert.True(t, f.Unit(unit).Enabled)
+		})
+	}
+}
+
+// A package that another tool installed sets its units up as well, and a
+// start that fails does not fail the install.
+func TestFake_ShipUnit_PutPackage(t *testing.T) {
+	f := NewFake()
+	f.ShipUnit("nginx", "nginx.service", true)
+	f.FailUnit("nginx.service")
+
+	f.PutPackage("nginx", false)
+	assert.Equal(t, FakeUnit{Enabled: true, Active: UnitFailed, Starts: 1}, f.Unit("nginx.service"))
+
+	// A change of its mark is no install.
+	f.PutPackage("nginx", true)
+	assert.Equal(t, 1, f.Unit("nginx.service").Starts)
+}
+
+// An admin's unit file wins over the package's, as /etc does over /usr/lib.
+func TestFake_ShipUnit_Overridden(t *testing.T) {
+	f := NewFake()
+	f.ShipUnit("nginx", "nginx.service", false)
+	f.PutPackage("nginx", false)
+
+	require.NoError(t, f.MkdirAll("/etc/systemd/system", 0o755))
+	require.NoError(t, f.WriteFile("/etc/systemd/system/nginx.service", []byte("[Service]\nExecStart=/opt/nginx\n"), 0o644))
+	require.NoError(t, f.ReloadUnits(t.Context()))
+	require.NoError(t, f.StartUnit(t.Context(), "nginx.service"))
+
+	assert.Equal(t, "[Service]\nExecStart=/opt/nginx\n", f.Unit("nginx.service").Started)
 }
