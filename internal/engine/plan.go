@@ -32,6 +32,8 @@ const (
 	// holds what the user made, such as a config file that started as a
 	// seed, so bale forgets it and takes nothing away.
 	ActionKeep Action = "keep"
+	// ActionRun runs a hook, which runs once the app answers.
+	ActionRun Action = "run"
 )
 
 func (a Action) String() string {
@@ -232,8 +234,8 @@ func (e *Engine) cutOff(key state.Key) (bool, error) {
 
 // desired builds the resources the instance needs, in the order they have to
 // exist: its secrets, the apt packages the app needs, the program, then
-// where it keeps its data, then its config, and last the unit that starts
-// it.
+// where it keeps its data, then its config, the unit that starts it, and
+// last its hooks, which run once the app answers.
 func (e *Engine) desired(i *instance) ([]managed, error) {
 	var desired []managed
 
@@ -289,7 +291,47 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 		desired = append(desired, resource.NewUnit(e.host, e.host, unitName(i.key), []byte(text)))
 	}
 
-	return desired, nil
+	hooks, err := e.hooks(i)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(desired, hooks...), nil
+}
+
+// hooks builds the recipe's hooks, each of which runs as the instance's
+// owner with the environment the recipe declares.
+func (e *Engine) hooks(i *instance) ([]managed, error) {
+	hooks := i.recipe.Hooks.Each()
+	resources := make([]managed, 0, len(hooks))
+
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		hook := hooks[name]
+		env := make([]string, 0, len(hook.Env))
+
+		for _, key := range slices.Sorted(maps.Keys(hook.Env)) {
+			value, err := recipe.Render(hook.Env[key], i.values)
+			if err != nil {
+				return nil, errors.Wrap(err, "could not render env %s of hook %s of recipe: %s", key, name, i.recipe.Name)
+			}
+
+			env = append(env, key+"="+value)
+		}
+
+		ran := i.recorded != nil && slices.ContainsFunc(i.recorded.Resources, func(r state.Resource) bool {
+			return r.Kind == resource.KindHook && r.ID == name
+		})
+
+		resources = append(resources, resource.NewHook(e.host, name, resource.HookScript{
+			Script:  i.recipe.Scripts[hook.Script],
+			User:    i.owner,
+			Env:     env,
+			Timeout: hookTimeout,
+			Secrets: i.secretValues(),
+		}, ran))
+	}
+
+	return resources, nil
 }
 
 func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner, paths map[string]string) (*resource.File, error) {
@@ -424,6 +466,8 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 		r, err = resource.LoadUnit(e.host, e.host, recorded.ID, recorded.Attrs)
 	case resource.KindPackage:
 		r, err = resource.LoadPackage(e.host, recorded.ID, recorded.Attrs)
+	case resource.KindHook:
+		r, err = resource.LoadHook(recorded.ID, recorded.Attrs)
 	default:
 		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
 	}

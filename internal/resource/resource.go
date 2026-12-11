@@ -33,6 +33,8 @@ const (
 	ActionNone   Action = "none"
 	ActionCreate Action = "create"
 	ActionUpdate Action = "update"
+	// ActionRun runs a hook, which leaves nothing on the machine to create.
+	ActionRun Action = "run"
 )
 
 func (a Action) String() string {

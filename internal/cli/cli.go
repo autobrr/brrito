@@ -46,8 +46,9 @@ func newRootCommand(a *app) *cobra.Command {
 
 // notifyContext returns the context every command runs under. The first
 // interrupt, terminate or hangup cancels it, and an apply that is canceled
-// puts back what it changed. A hangup is what a closed SSH session sends,
-// and by default it would end bale in the middle of an apply.
+// puts back what it changed, as a failed one does. A hangup is what a closed
+// SSH session sends, and by default it would end bale in the middle of an
+// apply.
 //
 // After the first signal every signal acts as it does by default again, so
 // a second Ctrl-C ends bale at once, undo or not. The journal lets the next

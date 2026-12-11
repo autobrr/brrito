@@ -95,6 +95,13 @@ bins   = ["torrent"]
 exec = "{{bin}}/torrent"
 `
 
+// testHookedRecipe is the demo app with a hook. An instance of it named demo
+// answers health checks as the demo app does.
+var testHookedRecipe = strings.Replace(testRecipe, `name        = "demo"`, `name        = "hooked"`, 1) + `
+[hooks.post_install]
+script = "hooks/setup.sh"
+`
+
 // testKeeperRecipe keeps a password and a token, which its seeded config
 // holds. Both are plain, so the tests need no hash.
 const testKeeperRecipe = `
@@ -216,15 +223,20 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"\n[[version]]\nversion = \"5.3.0\"\n" + torrentBuild("5.3.0", "2.1") + torrentBuild("5.3.0", "1.2")
 
 	recipes, err := catalog.NewCatalog(fstest.MapFS{
-		"demo/recipe.toml":             {Data: []byte(testRecipe)},
-		"demo/versions.lock":           {Data: []byte(lock)},
-		"demo/templates/config.toml":   {Data: []byte("port = {{inputs.port}}\n")},
-		"demo/templates/managed.conf":  {Data: []byte("port={{inputs.port}}\n")},
-		"torrent/recipe.toml":          {Data: []byte(testTorrentRecipe)},
-		"torrent/versions.lock":        {Data: []byte(torrentLock)},
-		"keeper/recipe.toml":           {Data: []byte(testKeeperRecipe)},
-		"keeper/versions.lock":         {Data: []byte(lock)},
-		"keeper/templates/keeper.conf": {Data: []byte("password=\"{{secrets.password}}\"\ntoken=\"{{secrets.token}}\"\n")},
+		"demo/recipe.toml":              {Data: []byte(testRecipe)},
+		"demo/versions.lock":            {Data: []byte(lock)},
+		"demo/templates/config.toml":    {Data: []byte("port = {{inputs.port}}\n")},
+		"demo/templates/managed.conf":   {Data: []byte("port={{inputs.port}}\n")},
+		"torrent/recipe.toml":           {Data: []byte(testTorrentRecipe)},
+		"torrent/versions.lock":         {Data: []byte(torrentLock)},
+		"keeper/recipe.toml":            {Data: []byte(testKeeperRecipe)},
+		"keeper/versions.lock":          {Data: []byte(lock)},
+		"keeper/templates/keeper.conf":  {Data: []byte("password=\"{{secrets.password}}\"\ntoken=\"{{secrets.token}}\"\n")},
+		"hooked/recipe.toml":            {Data: []byte(testHookedRecipe)},
+		"hooked/versions.lock":          {Data: []byte(lock)},
+		"hooked/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
+		"hooked/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
+		"hooked/hooks/setup.sh":         {Data: []byte("#!/bin/bash\ntrue\n")},
 	})
 	require.NoError(t, err)
 

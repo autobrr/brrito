@@ -2,6 +2,7 @@ package resource
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -100,4 +101,40 @@ func TestLocal_Links(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, testContent, string(data))
 	})
+}
+
+// A script that traces itself prints a secret quoted, and one bash cannot
+// print in the locale as octal escapes. None of it reaches the hook's error.
+func TestLocal_Hook_TracedSecrets(t *testing.T) {
+	current, err := user.Current()
+	require.NoError(t, err)
+
+	// TestHook_Output has a backslash, which the script below would have to
+	// escape for JSON before the quote.
+	secrets := []string{"it's-a-secret-pw", "pässwörd-secret-pw", `a'b"c-secret-pw`}
+
+	scripts := map[string]string{
+		"quoted":    `: "X-Pw: $ONE"`,
+		"non_ascii": `: "X-Pw: $TWO"`,
+		// JSON quoted, then quoted by bash.
+		"json": `body="{\"password\": \"${THREE//\"/\\\"}\"}"`,
+		// A word with a line break, which bash 5.3 quotes as $'...'.
+		"line_break": `v="$ONE"$'\n'200; w="$THREE"$'\n'200`,
+	}
+
+	for name, line := range scripts {
+		t.Run(name, func(t *testing.T) {
+			h := NewHook(host.NewLocal(), "post_install", HookScript{
+				Script:  "#!/bin/bash\nset -x\n" + line + "\nexit 1\n",
+				User:    host.User{Name: current.Username, Home: t.TempDir()},
+				Env:     []string{"ONE=" + secrets[0], "TWO=" + secrets[1], "THREE=" + secrets[2]},
+				Timeout: time.Minute,
+				Secrets: secrets,
+			}, false)
+
+			err := h.Apply(t.Context())
+			require.ErrorContains(t, err, "[secret]")
+			assert.NotContains(t, err.Error(), "secret-pw")
+		})
+	}
 }

@@ -593,7 +593,12 @@ func (f *Fake) Run(ctx context.Context, cmd Command) (Result, error) {
 	f.m.Lock()
 	f.commands = append(f.commands, cmd)
 	onRun := f.onRun
+	_, known := f.users[cmd.User]
 	f.m.Unlock()
+
+	if cmd.User != "" && !known {
+		return Result{}, errors.Wrap(ErrUserNotFound, "could not run command %s as user: %s", cmd.Name, cmd.User)
+	}
 
 	if err := ctx.Err(); err != nil {
 		return Result{}, errors.Wrap(err, "could not run command: %s", cmd.Name)

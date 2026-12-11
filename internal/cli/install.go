@@ -16,7 +16,9 @@ import (
 const installLong = `Install an app, or change one that is installed.
 
 The app runs as the owner, under systemd. A second instance of an app needs a
-name of its own. An install that fails puts back everything it changed.
+name of its own. An install that fails puts back everything it changed, but
+for a hook that fails on an instance that was installed before: the rest of
+the change stays, and the next install or repair runs the hook again.
 
 --url installs a build of your own in place of one the recipe pins, from an
 https URL or an absolute path on this machine. It needs --sha256, and the

@@ -120,7 +120,8 @@ func (d *Dir) Apply(ctx context.Context) error {
 	}
 
 	switch change.Action {
-	case ActionNone:
+	// Only a hook runs, and Diff never asks it of a directory.
+	case ActionNone, ActionRun:
 		return nil
 
 	case ActionCreate:

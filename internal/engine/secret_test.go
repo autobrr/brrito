@@ -247,6 +247,17 @@ func TestInstall_Secrets_Given(t *testing.T) {
 			wantErr: "invalid value for secret 'password': value has a control character, such as a line break or a tab, at byte 7",
 		},
 		{
+			// A hook's trace would print it as an octal escape.
+			name:    "line_separator",
+			req:     Request{Secrets: map[string]string{"password": "hunter\u20282"}},
+			wantErr: "invalid value for secret 'password': value has a character that does not print, such as a line separator, at byte 6",
+		},
+		{
+			name: "spaces_and_non_ascii",
+			req:  Request{Secrets: map[string]string{"password": "hä ll\u00a0ö 🔑"}},
+			want: map[string]string{"password": "hä ll\u00a0ö 🔑"},
+		},
+		{
 			name:    "too_long_for_bcrypt",
 			req:     Request{Secrets: map[string]string{"basic": strings.Repeat("x", 73)}},
 			hashed:  true,

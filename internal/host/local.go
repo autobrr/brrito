@@ -32,13 +32,18 @@ type Local struct {
 	aptRetry    time.Duration
 	// aptStates is the file in which apt keeps its marks.
 	aptStates string
+	// groupWaitDelay is how long Run waits for the output of a command run
+	// as a user once the command has ended, or been killed, while a program
+	// it started holds the output open.
+	groupWaitDelay time.Duration
 }
 
 func NewLocal() *Local {
 	return &Local{
-		aptLockWait: defaultAptLockWait,
-		aptRetry:    defaultAptRetry,
-		aptStates:   defaultAptStates,
+		aptLockWait:    defaultAptLockWait,
+		aptRetry:       defaultAptRetry,
+		aptStates:      defaultAptStates,
+		groupWaitDelay: defaultGroupWaitDelay,
 	}
 }
 
@@ -398,11 +403,29 @@ func (l *Local) Run(ctx context.Context, cmd Command) (Result, error) {
 	c.Stdout = &stdout
 	c.Stderr = &stderr
 
-	if len(cmd.Env) > 0 {
+	switch {
+	case cmd.User != "":
+		if err := runAs(c, cmd); err != nil {
+			return Result{}, err
+		}
+
+		ownGroup(c, l.groupWaitDelay)
+	case len(cmd.Env) > 0:
 		c.Env = append(os.Environ(), cmd.Env...)
 	}
 
 	err := c.Run()
+
+	if cmd.User != "" && c.Process != nil {
+		// What the command left running in the background goes with it. The
+		// group is gone, and this does nothing, when the command was its last
+		// member.
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
+	}
 
 	res := Result{
 		Stdout: stdout.String(),
@@ -422,6 +445,77 @@ func (l *Local) Run(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	return res, errors.Wrap(err, "could not run command: %s", cmd.Name)
+}
+
+const defaultGroupWaitDelay = 5 * time.Second
+
+// ownGroup runs c in a process group of its own, which ends with it. A
+// command run as a user is a recipe's script, and what it starts in its group
+// goes when it ends or runs out of time: it then holds neither bale nor the
+// machine. A process that leaves the group, through setsid or a shell's job
+// control, runs on, but holds bale no longer than WaitDelay.
+//
+// A kill of bale kills the command too. A program the command started then
+// runs on until it ends by itself.
+func ownGroup(c *exec.Cmd, waitDelay time.Duration) {
+	if c.SysProcAttr == nil {
+		c.SysProcAttr = &syscall.SysProcAttr{}
+	}
+
+	c.SysProcAttr.Setpgid = true
+	c.SysProcAttr.Pdeathsig = syscall.SIGKILL
+
+	c.Cancel = func() error {
+		return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	}
+	c.WaitDelay = waitDelay
+}
+
+// runAs makes c run as the command's user, with the user's groups.
+//
+// The command gets its Env alone. bale's own environment is root's, and can
+// hold the secrets of any instance, given as BALE_SECRET_*.
+func runAs(c *exec.Cmd, cmd Command) error {
+	u, err := user.Lookup(cmd.User)
+	if err != nil {
+		if _, ok := errors.AsType[user.UnknownUserError](err); ok {
+			return errors.Wrap(ErrUserNotFound, "could not run command %s as user: %s", cmd.Name, cmd.User)
+		}
+
+		return errors.Wrap(err, "could not run command %s as user: %s", cmd.Name, cmd.User)
+	}
+
+	// A nil Env would hand over bale's own.
+	c.Env = append([]string{}, cmd.Env...)
+
+	groups, err := u.GroupIds()
+	if err != nil {
+		return errors.Wrap(err, "could not look up groups of user: %s", cmd.User)
+	}
+
+	ids := append([]string{u.Uid, u.Gid}, groups...)
+	numbers := make([]uint32, 0, len(ids))
+
+	for _, id := range ids {
+		n, err := strconv.ParseUint(id, 10, 32)
+		if err != nil {
+			return errors.Wrap(err, "could not parse ids of user: %s", cmd.User)
+		}
+
+		numbers = append(numbers, uint32(n))
+	}
+
+	// bale's own user needs no switch, and one that is not root could not
+	// set its groups.
+	if int(numbers[0]) == os.Getuid() {
+		return nil
+	}
+
+	c.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: numbers[0], Gid: numbers[1], Groups: numbers[2:]},
+	}
+
+	return nil
 }
 
 // Lock takes an exclusive lock on the file name, creating it when missing, and

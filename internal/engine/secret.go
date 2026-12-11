@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
@@ -178,13 +179,23 @@ func (i *instance) newSecret(name string, form secret.Form, value string, moved 
 }
 
 // checkSecret holds a value to what a template can take and a terminal can
-// print.
+// print. A hook's trace prints a character bash cannot print, such as a line
+// separator, as an octal escape, which the redaction of hook output does not
+// look for. So a secret takes printable characters and spaces only.
 func checkSecret(value string) error {
 	if value == "" {
 		return errors.New("value is empty")
 	}
 
-	return recipe.CheckValue(value) //nolint:wrapcheck // The caller names the secret.
+	if err := recipe.CheckValue(value); err != nil {
+		return err //nolint:wrapcheck // The caller names the secret.
+	}
+
+	if i := strings.IndexFunc(value, func(r rune) bool { return !unicode.IsGraphic(r) }); i >= 0 {
+		return errors.New("value has a character that does not print, such as a line separator, at byte %d", i)
+	}
+
+	return nil
 }
 
 // secretsFile is the resource that keeps the instance's secrets. Root owns
@@ -218,4 +229,20 @@ func (e *Engine) Secrets(key state.Key) (map[string]string, error) {
 	}
 
 	return values, nil
+}
+
+// secretValues are the instance's secrets in each form a template gets them,
+// which a hook's error leaves out.
+func (i *instance) secretValues() []string {
+	values := make([]string, 0, 2*len(i.secrets))
+
+	for _, s := range i.secrets {
+		values = append(values, s.Value)
+
+		if rendered := s.Rendered(); rendered != s.Value {
+			values = append(values, rendered)
+		}
+	}
+
+	return values
 }

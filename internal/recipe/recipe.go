@@ -69,12 +69,16 @@ type Recipe struct {
 	Files   []File   `toml:"file"`
 	Service *Service `toml:"service"`
 	Health  *Health  `toml:"health"`
+	Hooks   *Hooks   `toml:"hooks"`
 
 	// Lock is the recipe's versions.lock.
 	Lock *Lock `toml:"-"`
 	// Templates holds the content of every template a file refers to, by the
 	// path the recipe gives.
 	Templates map[string]string `toml:"-"`
+	// Scripts holds the content of every hook's script, by the path the
+	// recipe gives.
+	Scripts map[string]string `toml:"-"`
 }
 
 type InputType string
@@ -226,6 +230,41 @@ type Health struct {
 	Timeout Duration `toml:"timeout"`
 }
 
+// Hooks are scripts the engine runs against the app, for what the app takes
+// through its API and not from a file, such as the first user of a web UI.
+// A hook never creates files, units or users.
+type Hooks struct {
+	// PostInstall runs once per instance, once the app first answered its
+	// health check.
+	PostInstall *Hook `toml:"post_install"`
+}
+
+// Hook is one script, which the engine runs with bash as the instance's
+// owner.
+type Hook struct {
+	// Script is the path of the script in the recipe.
+	Script string `toml:"script"`
+	// Env is all the script gets of an environment, besides the HOME, LC_ALL
+	// and PATH the engine sets. A value can hold a secret: a process's
+	// environment is for its user and root alone, where its command line is
+	// for anyone.
+	Env map[string]string `toml:"env"`
+}
+
+// Each returns the recipe's hooks by name.
+func (h *Hooks) Each() map[string]*Hook {
+	hooks := make(map[string]*Hook, 1)
+
+	if h != nil && h.PostInstall != nil {
+		hooks[HookPostInstall] = h.PostInstall
+	}
+
+	return hooks
+}
+
+// HookPostInstall is the name of the hook that runs after the first install.
+const HookPostInstall = "post_install"
+
 // Duration is a span of time, written in a recipe as a string such as "5m".
 //
 // It is a struct and not a time.Duration for the reason Perm is one: into a
@@ -335,6 +374,7 @@ func (r *Recipe) validate() error {
 		r.validateLayout,
 		r.validateService,
 		r.validateHealth,
+		r.validateHooks,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -718,6 +758,68 @@ func (r *Recipe) validateHealth() error {
 	}
 
 	return r.validateHealthPort()
+}
+
+// hookEnvSet are the variables the engine sets for every hook.
+var hookEnvSet = []string{"HOME", "LC_ALL", "PATH"}
+
+const (
+	// hookShebang starts every hook's script. The engine runs a script with
+	// bash, and shellcheck reads the line to lint it as bash.
+	hookShebang = "#!/bin/bash\n"
+	// hookDir holds the scripts of hooks, all of which CI lints.
+	hookDir = "hooks"
+)
+
+func (r *Recipe) validateHooks() error {
+	hooks := r.Hooks.Each()
+
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		hook := hooks[name]
+
+		// The hook runs once the app answers, which only a health check
+		// tells.
+		if r.Health == nil {
+			return errors.New("hook %s needs a health check, to run once the app answers", name)
+		}
+
+		if !strings.HasPrefix(path.Clean(hook.Script), hookDir+"/") {
+			return errors.New("hook %s: script %s must be in %s/", name, hook.Script, hookDir)
+		}
+
+		if !strings.HasPrefix(r.Scripts[hook.Script], hookShebang) {
+			return errors.New("hook %s: script %s must start with #!/bin/bash, since bale runs it with bash", name, hook.Script)
+		}
+
+		if err := r.validateHookEnv(name, hook); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (r *Recipe) validateHookEnv(name string, hook *Hook) error {
+	for _, env := range slices.Sorted(maps.Keys(hook.Env)) {
+		if !rxpEnvName.MatchString(env) {
+			return errors.New("invalid hook %s env name '%s': must be letters, digits and underscores", name, env)
+		}
+
+		if slices.Contains(hookEnvSet, env) {
+			return errors.New("hook %s env %s is one bale sets", name, env)
+		}
+
+		value := hook.Env[env]
+		if strings.ContainsAny(value, "\r\n") {
+			return errors.New("hook %s env %s must be one line", name, env)
+		}
+
+		if _, err := r.validateTemplate(value); err != nil {
+			return errors.Wrap(err, "hook %s env %s", name, env)
+		}
+	}
+
+	return nil
 }
 
 // validateHealthPort holds the port to what the engine can probe: a number,
