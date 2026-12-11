@@ -6,6 +6,7 @@ import (
 
 	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/spf13/cobra"
@@ -20,10 +21,10 @@ func CommandRemove(a *app) *cobra.Command {
 The app's config and data stay on the machine, so that a later install picks
 them up again. With --purge they go too.
 
-The instance leaves bale.toml first. A remove that fails before it takes
-anything away puts the entry back. One that fails partway leaves it out, and
-says how to finish: run the same bale remove again. Until then, bale apply
-removes the rest, but keeps config and data whatever --purge asked.`,
+The instance leaves bale.toml first. A remove that fails before its first
+step puts the entry back. One that fails later leaves it out, and says how to
+finish: run the same bale remove again. Until then, bale apply removes the
+rest, but keeps config and data whatever --purge asked.`,
 		Example: "  bale remove autobrr\n  bale remove autobrr --purge",
 		Args:    cobra.ExactArgs(1),
 	}
@@ -75,9 +76,9 @@ func (a *app) remove(ctx context.Context, out *printer, name string, purge bool)
 
 	// The entry goes first. A kill before the remove ends leaves an instance
 	// the file no longer lists, which the next apply removes. A remove that
-	// fails before it takes anything away puts the entry back, so no later
-	// apply takes away what the user still has. One that fails partway
-	// leaves it out, or the next apply would install again what is left.
+	// fails before its first step puts the entry back, so no later apply
+	// takes away what the user still has. One that fails later leaves it
+	// out, or the next apply would install again what is left.
 	write := f.Delete(key) || made
 	if write {
 		if err := a.desired.Write(f); err != nil {
@@ -92,7 +93,7 @@ func (a *app) remove(ctx context.Context, out *printer, name string, purge bool)
 
 		switch {
 		case !untouched:
-			return errors.Wrap(err, "%s is partly removed, and bale remove %s takes the rest", key, removeArgs(name, purge))
+			return errors.Wrap(err, "%s", unfinished(key, name, purge))
 		case write:
 			return a.restoreDesired(err, before)
 		default:
@@ -105,11 +106,13 @@ func (a *app) remove(ctx context.Context, out *printer, name string, purge bool)
 	return nil
 }
 
-// removeArgs gives the arguments of the bale remove that runs again.
-func removeArgs(name string, purge bool) string {
+// unfinished says how to finish a remove that failed after its first step.
+// An apply removes the rest too, but without --purge, and the instance is
+// gone for a bale remove after it.
+func unfinished(key state.Key, name string, purge bool) string {
 	if purge {
-		return name + " --purge"
+		return "the remove of " + key.String() + " did not finish: bale remove " + name + " --purge takes the rest, and a bale apply before it keeps the config and data"
 	}
 
-	return name
+	return "the remove of " + key.String() + " did not finish: bale remove " + name + " or the next bale apply takes the rest"
 }

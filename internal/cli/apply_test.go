@@ -195,6 +195,47 @@ func TestRemove_Desired(t *testing.T) {
 	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s", Name: "second"}}, readDesired(t, f))
 }
 
+// cancelBeforeRemove cancels the command's context as the remove starts, as
+// a Ctrl-C then does.
+type cancelBeforeRemove struct {
+	engineService
+
+	cancel func()
+}
+
+func (c cancelBeforeRemove) Remove(ctx context.Context, key state.Key, purge bool) error {
+	c.cancel()
+
+	return c.engineService.Remove(ctx, key, purge)
+}
+
+// A remove canceled before its first step puts the entry back, as the app is
+// all there.
+func TestRemove_Desired_Canceled(t *testing.T) {
+	a, f := newTestApp(t)
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+
+	e, err := a.engine()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	a.engine = func() (engineService, error) { return cancelBeforeRemove{engineService: e, cancel: cancel}, nil }
+
+	command := newRootCommand(a)
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"remove", "demo", "--purge"})
+
+	err = command.ExecuteContext(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, err.Error(), "did not finish")
+
+	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s"}}, readDesired(t, f))
+	assert.Equal(t, host.UnitActive, f.Unit(testUnit).Active)
+}
+
 // A remove that fails partway leaves the entry out, so the next apply takes
 // the rest and does not install it again.
 func TestRemove_Desired_Partway(t *testing.T) {
@@ -207,7 +248,7 @@ func TestRemove_Desired_Partway(t *testing.T) {
 	require.NoError(t, f.MkdirAll(testConfig+"/config.toml/kept", 0o755))
 
 	_, err := run(t, a, "remove", "demo", "--purge")
-	require.ErrorContains(t, err, "ze0s/demo is partly removed, and bale remove demo --purge takes the rest: ")
+	require.ErrorContains(t, err, "the remove of ze0s/demo did not finish: bale remove demo --purge takes the rest, and a bale apply before it keeps the config and data: ")
 	assert.Empty(t, readDesired(t, f))
 
 	out := mustRun(t, a, "apply")

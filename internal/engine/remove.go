@@ -9,16 +9,17 @@ import (
 )
 
 // Remove takes an instance off the machine. What the app wrote, its config
-// and its data, stays unless purge is set. A remove that fails before it
-// takes anything away comes back as an *UntouchedError.
+// and its data, stays unless purge is set. A remove that fails before its
+// first step comes back as an *UntouchedError.
 func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err error) {
-	// Set before the first step that changes the machine. Once one has, the
-	// instance is not whole, even when it fails.
+	// Set as the first step starts. A step may fail on a read before it
+	// changes anything, which counts as touched all the same: bale cannot
+	// tell that from a step that failed halfway.
 	touched := false
 
 	defer func() {
 		if err != nil && !touched {
-			err = &UntouchedError{Instance: key, Err: err}
+			err = &UntouchedError{Err: err}
 		}
 	}()
 
@@ -30,25 +31,19 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err err
 	// The kernel drops the lock with the process, so a failed unlock costs nothing.
 	defer func() { _ = unlock() }()
 
-	instance, err := e.state.FindByKey(key)
+	instance, others, err := e.removal(key)
 	if err != nil {
 		return errors.Wrap(err, "could not remove instance: %s", key)
-	}
-
-	// Which packages other instances need is read before anything goes, so
-	// a remove that cannot read it leaves the app as it was. An instance with
-	// no package reads none of them.
-	var others map[string]bool
-
-	if recordsPackage(instance.Resources) {
-		if others, err = e.otherPackages(key); err != nil {
-			return errors.Wrap(err, "could not remove instance: %s", key)
-		}
 	}
 
 	// The last resource created goes first, so the app stops before what it
 	// runs on is taken away.
 	for len(instance.Resources) > 0 {
+		// A canceled remove starts no other step.
+		if err := ctx.Err(); err != nil {
+			return errors.Wrap(err, "could not remove instance: %s", key)
+		}
+
 		last := instance.Resources[len(instance.Resources)-1]
 
 		r, err := e.load(last)
@@ -98,11 +93,33 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err err
 	return nil
 }
 
-// UntouchedError is a remove that failed before it took anything off the
-// machine, so the instance is still whole.
+// removal reads what a remove needs before its first step: the instance, and
+// the packages other instances need. Reading them first means a remove that
+// cannot read them leaves the app as it was. An instance with no package
+// reads none of them.
+func (e *Engine) removal(key state.Key) (*state.Instance, map[string]bool, error) {
+	instance, err := e.state.FindByKey(key)
+	if err != nil {
+		return nil, nil, err //nolint:wrapcheck // Remove wraps it.
+	}
+
+	if !recordsPackage(instance.Resources) {
+		return instance, nil, nil
+	}
+
+	others, err := e.otherPackages(key)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return instance, others, nil
+}
+
+// UntouchedError is a remove that failed before its first step, so it left
+// the instance as it found it. That is whole unless an earlier remove failed
+// partway.
 type UntouchedError struct {
-	Instance state.Key
-	Err      error
+	Err error
 }
 
 func (e *UntouchedError) Error() string {

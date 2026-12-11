@@ -1786,6 +1786,30 @@ func TestRemove_NotInstalled(t *testing.T) {
 	assert.True(t, untouched)
 }
 
+// A remove canceled before its first step leaves the instance as it was, and
+// says so.
+func TestRemove_Canceled(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	before := recorded(t, repo)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err = e.Remove(ctx, demoKey, true)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, untouched := errors.AsType[*UntouchedError](err)
+	assert.True(t, untouched)
+
+	assert.Equal(t, before, recorded(t, repo))
+	assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+}
+
 // State follows each step of a remove, so one that fails halfway lists what
 // is left, and the next remove takes that.
 func TestRemove_FailsHalfway(t *testing.T) {
