@@ -2,6 +2,18 @@ schema      = 1
 name        = "nginx"
 description = "Web server and reverse proxy"
 homepage    = "https://nginx.org"
+provides    = ["proxy"]
+
+# One login for the machine, in front of every app nginx serves. bale secret
+# nginx prints the password.
+[inputs.user]
+type        = "string"
+description = "User of the login in front of the apps"
+default     = "bale"
+
+[secrets.password]
+description = "Password of the login in front of the apps"
+form        = "bcrypt"
 
 # nginx comes from the distro's repos, which keep it patched, and apt upgrades
 # it with the rest of the machine. There is one nginx on a machine, and it
@@ -14,7 +26,13 @@ name = "nginx"
 
 # nginx is up when its unit runs: the unit checks the config before it starts,
 # and a start that fails says so. There is no health check, since what nginx
-# answers on any port is up to the sites its admin gave it. One that turned the
-# default site off, or sends port 80 on to https, has an nginx that works.
+# answers on any port is up to the sites its admin gave it. One that sends
+# port 80 on to https has an nginx that works.
 [service]
 unit = "nginx.service"
+
+# bale's server takes the requests on port 80 that no other site names, in
+# place of the package's default site, and serves each app that has a route
+# under /<instance>/.
+[proxy]
+type = "nginx"

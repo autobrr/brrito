@@ -2,7 +2,8 @@
 # file again, so it is yours and autobrr's from here.
 #
 # Host and port are not in here. bale sets them on the service, and they win
-# over this file. To change one:
+# over this file. So does the base URL for as long as nginx serves this
+# instance: bale sets it to where the route is. To change the host or the port:
 #
 #   bale install autobrr --owner {{owner}} --name {{instance}} --set port=7475
 #

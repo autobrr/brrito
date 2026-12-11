@@ -19,13 +19,25 @@ const (
 	nginxState = "/var/lib/bale/instances/@machine/nginx/state.json"
 )
 
+// nginxConnect opens descriptor 3 to nginx on port 80, in bash.
+//
+// A reload returns before nginx has read its config. The install of nginx
+// reloads it once with the package's site off and bale's server not yet
+// read, so port 80 can be closed for a moment after bale is done, and the
+// connect waits for it.
+const nginxConnect = `
+for try in $(seq 50); do
+  if exec 3<>/dev/tcp/127.0.0.1/80; then break; fi 2>/dev/null
+  sleep 0.1
+done
+`
+
 // nginxGet asks nginx on port 80 for path and returns the status code and
 // the Server header. bash speaks the HTTP, so the image needs no curl.
 func nginxGet(t *testing.T, instance *incus.Instance, path string) (int, string) {
 	t.Helper()
 
-	out := sh(t, instance, `
-exec 3<>/dev/tcp/127.0.0.1/80
+	out := sh(t, instance, nginxConnect+`
 printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n' '`+path+`' >&3
 tr -d '\r' <&3
 `)
@@ -85,7 +97,9 @@ func TestNginx(t *testing.T) {
 	before := sh(t, instance, places)
 
 	step(t, "dry_run", func(t *testing.T) {
-		assert.Equal(t, "create package nginx\ncreate unit nginx.service\n", bale(t, instance, "install", "nginx", "--dry-run"))
+		dry := bale(t, instance, "install", "nginx", "--dry-run")
+		assert.Contains(t, dry, "create package nginx\n")
+		assert.Contains(t, dry, "create unit nginx.service\n")
 		assert.Equal(t, map[string]string{"nginx": "missing"}, aptMarks(t, instance, packages))
 	})
 
@@ -124,8 +138,10 @@ func TestNginx(t *testing.T) {
 		assert.Empty(t, sh(t, instance, "ls /etc/systemd/system | grep '^bale-' || true"))
 		assert.Equal(t, "manual", aptMarks(t, instance, packages)["nginx"])
 
+		// bale's server answers in place of the package's default site,
+		// and has no route to serve yet.
 		code, server := nginxGet(t, instance, "/")
-		assert.Equal(t, 200, code)
+		assert.Equal(t, 404, code)
 		assert.Contains(t, server, "nginx")
 
 		// Its state sits beside the owners', under a name no user can have.
@@ -177,15 +193,15 @@ func TestNginx(t *testing.T) {
 	})
 
 	step(t, "own_sites", func(t *testing.T) {
-		// An admin who turns the default site off has an nginx that answers
-		// nothing on port 80, and bale has no quarrel with it.
-		sh(t, instance, "rm /etc/nginx/sites-enabled/default && systemctl reload "+nginxUnit)
+		// A site the admin adds is theirs. nginx serves it next to bale's
+		// server, and bale has no quarrel with it.
+		sh(t, instance, `printf 'server { listen 8088; location / { return 204; } }\n' >/etc/nginx/conf.d/own.conf && systemctl reload `+nginxUnit)
 
 		assert.Contains(t, bale(t, instance, "install", "nginx"), "nginx is up to date")
 		assert.Equal(t, "nginx: ok\n", bale(t, instance, "doctor"))
 		assertRuns(t, instance)
 
-		sh(t, instance, "ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default && systemctl reload "+nginxUnit)
+		sh(t, instance, "rm /etc/nginx/conf.d/own.conf && systemctl reload "+nginxUnit)
 	})
 
 	step(t, "remove", func(t *testing.T) {
@@ -203,6 +219,10 @@ func TestNginx(t *testing.T) {
 		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
 		assert.NotContains(t, sh(t, instance, "cat "+desiredPath), "nginx")
 		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/instances"))
+
+		// The package's default site is back on, and its config loads.
+		assert.Equal(t, "/etc/nginx/sites-available/default", sh(t, instance, "readlink /etc/nginx/sites-enabled/default"))
+		sh(t, instance, "test ! -e /etc/nginx/conf.d/bale.conf && nginx -t")
 
 		assertNoStrays(t, strings.Split(before, "\n"), strings.Split(sh(t, instance, places), "\n"))
 	})
