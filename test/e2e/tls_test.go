@@ -99,8 +99,9 @@ func tlsCode(t *testing.T, instance *incus.Instance, args string) string {
 
 // httpsGet asks nginx on port 443 for path under the domain, as routeGet
 // asks port 80, and returns the status code and the body. It trusts the
-// authority's root alone, and the code is 0 when the connection or the
-// certificate fails. A password from bale is letters and digits.
+// authority's root on top of the system's, since curl built on OpenSSL
+// keeps its CA path beside --cacert, and the code is 0 when the connection
+// or the certificate fails. A password from bale is letters and digits.
 func httpsGet(t *testing.T, instance *incus.Instance, path, user, password string) (int, string) {
 	t.Helper()
 

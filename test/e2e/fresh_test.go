@@ -138,10 +138,11 @@ func TestFreshMachine(t *testing.T) {
 		assertBehindLogin(t, instance, httpsGet, password, apps...)
 
 		// Port 80 serves no app, with the login or without: it sends
-		// every request on to https.
+		// every request on to the same path over https.
 		for _, name := range apps {
-			code, _ := routeGet(t, instance, "/"+name+routePages[name], "bale", password)
-			assert.Equal(t, 301, code, "%s on port 80", name)
+			page := "/" + name + routePages[name]
+			out := sh(t, instance, "curl --silent --output /dev/null --user 'bale:"+password+"' --write-out '%{http_code} %{redirect_url}' 'http://127.0.0.1"+page+"'; true")
+			assert.Equal(t, "301 https://"+tlsDomain+page, out, "%s on port 80", name)
 		}
 
 		// Nothing but the routes is served under the name.

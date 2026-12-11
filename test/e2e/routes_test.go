@@ -58,6 +58,8 @@ func routeSettled(t *testing.T, instance *incus.Instance, ask routeAsk, path str
 // assertBehindLogin checks that each app is up and answers under its route,
 // to the login of nginx alone.
 func assertBehindLogin(t *testing.T, instance *incus.Instance, ask routeAsk, password string, names ...string) {
+	t.Helper()
+
 	for _, name := range names {
 		page := "/" + name + routePages[name]
 
@@ -77,6 +79,8 @@ func assertBehindLogin(t *testing.T, instance *incus.Instance, ask routeAsk, pas
 // assertBaseURLs checks what each app is told of the path it is served
 // under, and that its pages work there.
 func assertBaseURLs(t *testing.T, instance *incus.Instance, ask routeAsk, password string) {
+	t.Helper()
+
 	// Sonarr, Radarr and Prowlarr answer under their URL base on their
 	// own port too, where bale asks after their health.
 	for _, app := range routeArrs {
@@ -106,6 +110,8 @@ func assertBaseURLs(t *testing.T, instance *incus.Instance, ask routeAsk, passwo
 // assertAPIKeys checks that the API of Sonarr, Radarr and Prowlarr takes
 // its key with no login of nginx, and that nothing else of them does.
 func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, password string) {
+	t.Helper()
+
 	for _, app := range routeArrs {
 		key := apiKey(t, instance, app.name)
 		statusPath := "/" + app.name + "/api/" + app.api + "/system/status"
