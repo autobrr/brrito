@@ -66,11 +66,30 @@ autobrr and qui have no user until the first visit to their web UI, and whoever 
 
 Some apps need packages from the distro's repos, such as a library. bale installs the missing ones with apt and never removes a package. Once no app needs a package bale installed, bale marks it as installed automatically, and `apt autoremove` takes it when nothing else depends on it. A package someone installed by hand before bale stays as it was.
 
-nginx is itself a package from the distro's repos. bale installs it once for the machine, under the unit the package ships, so it has no owner, takes no `--name` or `--version`, and apt upgrades it with the rest of the machine. bale takes nginx as up when its unit runs, and asks it for no page, since what it serves is yours to set. A remove stops nginx and keeps it off at boot, leaves its config under `/etc/nginx`, with `--purge` too, and hands the package to `apt autoremove` unless it was installed before bale.
+nginx is itself a package from the distro's repos. bale installs it once for the machine, under the unit the package ships, so it has no owner, takes no `--name` or `--version`, and apt upgrades it with the rest of the machine. bale takes nginx as up when its unit runs.
 
 ```sh
 sudo bale install nginx
 ```
+
+Once nginx is installed, an app whose recipe has a route is served on port 80 under `/<instance>/`, such as `http://your-host/autobrr/`. Of the apps bale installs, autobrr has one so far. An app installed after nginx gets its route with the install. One that was there before gets it from `sudo bale apply`, which also tells the app its new base URL and restarts it. The app keeps listening on its own port, but its web UI is at the route from then on: an app that is told a base URL writes its links under it.
+
+One login sits in front of every route, as HTTP basic auth. Its user is `bale` unless `--set user=` names another, and `sudo bale secret nginx` prints its password, which bale makes at the install and nginx keeps as a bcrypt hash. An app keeps its own login behind it. `--set basic_auth=false` on an app's install takes the login off that app's route.
+
+> [!WARNING]
+> bale serves the routes over plain HTTP for now, so the login and everything behind it cross the network unencrypted. Until bale sets up TLS, reach port 80 through an SSH tunnel or a VPN, or put your own TLS in front.
+
+```sh
+sudo bale install nginx --set user=me
+sudo bale install autobrr --owner me
+sudo bale secret nginx
+```
+
+bale writes its part of nginx's config to `/etc/nginx/conf.d/bale.conf` and `/etc/nginx/bale/`, and turns off the package's default site, since its own server takes the requests on port 80 that no other site names. A site of your own in `sites-enabled` or `conf.d` is served next to it. Every change is tested with `nginx -t` before nginx reloads, and a change nginx refuses is taken back, so a mistake in a file of yours stops bale and never nginx. A remove is the exception: it goes through with a config nginx refuses, and nginx reads the result once the config loads again.
+
+An nginx that an earlier bale installed gets all of this at the next `sudo bale apply`, which turns off the package's default site with the rest. If that site is what you serve on port 80, move it to a site of your own first.
+
+A remove of nginx takes bale's server and login away, turns the default site back on, stops nginx and keeps it off at boot. It leaves the package to `apt autoremove` unless it was installed before bale, and leaves the rest of `/etc/nginx` alone, with `--purge` too. Before any of that it takes the routes away and tells each app that it is back on its own port, which restarts the app. An app that does not come up again keeps its route and stops the remove, so repair or remove that app first. Dropping nginx from `bale.toml` and running `sudo bale apply` does the same.
 
 An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
 

@@ -798,6 +798,10 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 					e.recipes = shipped
 					e.arch = arch
 
+					// Debian and Ubuntu have the user from the start, for
+					// whichever web server comes.
+					f.AddUser(host.User{Name: "www-data", UID: 33, GID: 33, Home: "/var/www"})
+
 					id, version, _ := strings.Cut(release, "-")
 					require.NoError(t, f.WriteFile(osRelease, []byte("ID="+id+"\nVERSION_ID=\""+version+"\"\n"), 0o644))
 

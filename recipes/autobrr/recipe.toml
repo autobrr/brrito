@@ -36,10 +36,25 @@ exec = "{{bin}}/autobrr --config={{config_dir}}"
 # autobrr takes these over what config.toml says. The config is seeded, so
 # bale never writes it again, and a change to an input reaches an installed
 # instance through here.
+#
+# Behind nginx autobrr writes its links under the base URL, which it wants
+# with a slash at each end, and still answers at the root, so nginx strips
+# the base URL from each request. Without nginx the variable is empty and
+# left out, and the base URL is what config.toml says.
 [service.env]
-AUTOBRR__HOST = "{{inputs.host}}"
-AUTOBRR__PORT = "{{inputs.port}}"
+AUTOBRR__HOST     = "{{inputs.host}}"
+AUTOBRR__PORT     = "{{inputs.port}}"
+AUTOBRR__BASE_URL = "{{route_path}}"
 
 [health]
 http = "/api/healthz/liveness"
 port = "{{inputs.port}}"
+
+# autobrr has its own login, and its API takes a key. Both sit behind the
+# login of nginx, which an instance turns off with basic_auth=false.
+#
+# autobrr can also answer under its base URL, with baseUrlModeLegacy off. It
+# then fails to start on the base URL /, which it has without nginx.
+[route]
+port  = "{{inputs.port}}"
+strip = true

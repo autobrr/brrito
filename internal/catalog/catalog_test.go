@@ -61,6 +61,8 @@ func TestCatalog_Autobrr(t *testing.T) {
 		recipe.VarConfigDir: "/home/ze0s/.config/autobrr",
 		recipe.VarOwner:     "ze0s",
 		recipe.VarInstance:  "autobrr2",
+		recipe.VarBaseURL:   "/autobrr2",
+		recipe.VarRoutePath: "/autobrr2/",
 		"inputs.host":       "0.0.0.0",
 		"inputs.port":       "7475",
 	}
@@ -79,7 +81,27 @@ func TestCatalog_Autobrr(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	assert.Equal(t, map[string]string{"AUTOBRR__HOST": "0.0.0.0", "AUTOBRR__PORT": "7475"}, env)
+	// So does the base URL, which changes when nginx comes or goes. autobrr
+	// writes its links under it and answers at the root, so nginx strips it.
+	assert.Equal(t, map[string]string{
+		"AUTOBRR__HOST":     "0.0.0.0",
+		"AUTOBRR__PORT":     "7475",
+		"AUTOBRR__BASE_URL": "/autobrr2/",
+	}, env)
+
+	// Without nginx it is empty, which the engine leaves out of the
+	// service: the base URL is then config.toml's, as it was before routes.
+	values[recipe.VarBaseURL] = ""
+	values[recipe.VarRoutePath] = ""
+
+	base, err := recipe.Render(r.Service.Env["AUTOBRR__BASE_URL"], values)
+	require.NoError(t, err)
+	assert.Empty(t, base)
+
+	assert.Equal(t, &recipe.Route{Port: "{{inputs.port}}", Strip: true}, r.Route)
+	assert.Equal(t, "/api/healthz/liveness", r.Health.HTTP)
+	assert.Equal(t, []string{recipe.CapabilityProxy}, r.Needs())
+	assert.Empty(t, r.Requires, "autobrr runs without nginx")
 
 	require.Len(t, r.Files, 1)
 	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
@@ -88,7 +110,7 @@ func TestCatalog_Autobrr(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, config, "bale install autobrr --owner ze0s --name autobrr2 --set port=7475\n")
 
-	assert.NotRegexp(t, `(?m)^\s*(host|port)\s*=`, config)
+	assert.NotRegexp(t, `(?mi)^\s*(host|port|baseUrl\w*)\s*=`, config)
 }
 
 func TestCatalog_FindByName_NotFound(t *testing.T) {
@@ -473,6 +495,16 @@ func TestCatalog_Nginx(t *testing.T) {
 	// What nginx answers is up to its admin's sites, so its unit alone says
 	// whether it is up.
 	assert.Nil(t, r.Health)
+
+	// It is the proxy of the machine, with one login in front of the apps:
+	// a user that can be set, and a password nginx gets as a bcrypt hash.
+	assert.Equal(t, []string{recipe.CapabilityProxy}, r.Provides)
+	assert.Equal(t, &recipe.Proxy{Type: recipe.ProxyNginx}, r.Proxy)
+
+	user, ok := r.Inputs[recipe.ProxyUserInput].DefaultString()
+	assert.True(t, ok)
+	assert.Equal(t, "bale", user)
+	assert.Equal(t, secret.FormBcrypt, r.Secrets[recipe.ProxyPasswordSecret].Form)
 }
 
 func TestCatalog_Prowlarr(t *testing.T) {
