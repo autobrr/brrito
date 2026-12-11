@@ -110,13 +110,74 @@ func (f *Fake) unit(name string) *fakeUnit {
 }
 
 // unitFile returns the content of a unit's file, and false when it has none.
+// A file the admin put in fakeUnitDir wins over the one a package ships, as
+// /etc does over /usr/lib.
 func (f *Fake) unitFile(name string) ([]byte, bool) {
 	at, err := f.existing(path.Join(fakeUnitDir, name), true)
-	if err != nil || at.node.isDir() {
-		return nil, false
+	if err == nil && !at.node.isDir() {
+		return at.node.data, true
 	}
 
-	return at.node.data, true
+	if unit, ok := f.shipped[name]; ok && f.packages[unit.pkg] != nil {
+		return []byte("# Shipped by the package " + unit.pkg + ".\n"), true
+	}
+
+	return nil, false
+}
+
+// shippedUnit is a unit that comes with a package.
+type shippedUnit struct {
+	pkg     string
+	started bool
+}
+
+// ShipUnit makes a package ship a unit. While the package is installed the
+// unit has a file, outside fakeUnitDir, where no file of the fake's shows
+// it. An install of the package has the unit start at boot, as the scripts
+// of a Debian package do. started says whether they start it as well, which
+// a machine's policy-rc.d can forbid, and does in a container image.
+func (f *Fake) ShipUnit(pkg, unit string, started bool) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.shipped[unit] = shippedUnit{pkg: pkg, started: started}
+}
+
+// installUnits does what the scripts of a package do with its units once it
+// is installed.
+func (f *Fake) installUnits(pkg string) {
+	for _, name := range slices.Sorted(maps.Keys(f.shipped)) {
+		unit := f.shipped[name]
+		if unit.pkg != pkg {
+			continue
+		}
+
+		f.unit(name).enabled = true
+
+		// A start that fails does not fail the install, as with nginx's
+		// package when port 80 is taken. The install of a real package can
+		// fail on its start too, as nginx's does on a config it refuses,
+		// and the Fake has no such case.
+		if unit.started {
+			_ = f.start(name, "could not start unit: %s")
+		}
+	}
+}
+
+// removeUnits stops the units of a package that is removed. Their files go
+// with the package, and the links that start them at boot stay until a
+// purge.
+func (f *Fake) removeUnits(pkg string) {
+	for name, unit := range f.shipped {
+		u := f.units[name]
+		if unit.pkg != pkg || u == nil {
+			continue
+		}
+
+		u.active = UnitInactive
+		u.invocation = ""
+		u.loaded = nil
+	}
 }
 
 // load returns the unit with a definition, reading its file when systemd

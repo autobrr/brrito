@@ -35,6 +35,8 @@ type Fake struct {
 	locks map[*node]struct{}
 	users map[string]User
 	units map[string]*fakeUnit
+	// shipped holds the units that packages ship, by the unit's name.
+	shipped map[string]shippedUnit
 	// runs counts the runs of every unit, and names each new one.
 	runs     int
 	ports    map[int]struct{}
@@ -92,6 +94,7 @@ func NewFake() *Fake {
 		units: make(map[string]*fakeUnit),
 		ports: make(map[int]struct{}),
 
+		shipped:  make(map[string]shippedUnit),
 		packages: make(map[string]*fakePackage),
 		mirror:   make(map[string][]string),
 	}
