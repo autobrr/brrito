@@ -9,6 +9,7 @@ import (
 
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -112,7 +113,7 @@ func TestInstall_Hook(t *testing.T) {
 	assert.Equal(t, []host.Command{{
 		Name: "/bin/bash",
 		Args: []string{"-c", hookScript, "post_install"},
-		Env:  []string{"HOME=" + testHome, "PATH=/usr/local/bin:/usr/bin:/bin", "PASSWORD=" + password, "PORT=8080", "USERNAME=ze0s"},
+		Env:  []string{"HOME=" + testHome, "LC_ALL=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin", "PASSWORD=" + password, "PORT=8080", "USERNAME=ze0s"},
 		Dir:  testHome,
 		User: "ze0s",
 	}}, hookRuns(f))
@@ -175,6 +176,60 @@ func TestInstall_Hook_Fails(t *testing.T) {
 	_, err = e.Install(t.Context(), keeperRequest)
 	require.NoError(t, err)
 	assert.Len(t, hookRuns(f), 2)
+}
+
+// A hook that fails on an instance that was there before leaves the rest of
+// the apply in place, since the app may have moved its data on to the new
+// version. The hook runs again at the next install.
+func TestInstall_Hook_FailsOnUpgrade(t *testing.T) {
+	e, f, repo := newHookedEngine(t, unhookedRecipe)
+
+	_, err := e.Install(t.Context(), Request{Recipe: "keeper", Owner: "ze0s", Version: "1.0.0"})
+	require.NoError(t, err)
+
+	e.recipes = hookedCatalog(t, hookedRecipe)
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		if cmd.Name == "/bin/bash" {
+			return host.Result{Stderr: "curl: (7) Failed to connect\n", ExitCode: 7}, nil
+		}
+
+		return host.Result{}, nil
+	})
+
+	events := listen(e)
+	upgrade := Request{Recipe: "keeper", Owner: "ze0s", Version: "2.0.0"}
+
+	_, err = e.Install(t.Context(), upgrade)
+	require.EqualError(t, err, "applied instance ze0s/keeper, whose hook runs again at the next install or repair: hook post_install exited 7: curl: (7) Failed to connect")
+
+	var hookErr *HookError
+	require.ErrorAs(t, err, &hookErr)
+	assert.Equal(t, keeperKey, hookErr.Instance)
+
+	for _, line := range *events {
+		assert.NotContains(t, line, "rollback", "%v", *events)
+	}
+
+	instance, err := repo.FindByKey(keeperKey)
+	require.NoError(t, err)
+	assert.Equal(t, "2.0.0", instance.Version)
+	assert.NotContains(t, recordedOf(t, repo, keeperKey), "hook post_install")
+	assert.Equal(t, host.UnitActive, f.Unit(keeperUnit).Active)
+
+	_, err = f.Stat(e.journalPath(keeperKey))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	plan, err := e.Doctor(t.Context(), keeperKey)
+	require.NoError(t, err)
+	assert.Contains(t, summary(plan), "run hook post_install")
+
+	f.OnRun(nil)
+
+	_, err = e.Install(t.Context(), upgrade)
+	require.NoError(t, err)
+	assert.Len(t, hookRuns(f), 2)
+	assert.Contains(t, recordedOf(t, repo, keeperKey), "hook post_install")
 }
 
 // An instance whose recipe gains a hook runs it at its next apply, without a
@@ -281,6 +336,31 @@ func TestInstall_Hook_FailsWithSecrets(t *testing.T) {
 
 	require.NotEmpty(t, password)
 	assert.NotContains(t, msg, password)
+}
+
+// The form of a secret that templates get, here a hash, stays out of the
+// error too.
+func TestInstall_Hook_FailsWithHashedSecret(t *testing.T) {
+	hashedRecipe := strings.Replace(hookedRecipe,
+		"description = \"Password of the web UI\"\n",
+		"description = \"Password of the web UI\"\nform        = \"qbittorrent-pbkdf2\"\n", 1)
+	e, f, _ := newHookedEngine(t, hashedRecipe)
+
+	var password secret.Secret
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		if cmd.Name != "/bin/bash" {
+			return host.Result{}, nil
+		}
+
+		password = readSecrets(t, f)["password"]
+
+		return host.Result{Stderr: "+ printf %s " + password.Rendered() + "\n", ExitCode: 1}, nil
+	})
+
+	_, err := e.Install(t.Context(), keeperRequest)
+	require.EqualError(t, err, "could not apply instance: ze0s/keeper: hook post_install exited 1: + printf %s [secret]")
+	assert.NotEqual(t, password.Value, password.Rendered())
 }
 
 func TestRemove_Hook(t *testing.T) {

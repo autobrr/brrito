@@ -244,9 +244,10 @@ type Hooks struct {
 type Hook struct {
 	// Script is the path of the script in the recipe.
 	Script string `toml:"script"`
-	// Env is all the script gets of an environment, besides the PATH and HOME
-	// the engine sets. A value can hold a secret: a process's environment is
-	// for its user and root alone, where its command line is for anyone.
+	// Env is all the script gets of an environment, besides the HOME, LC_ALL
+	// and PATH the engine sets. A value can hold a secret: a process's
+	// environment is for its user and root alone, where its command line is
+	// for anyone.
 	Env map[string]string `toml:"env"`
 }
 
@@ -760,7 +761,7 @@ func (r *Recipe) validateHealth() error {
 }
 
 // hookEnvSet are the variables the engine sets for every hook.
-var hookEnvSet = []string{"HOME", "PATH"}
+var hookEnvSet = []string{"HOME", "LC_ALL", "PATH"}
 
 const (
 	// hookShebang starts every hook's script. The engine runs a script with

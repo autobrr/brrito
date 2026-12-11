@@ -40,7 +40,8 @@ type runner interface {
 // the request changes and puts back what drifted.
 //
 // One apply runs on a machine at a time. An apply that fails puts back all
-// it changed.
+// it changed, but for a hook that fails on an instance that was there before
+// it: see HookError.
 func (e *Engine) Install(ctx context.Context, req Request) (*Plan, error) {
 	unlock, err := e.state.Lock()
 	if err != nil {
@@ -141,6 +142,10 @@ func (e *Engine) apply(ctx context.Context, plan *Plan) error {
 		return j.close()
 	}
 
+	if _, ok := errors.AsType[*HookError](err); ok {
+		return errors.Join(err, j.close())
+	}
+
 	e.listener(Event{Type: EventRollback, Instance: key, Err: err})
 
 	// A canceled apply still has to put back what it changed.
@@ -188,14 +193,10 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 		return err
 	}
 
-	for _, step := range plan.Steps {
-		if !isHook(step) {
-			continue
-		}
-
-		if err := e.hook(ctx, step, &instance); err != nil {
-			return err
-		}
+	// A *HookError still records the instance as the apply left it.
+	failed := e.runHooks(ctx, plan, &instance)
+	if _, ok := errors.AsType[*HookError](failed); failed != nil && !ok {
+		return failed
 	}
 
 	// A remove takes resources in reverse, so they are kept in the order
@@ -203,12 +204,62 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 	instance.Resources = ordered(plan, instance.Resources)
 
 	if err := e.state.Store(&instance); err != nil {
-		return errors.Wrap(err, "could not record instance: %s", key)
+		return errors.Join(failed, errors.Wrap(err, "could not record instance: %s", key))
 	}
 
 	plan.Instance = instance
 
-	return nil
+	return failed
+}
+
+// HookError is a hook that failed on an instance that state held before the
+// apply. The rest of the apply stands, and the hook runs again at the next
+// install or repair.
+//
+// The app answered on what the apply changed before the hook ran. An upgrade
+// may then have moved its data on, as the *arr apps do with their database,
+// and a rollback would put back a version that does not know that data. A
+// rollback of a new instance takes the app away instead, so a hook that fails
+// there fails the install.
+type HookError struct {
+	Instance state.Key
+	Err      error
+}
+
+func (e *HookError) Error() string {
+	return "applied instance " + e.Instance.String() + ", whose hook runs again at the next install or repair: " + e.Err.Error()
+}
+
+func (e *HookError) Unwrap() error {
+	return e.Err
+}
+
+// runHooks runs the hooks of a plan in order. The first that fails on an
+// instance that was there before stops the rest, which state goes on
+// recording as they were, and comes back as a *HookError. Any other error
+// fails the apply.
+func (e *Engine) runHooks(ctx context.Context, plan *Plan, instance *state.Instance) error {
+	var failed error
+
+	for _, step := range plan.Steps {
+		if !isHook(step) || (failed != nil && step.Action != ActionNone) {
+			continue
+		}
+
+		ran, err := e.hook(ctx, step, instance)
+
+		switch {
+		case err == nil:
+		case ran:
+			return err
+		case plan.recorded != nil:
+			failed = &HookError{Instance: instance.Key, Err: err}
+		default:
+			return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+		}
+	}
+
+	return failed
 }
 
 func (e *Engine) step(ctx context.Context, step Step, instance *state.Instance, j *journal) error {
@@ -254,34 +305,35 @@ func isHook(step Step) bool {
 	return step.Kind == resource.KindHook && step.Action != ActionDelete
 }
 
-// hook runs the hook of a step, and records it once it ran.
+// hook runs the hook of a step, and records it once it ran. It says whether
+// the script ran, so an error with false is the script's own, unwrapped.
 //
 // A hook has nothing to undo, so the journal leaves it out. State records it
 // after the script and not before, as put does with a resource: a kill in
 // between then runs the hook again, and never leaves one that did not run on
 // record as run.
-func (e *Engine) hook(ctx context.Context, step Step, instance *state.Instance) error {
+func (e *Engine) hook(ctx context.Context, step Step, instance *state.Instance) (bool, error) {
 	key := instance.Key
 
 	recorded := state.Resource{Kind: step.Kind, ID: step.ID, Attrs: jsontext.Value("{}")}
 
 	if step.Action == ActionNone {
-		return e.record(instance, recorded)
+		return true, e.record(instance, recorded)
 	}
 
 	e.listener(Event{Type: EventStep, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
 
 	if err := step.resource.Apply(ctx); err != nil {
-		return errors.Wrap(err, "could not apply instance: %s", key)
+		return false, err //nolint:wrapcheck // runHooks wraps it, as a failed apply or a *HookError.
 	}
 
 	if err := e.record(instance, recorded); err != nil {
-		return err
+		return true, err
 	}
 
 	e.listener(Event{Type: EventStepDone, Instance: key, Action: step.Action, Kind: step.Kind, ID: step.ID})
 
-	return nil
+	return true, nil
 }
 
 // put creates or updates the resource of a step.

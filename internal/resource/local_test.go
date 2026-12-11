@@ -2,6 +2,7 @@ package resource
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -100,4 +101,25 @@ func TestLocal_Links(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, testContent, string(data))
 	})
+}
+
+// A script that traces itself prints a secret quoted, and one bash cannot
+// print in the locale as octal escapes. Neither reaches the hook's error.
+func TestLocal_Hook_TracedSecrets(t *testing.T) {
+	current, err := user.Current()
+	require.NoError(t, err)
+
+	secrets := []string{"it's-a-secret-pw", "pässwörd-sekret"}
+	script := "#!/bin/bash\nset -x\n: \"X-Pw: $ONE\"\n: \"X-Pw: $TWO\"\nexit 1\n"
+
+	h := NewHook(host.NewLocal(), "post_install", HookScript{
+		Script:  script,
+		User:    host.User{Name: current.Username, Home: t.TempDir()},
+		Env:     []string{"ONE=" + secrets[0], "TWO=" + secrets[1]},
+		Timeout: time.Minute,
+		Secrets: secrets,
+	}, false)
+
+	err = h.Apply(t.Context())
+	require.EqualError(t, err, "hook post_install exited 1: + : 'X-Pw: [secret]'\n+ : 'X-Pw: [secret]'\n+ exit 1")
 }

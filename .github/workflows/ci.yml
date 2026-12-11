@@ -35,12 +35,16 @@ jobs:
       - name: go test
         run: go test -race -count=1 ./...
       # A switch to another user needs root, which the run above lacks. The
-      # test binary is built as the runner and run as root on its own.
+      # test binary is built as the runner and run as root on its own, and
+      # switches to a user made here with a group besides its own.
       - name: go test as root
         run: |
+          sudo useradd --groups users bale-test
           go test -c -o host.test ./internal/host
-          sudo ./host.test -test.run '^TestLocal_Run_OtherUser$' -test.v -test.count=1 | tee root.out
-          grep --quiet -- '--- PASS: TestLocal_Run_OtherUser' root.out
+          sudo env BALE_TEST_USER=bale-test ./host.test -test.run '^TestLocal_Run_(OtherUser|UserDeadline|UserLeftovers|DiesWithBale)$' -test.v -test.count=1 | tee root.out
+          for test in OtherUser UserDeadline UserLeftovers DiesWithBale; do
+            grep --quiet -- "--- PASS: TestLocal_Run_$test " root.out
+          done
 
   golangci-lint:
     name: golangci-lint

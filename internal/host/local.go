@@ -450,8 +450,10 @@ func (l *Local) Run(ctx context.Context, cmd Command) (Result, error) {
 const defaultGroupWaitDelay = 5 * time.Second
 
 // ownGroup runs c in a process group of its own, which ends with it. A
-// command run as a user is a recipe's script, and whatever it starts goes when
-// it ends or runs out of time: it then holds neither bale nor the machine.
+// command run as a user is a recipe's script, and what it starts in its group
+// goes when it ends or runs out of time: it then holds neither bale nor the
+// machine. A process that leaves the group, through setsid or a shell's job
+// control, runs on, but holds bale no longer than WaitDelay.
 //
 // A kill of bale kills the command too. A program the command started then
 // runs on until it ends by itself.

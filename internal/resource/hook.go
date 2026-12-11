@@ -14,9 +14,22 @@ import (
 
 const KindHook = "hook"
 
-// hookPath is the PATH a hook gets. The rest of its environment is what the
-// recipe declares.
-const hookPath = "/usr/local/bin:/usr/bin:/bin"
+const (
+	// hookPath is the PATH a hook gets. The rest of its environment is its
+	// HOME, its locale and what the recipe declares.
+	hookPath = "/usr/local/bin:/usr/bin:/bin"
+	// hookLocale prints a non-ASCII secret in a script's trace as it is, and
+	// so as output finds it. In the C locale bash quotes it as $'\303\244'.
+	hookLocale = "C.UTF-8"
+)
+
+var (
+	// shellQuoted is a value as bash's trace quotes it within single quotes.
+	shellQuoted = strings.NewReplacer("'", `'\''`)
+	// jsonQuoted is a value as JSON quotes it, which jq prints. A secret
+	// holds no control character for it to escape.
+	jsonQuoted = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+)
 
 type commander interface {
 	Run(ctx context.Context, cmd host.Command) (host.Result, error)
@@ -46,8 +59,8 @@ type Hook struct {
 
 // HookScript is what a hook runs.
 type HookScript struct {
-	// Script runs with bash as User, with Env as KEY=value besides the PATH
-	// and HOME it gets, for at most Timeout.
+	// Script runs with bash as User, with Env as KEY=value besides the HOME,
+	// LC_ALL and PATH it gets, for at most Timeout.
 	Script  string
 	User    host.User
 	Env     []string
@@ -105,7 +118,7 @@ func (h *Hook) Apply(ctx context.Context) error {
 	run, cancel := context.WithTimeout(ctx, h.Timeout)
 	defer cancel()
 
-	env := append([]string{"HOME=" + h.User.Home, "PATH=" + hookPath}, h.Env...)
+	env := append([]string{"HOME=" + h.User.Home, "LC_ALL=" + hookLocale, "PATH=" + hookPath}, h.Env...)
 
 	// The script goes on the command line, which anyone on the machine can
 	// read. It is the recipe's, and the secrets are in the environment.
@@ -138,18 +151,27 @@ func (h *Hook) Apply(ctx context.Context) error {
 }
 
 // output is what of a failed script's stderr goes into its error: the end of
-// it, with every secret taken out. The longest secret goes first, so one
-// that holds another is taken out whole.
+// it, with every secret taken out as it is, as bash's trace quotes it and as
+// JSON does. The longest goes first, so one that holds another is taken out
+// whole.
+//
+// What a script makes of a secret stays, such as the base64 of the login that
+// curl -v prints in a basic auth header. A script prints neither.
 func (h *Hook) output(stderr string) string {
-	secrets := slices.Clone(h.Secrets)
+	secrets := make([]string, 0, 3*len(h.Secrets))
+
+	for _, secret := range h.Secrets {
+		if secret != "" {
+			secrets = append(secrets, secret, shellQuoted.Replace(secret), jsonQuoted.Replace(secret))
+		}
+	}
+
 	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 
 	out := strings.TrimSpace(stderr)
 
 	for _, secret := range secrets {
-		if secret != "" {
-			out = strings.ReplaceAll(out, secret, "[secret]")
-		}
+		out = strings.ReplaceAll(out, secret, "[secret]")
 	}
 
 	if len(out) > maxHookOutput {

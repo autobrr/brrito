@@ -44,7 +44,7 @@ func TestHook_Apply(t *testing.T) {
 	assert.Equal(t, []host.Command{{
 		Name: "/bin/bash",
 		Args: []string{"-c", testHookScript, "post_install"},
-		Env:  []string{"HOME=/home/ze0s", "PATH=/usr/local/bin:/usr/bin:/bin", "PORT=7878", "PASSWORD=hunter2"},
+		Env:  []string{"HOME=/home/ze0s", "LC_ALL=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin", "PORT=7878", "PASSWORD=hunter2"},
 		Dir:  "/home/ze0s",
 		User: "ze0s",
 	}}, f.Commands())
@@ -135,6 +135,10 @@ func TestHook_Output(t *testing.T) {
 
 	// A secret that holds another goes whole.
 	assert.Equal(t, "got [secret] and [secret]", h.output("  got keychain and key\n"))
+
+	// A secret goes as bash's trace quotes it and as JSON does.
+	h = NewHook(nil, "post_install", HookScript{Secrets: []string{`it's "a" \pw`}}, false)
+	assert.Equal(t, "[secret] [secret] [secret]", h.output(`it's "a" \pw it'\''s "a" \pw it's \"a\" \\pw`))
 
 	// The end of a long stderr is what says what went wrong.
 	long := h.output(strings.Repeat("a", 3000) + "é" + strings.Repeat("b", maxHookOutput-1))

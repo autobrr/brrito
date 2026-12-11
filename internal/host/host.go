@@ -58,8 +58,9 @@ type Command struct {
 	// Dir is the working directory. Empty means bale's own.
 	Dir string
 	// User runs the command as this user, with its groups, in a process
-	// group of its own: what the command starts ends with it, and with ctx.
-	// Empty means bale's own user.
+	// group of its own, which ends with the command and with ctx. A process
+	// that leaves the group, through setsid or a shell's job control, runs
+	// on. Empty means bale's own user.
 	User string
 }
 

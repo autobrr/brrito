@@ -1,12 +1,12 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -107,25 +107,54 @@ func currentUser(t *testing.T) string {
 	return current.Username
 }
 
-// A user other than bale's own needs root to switch to. CI runs this test as
-// root through sudo, and it switches to the user who ran sudo, who has groups
-// besides their own.
-func TestLocal_Run_OtherUser(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("needs root to switch users")
+// testUser is the user a test of a command run as a user switches to:
+// BALE_TEST_USER, which CI sets for its run as root, or bale's own.
+func testUser(t *testing.T) string {
+	t.Helper()
+
+	if name := os.Getenv("BALE_TEST_USER"); name != "" {
+		return name
 	}
 
-	name := cmp.Or(os.Getenv("SUDO_USER"), "nobody")
+	return currentUser(t)
+}
+
+// sharedDir returns a directory that the test user can write in.
+func sharedDir(t *testing.T) string {
+	t.Helper()
+
+	// t.TempDir is in a directory only bale's own user can enter.
+	dir, err := os.MkdirTemp("", "bale-host-test-")
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	// The user the test switches to writes in it.
+	require.NoError(t, os.Chmod(dir, 0o777))
+
+	return dir
+}
+
+// A user other than bale's own needs root to switch to. CI runs this test as
+// root, with BALE_TEST_USER naming a user it made with a group besides its
+// own.
+func TestLocal_Run_OtherUser(t *testing.T) {
+	name := os.Getenv("BALE_TEST_USER")
+	if os.Geteuid() != 0 || name == "" {
+		t.Skip("needs root and BALE_TEST_USER to switch users")
+	}
 
 	other, err := user.Lookup(name)
 	require.NoError(t, err)
 
 	groups, err := other.GroupIds()
 	require.NoError(t, err)
+	require.NotEmpty(t, slices.DeleteFunc(slices.Clone(groups), func(g string) bool { return g == other.Gid }),
+		"BALE_TEST_USER needs a group besides its own")
 
 	l := NewLocal()
 
-	got, err := l.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "id -u; id -g; id -G"}, User: name})
+	got, err := l.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "id -u; id -g; id -G"}, Dir: sharedDir(t), User: name})
 	require.NoError(t, err)
 
 	// The command runs as the user with the user's groups, and none of
@@ -145,13 +174,20 @@ func TestLocal_Run_UserDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 
-	marker := filepath.Join(t.TempDir(), "child")
+	dir := sharedDir(t)
+	marker := filepath.Join(dir, "child")
 	start := time.Now()
 
-	_, err := NewLocal().Run(ctx, Command{
+	// A Run that killed only the shell would wait out groupWaitDelay for the
+	// child that holds the output open. A minute fails the test by far.
+	l := NewLocal()
+	l.groupWaitDelay = time.Minute
+
+	_, err := l.Run(ctx, Command{
 		Name: "/bin/sh",
 		Args: []string{"-c", "sleep 30 & echo $! > " + marker + "; sleep 30"},
-		User: currentUser(t),
+		Dir:  dir,
+		User: testUser(t),
 	})
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), 5*time.Second)
@@ -163,7 +199,8 @@ func TestLocal_Run_UserDeadline(t *testing.T) {
 // What a command run as a user leaves in the background ends with it, and
 // holds Run up no longer than its wait for the output.
 func TestLocal_Run_UserLeftovers(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "child")
+	dir := sharedDir(t)
+	marker := filepath.Join(dir, "child")
 	start := time.Now()
 
 	l := NewLocal()
@@ -172,13 +209,57 @@ func TestLocal_Run_UserLeftovers(t *testing.T) {
 	got, err := l.Run(t.Context(), Command{
 		Name: "/bin/sh",
 		Args: []string{"-c", "sleep 30 & echo $! > " + marker + "; echo done"},
-		User: currentUser(t),
+		Dir:  dir,
+		User: testUser(t),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "done\n", got.Stdout)
 	assert.Less(t, time.Since(start), 5*time.Second)
 
 	assertGone(t, marker)
+}
+
+// A kill of bale kills a command it runs as a user. The test runs itself
+// again as the bale to kill, with BALE_TEST_DIES_WITH naming the file for
+// the command's pid.
+func TestLocal_Run_DiesWithBale(t *testing.T) {
+	if marker := os.Getenv("BALE_TEST_DIES_WITH"); marker != "" {
+		_, _ = NewLocal().Run(t.Context(), Command{
+			Name: "/bin/sh",
+			Args: []string{"-c", "echo $$ > " + marker + "; sleep 30"},
+			Dir:  filepath.Dir(marker),
+			User: testUser(t),
+		})
+
+		return
+	}
+
+	marker := filepath.Join(sharedDir(t), "command")
+
+	//nolint:gosec // G204: the test binary runs itself.
+	bale := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLocal_Run_DiesWithBale$")
+	bale.Env = append(os.Environ(), "BALE_TEST_DIES_WITH="+marker)
+	require.NoError(t, bale.Start())
+
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(marker)
+
+		return err == nil && strings.HasSuffix(string(data), "\n")
+	}, 10*time.Second, 20*time.Millisecond)
+
+	require.NoError(t, bale.Process.Kill())
+	_ = bale.Wait()
+
+	assertGone(t, marker)
+
+	// The sleep the command started outlives it, as ownGroup says.
+	data, err := os.ReadFile(marker)
+	require.NoError(t, err)
+
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	require.NoError(t, err)
+
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 // assertGone checks that the process whose pid is in the file has ended.
