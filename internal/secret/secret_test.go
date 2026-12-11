@@ -10,10 +10,22 @@ import (
 )
 
 func TestGenerate(t *testing.T) {
-	first, second := Generate(), Generate()
+	first, second := Generate(DefaultLength), Generate(DefaultLength)
 
 	assert.Regexp(t, `^[A-Z2-7]{26}$`, first)
 	assert.NotEqual(t, first, second)
+
+	// A length past what one call of rand.Text gives takes several, and is
+	// cut to the length asked for.
+	for _, length := range []int{27, 52, 53, 64, MaxBcryptLength, MaxLength} {
+		assert.Regexp(t, `^[A-Z2-7]+$`, Generate(length), "length %d", length)
+		assert.Len(t, Generate(length), length)
+	}
+
+	// Each call of rand.Text adds its own random characters, and does not
+	// repeat the first.
+	long := Generate(2 * DefaultLength)
+	assert.NotEqual(t, long[:DefaultLength], long[DefaultLength:])
 }
 
 func TestForm_Validate(t *testing.T) {

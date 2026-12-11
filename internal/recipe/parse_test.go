@@ -1094,11 +1094,42 @@ func TestParse_Secrets(t *testing.T) {
 		"session":  {Form: secret.FormQBittorrentPBKDF2},
 	}, got.Secrets)
 
+	// A secret whose recipe names no length gets the default.
+	assert.Len(t, got.Secrets["password"].Generate(), secret.DefaultLength)
+
 	assert.Equal(t, []string{
 		"instance", "owner", "home", "config_dir", "bin", "version",
 		"inputs.api_key", "inputs.host", "inputs.port",
 		"secrets.password", "secrets.session",
 	}, got.Variables())
+}
+
+func TestParse_Secrets_Length(t *testing.T) {
+	tests := []struct {
+		name   string
+		secret string
+		want   int
+	}{
+		{name: "plain", secret: "length = 64", want: 64},
+		{name: "default", secret: "length = 26", want: secret.DefaultLength},
+		{name: "most", secret: "length = 128", want: secret.MaxLength},
+		{name: "bcrypt_at_its_most", secret: "form = \"bcrypt\"\nlength = 72", want: secret.MaxBcryptLength},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := withSecret()
+			files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[secrets.password]\n", "[secrets.password]\n"+tt.secret+"\n", 1)
+
+			got, err := Parse(toFS(files))
+			require.NoError(t, err)
+
+			require.NotNil(t, got.Secrets["password"].Length)
+			assert.Equal(t, tt.want, *got.Secrets["password"].Length)
+			assert.Regexp(t, `^[A-Z2-7]+$`, got.Secrets["password"].Generate())
+			assert.Len(t, got.Secrets["password"].Generate(), tt.want)
+		})
+	}
 }
 
 func TestParse_Secrets_Errors(t *testing.T) {
@@ -1131,6 +1162,47 @@ func TestParse_Secrets_Errors(t *testing.T) {
 			name:    "unknown_form",
 			edit:    replace("recipe.toml", `form = "qbittorrent-pbkdf2"`, `form = "md5"`),
 			wantErr: "secret session: unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt",
+		},
+		{
+			// An unset length gets the default, and zero is no length.
+			name:    "length_zero",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nlength = 0\n"),
+			wantErr: "secret password: length 0 must be from 26 to 128",
+		},
+		{
+			name:    "length_below_the_default",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nlength = 25\n"),
+			wantErr: "secret password: length 25 must be from 26 to 128",
+		},
+		{
+			name:    "length_negative",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nlength = -1\n"),
+			wantErr: "secret password: length -1 must be from 26 to 128",
+		},
+		{
+			name:    "length_past_the_most",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nlength = 129\n"),
+			wantErr: "secret password: length 129 must be from 26 to 128",
+		},
+		{
+			name:    "length_past_bcrypt",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nform = \"bcrypt\"\nlength = 73\n"),
+			wantErr: "secret password: length 73 is more than the 72 characters a bcrypt hash takes",
+		},
+		{
+			name:    "length_past_bcrypt_and_the_most",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nform = \"bcrypt\"\nlength = 200\n"),
+			wantErr: "secret password: length 200 is more than the 72 characters a bcrypt hash takes",
+		},
+		{
+			name:    "length_in_quotes",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nlength = \"64\"\n"),
+			wantErr: "could not parse recipe.toml",
+		},
+		{
+			name:    "length_a_float",
+			edit:    replace("recipe.toml", "[secrets.password]\n", "[secrets.password]\nlength = 64.0\n"),
+			wantErr: "could not parse recipe.toml",
 		},
 		{
 			name:    "unknown_secret",

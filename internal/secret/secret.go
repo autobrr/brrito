@@ -59,10 +59,29 @@ func (f Form) Validate() error {
 	}
 }
 
-// Generate returns a new value: 26 letters and digits of base32, which hold
-// 130 random bits.
-func Generate() string {
-	return rand.Text()
+// DefaultLength is how many characters Generate makes for a recipe that names
+// no length: 26 letters and digits of base32, which hold 130 random bits.
+const DefaultLength = 26
+
+// MaxLength bounds the length a recipe can name. A value ends up in config
+// files and on a terminal, and 128 characters of base32 hold 640 bits.
+const MaxLength = 128
+
+// MaxBcryptLength is the most of a value a bcrypt hash takes. A longer one is
+// refused rather than cut.
+const MaxBcryptLength = 72
+
+// Generate returns a new value of length letters and digits of base32, each
+// of which holds 5 random bits. The length is at least 1, which a recipe's
+// validation holds it to.
+func Generate(length int) string {
+	var b strings.Builder
+
+	for b.Len() < length {
+		b.WriteString(rand.Text())
+	}
+
+	return b.String()[:length]
 }
 
 // Secret is one value an instance keeps, with the form its templates get.
@@ -97,7 +116,7 @@ func New(form Form, value string) (Secret, error) {
 			// The one error a value can lead to is its length, and the
 			// message of x/crypto says no more than that.
 			if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-				return Secret{}, errors.New("a bcrypt hash takes at most 72 bytes of a value, and this one has %d", len(value))
+				return Secret{}, errors.New("a bcrypt hash takes at most %d bytes of a value, and this one has %d", MaxBcryptLength, len(value))
 			}
 
 			return Secret{}, errors.Wrap(err, "could not hash value with bcrypt")
