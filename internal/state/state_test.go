@@ -64,8 +64,19 @@ func TestKey_Validate(t *testing.T) {
 			wantErr: "invalid instance name",
 		},
 		{
-			name:    "owner_empty",
-			key:     Key{Name: "autobrr"},
+			// An app that is installed once for the machine.
+			name: "no_owner",
+			key:  Key{Name: "nginx"},
+		},
+		{
+			name:    "no_owner_and_no_name",
+			key:     Key{},
+			wantErr: "invalid instance name",
+		},
+		{
+			// The directory of the instances with no owner is no owner's.
+			name:    "owner_is_the_machine_directory",
+			key:     Key{Owner: machineDir, Name: "nginx"},
 			wantErr: "invalid instance owner",
 		},
 		{
@@ -95,4 +106,5 @@ func TestKey_Validate(t *testing.T) {
 
 func TestKey_String(t *testing.T) {
 	assert.Equal(t, "ze0s/autobrr", Key{Owner: "ze0s", Name: "autobrr"}.String())
+	assert.Equal(t, "nginx", Key{Name: "nginx"}.String())
 }

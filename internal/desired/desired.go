@@ -37,7 +37,9 @@ type File struct {
 // Instance is one entry of the file: an instance as the user asked for it.
 type Instance struct {
 	Recipe string
-	Owner  string
+	// Owner is the user the app runs as. An app that is installed once for
+	// the machine, such as nginx, has none.
+	Owner string
 	// Name defaults to the recipe's name.
 	Name string
 	// Version, URL and SHA256 are --version, --url and --sha256. With none
@@ -60,7 +62,7 @@ type fileTOML struct {
 
 type instanceTOML struct {
 	Recipe  string         `toml:"recipe"`
-	Owner   string         `toml:"owner"`
+	Owner   string         `toml:"owner,omitempty"`
 	Name    string         `toml:"name,omitempty"`
 	Version string         `toml:"version,omitempty"`
 	URL     string         `toml:"url,omitempty"`
@@ -218,9 +220,10 @@ func setValues(values map[string]any) (map[string]string, error) {
 	return set, nil
 }
 
-// Validate checks what the engine cannot: that each entry names a recipe and
-// an owner, and that no two entries name one instance. A name is used once
-// on a machine, whoever owns it.
+// Validate checks what the engine cannot: that each entry names a recipe, and
+// that no two entries name one instance. A name is used once on a machine,
+// whoever owns it. Whether an entry needs an owner is its recipe's to say,
+// so the engine refuses one that lacks it, or has one too many.
 func (f *File) Validate() error {
 	names := make(map[string]struct{}, len(f.Instances))
 
@@ -240,13 +243,55 @@ func (f *File) Validate() error {
 	return nil
 }
 
+// CheckRecipes holds each entry to what its recipe says, as CheckEntry does
+// for one. The engine refuses the same, one instance at a time, and this
+// refuses the whole file before any of it is applied or kept.
+//
+// find returns the recipe of a name. An entry whose recipe it does not have
+// is left to the engine. Every error CheckRecipes returns is bad input.
+func (f *File) CheckRecipes(find func(name string) (*recipe.Recipe, error)) error {
+	for n, entry := range f.Instances {
+		r, err := find(entry.Recipe)
+		if err != nil {
+			continue
+		}
+
+		if err := CheckEntry(r, entry); err != nil {
+			return errors.MarkInvalid(errors.Wrap(err, "invalid instance %d", n+1))
+		}
+	}
+
+	return nil
+}
+
+// CheckEntry holds an entry to what its recipe says of the fields it can
+// have, which takes nothing of the machine to tell. An app that runs as a
+// user names an owner. An app that is installed once for the machine names
+// none, goes by its recipe's name, and gets the version its package has.
+func CheckEntry(r *recipe.Recipe, entry Instance) error {
+	if !r.Machine() {
+		if entry.Owner == "" {
+			return errors.Invalid("no owner")
+		}
+
+		return nil
+	}
+
+	switch {
+	case entry.Owner != "":
+		return errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
+	case entry.Name != "" && entry.Name != r.Name:
+		return errors.Invalid("recipe %s is installed once for the machine, as %s, and takes no other name", r.Name, r.Name)
+	case entry.Version != "" || entry.URL != "" || entry.SHA256 != "":
+		return errors.Invalid("recipe %s installs the package %s in the version this machine's release ships, and takes no version, url or sha256", r.Name, r.Source.Package.Name)
+	}
+
+	return nil
+}
+
 func (i Instance) validate() error {
 	if i.Recipe == "" {
 		return errors.New("no recipe")
-	}
-
-	if i.Owner == "" {
-		return errors.New("no owner")
 	}
 
 	if err := i.Key().Validate(); err != nil {

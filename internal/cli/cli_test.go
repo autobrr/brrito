@@ -32,6 +32,7 @@ const (
 	testUnitDir = "/etc/systemd/system"
 	testLink    = "/var/lib/bale/instances/ze0s/demo/current"
 	testHealth  = "http://127.0.0.1:7474/healthz"
+	testWebUnit = "nginx.service"
 )
 
 const testRecipe = `
@@ -132,6 +133,27 @@ perm     = "0600"
 exec = "{{bin}}/demo"
 `
 
+// testWebRecipe is an app that comes as a package: installed once for the
+// machine, with no owner.
+const testWebRecipe = `
+schema      = 1
+name        = "web"
+description = "A web server from the distro's package"
+
+[source]
+default = "package"
+
+[source.package]
+name = "nginx"
+
+[service]
+unit = "nginx.service"
+
+[health]
+http = "/"
+port = "80"
+`
+
 // testArchive is a release of the demo app: a tar.gz with its one program.
 func testArchive(t *testing.T) []byte {
 	t.Helper()
@@ -178,12 +200,21 @@ func newTestApp(t *testing.T) (*app, *host.Fake) {
 	require.NoError(t, f.Chown(testHome, 1000, 1000))
 	require.NoError(t, f.MkdirAll(testUnitDir, 0o755))
 
+	// The mirrors offer the package of the web app, whose scripts start its
+	// unit.
+	f.AddMirrorPackage("nginx")
+	f.ShipUnit("nginx", testWebUnit, true)
+
 	// An app answers for as long as its unit runs. The tests install a
 	// second instance, which gets the next port up.
 	f.OnHTTP(func(url string) (int, error) {
 		unit := testUnit
-		if strings.Contains(url, ":7475/") {
+
+		switch {
+		case strings.Contains(url, ":7475/"):
 			unit = "bale-second.service"
+		case strings.Contains(url, ":80/"):
+			unit = testWebUnit
 		}
 
 		if f.Unit(unit).Active != host.UnitActive {
@@ -238,6 +269,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hooked/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
 		"hooked/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
 		"hooked/hooks/setup.sh":         {Data: []byte("#!/bin/bash\ntrue\n")},
+		"web/recipe.toml":               {Data: []byte(testWebRecipe)},
 	})
 	require.NoError(t, err)
 

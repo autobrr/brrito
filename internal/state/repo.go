@@ -1,10 +1,12 @@
 package state
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/autobrr/bale/internal/host"
@@ -16,6 +18,10 @@ const (
 	secretsDir   = "secrets"
 	stateFile    = "state.json"
 	lockFile     = "lock"
+
+	// machineDir stands in for the owner's directory of an instance that
+	// has no owner. No user name starts with an @, so no owner has it.
+	machineDir = "@machine"
 
 	// An instance's unit runs as the owner through the `current` link in the
 	// instance directory, so every directory down to it has to be traversable.
@@ -52,14 +58,23 @@ func NewRepo(files files, dir string) *Repo {
 // InstanceDir is where an instance's state file lives, next to what else the
 // engine keeps for the instance.
 func (r *Repo) InstanceDir(key Key) string {
-	return filepath.Join(r.dir, instancesDir, key.Owner, key.Name)
+	return filepath.Join(r.dir, instancesDir, ownerDir(key), key.Name)
+}
+
+// ownerDir is the directory that holds what an owner's instances keep.
+func ownerDir(key Key) string {
+	if key.Owner == "" {
+		return machineDir
+	}
+
+	return key.Owner
 }
 
 // SecretsPath is the file an instance's secrets are kept in. It lies outside
 // the instance directory, which goes with the instance, since the secrets
 // stay after a remove that does not purge.
 func (r *Repo) SecretsPath(key Key) string {
-	return filepath.Join(r.dir, secretsDir, key.Owner, key.Name+".json")
+	return filepath.Join(r.dir, secretsDir, ownerDir(key), key.Name+".json")
 }
 
 // Lock takes the one lock that keeps two applies from running at the same
@@ -190,19 +205,19 @@ func (r *Repo) Delete(key Key) error {
 	// secrets with the last file in it. Secrets the instance keeps stay, and
 	// an owner who never had any has no such directory.
 	if err := r.files.Remove(filepath.Dir(dir)); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
-		return errors.Wrap(err, "could not delete directory of owner: %s", key.Owner)
+		return errors.Wrap(err, "could not delete directory of owner: %s", ownerDir(key))
 	}
 
 	err := r.files.Remove(filepath.Dir(r.SecretsPath(key)))
 	if err != nil && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, fs.ErrNotExist) {
-		return errors.Wrap(err, "could not delete secrets directory of owner: %s", key.Owner)
+		return errors.Wrap(err, "could not delete secrets directory of owner: %s", ownerDir(key))
 	}
 
 	return nil
 }
 
 // List returns the key of every instance with recorded state, sorted by
-// owner and then by name.
+// owner and then by name. The instances with no owner come first.
 //
 // It takes no lock, so a remove can take an entry away while it reads. It
 // skips such an entry, and what Store never made: a stray file, or a
@@ -222,14 +237,19 @@ func (r *Repo) List() ([]Key, error) {
 
 	var keys []Key
 
-	for _, owner := range owners {
-		names, err := r.files.ReadDir(filepath.Join(root, owner))
+	for _, dir := range owners {
+		names, err := r.files.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			if notThere(err) {
 				continue
 			}
 
-			return nil, errors.Wrap(err, "could not list instances of owner: %s", owner)
+			return nil, errors.Wrap(err, "could not list instances of owner: %s", dir)
+		}
+
+		owner := dir
+		if dir == machineDir {
+			owner = ""
 		}
 
 		for _, name := range names {
@@ -245,6 +265,12 @@ func (r *Repo) List() ([]Key, error) {
 			}
 		}
 	}
+
+	// The directories come in the order of their names, where the one of
+	// the instances with no owner is not first.
+	slices.SortFunc(keys, func(a, b Key) int {
+		return cmp.Or(cmp.Compare(a.Owner, b.Owner), cmp.Compare(a.Name, b.Name))
+	})
 
 	return keys, nil
 }

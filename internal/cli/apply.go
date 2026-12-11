@@ -57,7 +57,10 @@ const applyExample = `  bale apply
   version = "5.3.0"
 
   [instance.set]
-  libtorrent = "1.2"`
+  libtorrent = "1.2"
+
+  [[instance]]
+  recipe = "nginx"`
 
 func CommandApply(a *app) *cobra.Command {
 	var command = &cobra.Command{
@@ -168,7 +171,7 @@ func (a *app) applied(ctx context.Context, e engineService, config string) (*des
 		return nil, false, err
 	}
 
-	return f, true, nil
+	return f, true, checkRecipes(e, f, config)
 }
 
 // installAll applies each entry and returns what failed. The engine puts

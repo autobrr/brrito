@@ -43,10 +43,10 @@ func TestRepo_ReadFrom(t *testing.T) {
 	require.ErrorContains(t, err, "could not read /root/bale.toml")
 
 	require.NoError(t, f.MkdirAll("/root", 0o700))
-	require.NoError(t, f.WriteFile("/root/bale.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"autobrr\"\n"), 0o600))
+	require.NoError(t, f.WriteFile("/root/bale.toml", []byte("schema = 1\n[[instance]]\nowner = \"ze0s\"\n"), 0o600))
 
 	_, err = repo.ReadFrom("/root/bale.toml")
-	require.EqualError(t, err, "invalid /root/bale.toml: invalid instance 1: no owner")
+	require.EqualError(t, err, "invalid /root/bale.toml: invalid instance 1: no recipe")
 }
 
 // bale applies the file as root, so it reads one that root alone can
@@ -123,8 +123,8 @@ func TestRepo_Write_Invalid(t *testing.T) {
 	f := host.NewFake()
 	repo := NewRepo(f, testPath, testLock)
 
-	err := repo.Write(&File{Instances: []Instance{{Recipe: "autobrr"}}})
-	require.EqualError(t, err, "invalid desired state: invalid instance 1: no owner")
+	err := repo.Write(&File{Instances: []Instance{{Owner: "ze0s"}}})
+	require.EqualError(t, err, "invalid desired state: invalid instance 1: no recipe")
 
 	_, err = f.Stat(testPath)
 	require.ErrorIs(t, err, fs.ErrNotExist)

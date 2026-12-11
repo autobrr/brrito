@@ -19,9 +19,14 @@ import (
 const installLong = `Install an app, or change one that is installed.
 
 The app runs as the owner, under systemd. A second instance of an app needs a
-name of its own. An install that fails puts back everything it changed, but
-for a hook that fails on an instance that was installed before: the rest of
-the change stays, and the next install or repair runs the hook again.
+name of its own. An app that comes as a package of the distro, such as nginx,
+is installed once for the machine: it takes no --owner, --name, --version or
+--url, and gets the version the release ships.
+
+An install that fails puts back everything it changed, short of removing a
+package it installed, which it leaves to apt autoremove. One exception is a
+hook that fails on an instance that was installed before: the rest of the
+change stays, and the next install or repair runs the hook again.
 
 The flags go into the instance's entry in /etc/bale/bale.toml, which bale
 apply reads, and the entry is what bale installs. So an instance keeps the
@@ -51,7 +56,8 @@ func CommandInstall(a *app) *cobra.Command {
   bale install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
   bale install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
   bale install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
-  bale install autobrr --owner ze0s --dry-run`,
+  bale install autobrr --owner ze0s --dry-run
+  bale install nginx`,
 		Args: cobra.ExactArgs(1),
 	}
 
@@ -67,7 +73,7 @@ func CommandInstall(a *app) *cobra.Command {
 		output  string
 	)
 
-	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo)")
+	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo, and none for an app from a package)")
 	command.Flags().StringVar(&name, "name", "", "instance name (default: the recipe's name)")
 	command.Flags().StringVar(&version, "version", "", "version to install (default: the one installed, or the newest built for the variants), or with --url a name for the build (default: the name the build has, or custom)")
 	command.Flags().StringVar(&url, "url", "", "install the build at this https URL or absolute path, in place of the recipe's")
@@ -95,7 +101,7 @@ func CommandInstall(a *app) *cobra.Command {
 
 		req := engine.Request{
 			Recipe:    args[0],
-			Owner:     cmp.Or(owner, a.sudoUser),
+			Owner:     owner,
 			Name:      name,
 			Version:   version,
 			Set:       set,
@@ -103,11 +109,6 @@ func CommandInstall(a *app) *cobra.Command {
 			SHA256:    sha256,
 			Secrets:   given,
 			SecretEnv: secretEnv(a.environ),
-		}
-
-		// bale never guesses who an app belongs to.
-		if req.Owner == "" {
-			return errors.Invalid("no owner: name the user the app runs as with --owner")
 		}
 
 		return a.install(cmd.Context(), out, req, dryRun)
@@ -123,6 +124,10 @@ func CommandInstall(a *app) *cobra.Command {
 func (a *app) install(ctx context.Context, out *printer, req engine.Request, dryRun bool) error {
 	e, err := a.engine()
 	if err != nil {
+		return err
+	}
+
+	if req.Owner, err = a.owner(e, req); err != nil {
 		return err
 	}
 
@@ -184,12 +189,37 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 	return nil
 }
 
+// owner is who the instance of a request belongs to: the user --owner names,
+// or else the one who ran sudo. An app that is installed once for the machine
+// has no owner, so nobody stands in for the --owner it was not given. A
+// recipe bale does not have is the engine's to refuse.
+//
+// What such an app refuses of a request, whatever the machine holds, is
+// refused here: before the file is read, and so before it is written.
+func (a *app) owner(e engineService, req engine.Request) (string, error) {
+	if r, err := e.Recipe(req.Recipe); err == nil && r.Machine() {
+		if err := desired.CheckEntry(r, asked(req)); err != nil {
+			return "", err //nolint:wrapcheck // The refusal names the recipe and says all there is.
+		}
+
+		return req.Owner, nil
+	}
+
+	// bale never guesses who an app belongs to.
+	owner := cmp.Or(req.Owner, a.sudoUser)
+	if owner == "" {
+		return "", errors.Invalid("no owner: name the user the app runs as with --owner")
+	}
+
+	return owner, nil
+}
+
 // installed says what an apply of one instance did.
 func installed(out *printer, plan *engine.Plan) {
 	if plan.Changes() {
-		out.line("%s %s is installed", plan.Instance.Key, build(plan.Instance))
+		out.line("%s is installed", label(plan.Instance))
 	} else {
-		out.line("%s %s is up to date", plan.Instance.Key, build(plan.Instance))
+		out.line("%s is up to date", label(plan.Instance))
 	}
 
 	// The output may end up in a log, so it names the command and never a

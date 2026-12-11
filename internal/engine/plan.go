@@ -75,6 +75,9 @@ type Plan struct {
 	// recorded is the instance as state held it when the plan was made, nil
 	// for a new one.
 	recorded *state.Instance
+	// unit is the systemd unit the instance runs as, which the health wait
+	// watches.
+	unit string
 }
 
 // Changes reports whether an apply of the plan would change the machine.
@@ -105,13 +108,14 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		Instance: state.Instance{
 			Key:      i.key,
 			Recipe:   i.recipe.Name,
-			Source:   sourcePrebuilt,
+			Source:   i.recipe.Source.Default,
 			Version:  i.version,
 			Inputs:   i.inputs,
 			Variants: i.variants,
 		},
 		Secrets:  slices.Sorted(maps.Keys(i.secrets)),
 		recorded: i.recorded,
+		unit:     i.unit(),
 	}
 
 	if i.custom {
@@ -235,7 +239,8 @@ func (e *Engine) cutOff(key state.Key) (bool, error) {
 // desired builds the resources the instance needs, in the order they have to
 // exist: its secrets, the apt packages the app needs, the program, then
 // where it keeps its data, then its config, the unit that starts it, and
-// last its hooks, which run once the app answers.
+// last its hooks, which run once the app answers. An app that comes as a
+// package has that package for a program, and the package's unit.
 func (e *Engine) desired(i *instance) ([]managed, error) {
 	var desired []managed
 
@@ -257,7 +262,9 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 
 	desired = append(desired, packages...)
 
-	desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
+	if !i.recipe.Machine() {
+		desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
+	}
 
 	owner := resource.Owner{UID: i.owner.UID, GID: i.owner.GID}
 	paths := make(map[string]string, len(i.recipe.Dirs)+len(i.recipe.Files))
@@ -282,13 +289,17 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 		desired = append(desired, r)
 	}
 
-	if i.recipe.Service != nil {
+	switch {
+	case i.recipe.Service == nil:
+	case i.recipe.Service.Unit != "":
+		desired = append(desired, resource.NewPackagedUnit(e.host, i.unit()))
+	default:
 		text, err := i.unitText()
 		if err != nil {
 			return nil, err
 		}
 
-		desired = append(desired, resource.NewUnit(e.host, e.host, unitName(i.key), []byte(text)))
+		desired = append(desired, resource.NewUnit(e.host, e.host, i.unit(), []byte(text)))
 	}
 
 	hooks, err := e.hooks(i)
