@@ -597,3 +597,29 @@ func TestOrdered(t *testing.T) {
 		})
 	}
 }
+
+// The login in front of a route is a setting of the instance and no input
+// of its recipe. An instance that turned it off keeps it off in the file.
+func TestFromState_BasicAuth(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"autobrr": {
+			Name:   "autobrr",
+			Inputs: map[string]recipe.Input{"port": {Type: "port", Default: int64(7474)}},
+			Route:  &recipe.Route{Port: "{{inputs.port}}"},
+		},
+		"plain": {Name: "plain"},
+	}
+
+	f := FromState([]state.Instance{
+		{Owner: "ze0s", Name: "autobrr", Recipe: "autobrr", Inputs: map[string]string{"port": "7474", "basic_auth": "true"}},
+		{Owner: "ze0s", Name: "open", Recipe: "autobrr", Inputs: map[string]string{"port": "7475", "basic_auth": "false"}},
+		// A recipe that lost its route has no such setting to keep.
+		{Owner: "ze0s", Name: "plain", Recipe: "plain", Inputs: map[string]string{"basic_auth": "false"}},
+	}, recipes)
+
+	assert.Equal(t, []Instance{
+		{Recipe: "autobrr", Owner: "ze0s"},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "open", Set: map[string]string{"port": "7475", "basic_auth": "false"}},
+		{Recipe: "plain", Owner: "ze0s"},
+	}, f.Instances)
+}

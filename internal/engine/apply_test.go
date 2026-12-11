@@ -390,6 +390,14 @@ func TestInstall_Change_Environment(t *testing.T) {
 	unit := f.Unit(demoUnit)
 	assert.Equal(t, 2, unit.Starts)
 	assert.Contains(t, unit.Started, "Environment=\"DEMO_HOST=0.0.0.0\"\n")
+
+	// An input set to nothing still reaches the app, as nothing.
+	empty := demoRequest
+	empty.Set = map[string]string{"host": ""}
+
+	_, err = e.Install(t.Context(), empty)
+	require.NoError(t, err)
+	assert.Contains(t, f.Unit(demoUnit).Started, "Environment=\"DEMO_HOST=\"\n")
 }
 
 func TestInstall_Upgrade(t *testing.T) {

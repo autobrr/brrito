@@ -11,6 +11,10 @@ import (
 // Remove takes an instance off the machine. What the app wrote, its config
 // and its data, stays unless purge is set. A remove that fails before its
 // first step comes back as an *UntouchedError.
+//
+// The remove of a proxy applies the apps it serves first, to take their
+// routes away. A hook of theirs that fails does not stop it: the instance
+// is removed, and the hook comes back as a *HookError.
 func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err error) {
 	// Set as the first step starts. A step may fail on a read before it
 	// changes anything, which counts as touched all the same: bale cannot
@@ -32,6 +36,17 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err err
 	defer func() { _ = unlock() }()
 
 	instance, others, err := e.removal(key)
+	if err != nil {
+		return errors.Wrap(err, "could not remove instance: %s", key)
+	}
+
+	// A proxy lets go of its routes first. One that fails leaves the proxy
+	// as it was, with the routes that are left.
+	hooks, err := e.unroute(ctx, key, instance.Recipe)
+
+	// Registered after the one above, so it runs first.
+	defer func() { err = withHooks(err, hooks) }()
+
 	if err != nil {
 		return errors.Wrap(err, "could not remove instance: %s", key)
 	}
@@ -91,6 +106,20 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err err
 	}
 
 	return nil
+}
+
+// withHooks adds the hooks that failed on the apps a proxy served to what a
+// remove returns. They come back as a *HookError only from a remove that
+// finished, which is how a caller tells that the instance is gone.
+func withHooks(err error, hooks []error) error {
+	switch {
+	case len(hooks) == 0:
+		return err
+	case err == nil:
+		return errors.Join(hooks...)
+	default:
+		return errors.Join(err, errors.New("%s", errors.Join(hooks...).Error()))
+	}
 }
 
 // removal reads what a remove needs before its first step: the instance, and

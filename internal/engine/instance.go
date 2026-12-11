@@ -71,6 +71,10 @@ type Request struct {
 	// installed. A dry run of several instances sets it for one whose
 	// provider is planned ahead of it, and so is not on the machine yet.
 	Provided []string
+	// Leaving names instances that are about to be removed. A proxy among
+	// them serves no route of this one. The remove of a proxy sets it for
+	// the apps it serves, and a dry run for a file that drops instances.
+	Leaving []state.Key
 }
 
 // instance is a request resolved against the recipe, the machine and what
@@ -98,6 +102,12 @@ type instance struct {
 	secrets map[string]secret.Secret
 	// recorded is the instance as state has it, nil for a new one.
 	recorded *state.Instance
+	// proxy is the recipe of the proxy that serves the instance's route, nil
+	// when the recipe has no route or the machine no proxy.
+	proxy *recipe.Recipe
+	// basicAuth says whether the proxy's login is in front of the route, as
+	// "true" or "false". It is empty for a recipe with no route.
+	basicAuth string
 }
 
 func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
@@ -111,7 +121,7 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 	}
 
 	if r.Machine() {
-		return e.resolveMachine(r, req)
+		return e.resolveMachine(ctx, r, req)
 	}
 
 	return e.resolveOwned(ctx, r, req)
@@ -154,7 +164,12 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		recorded: recorded,
 	}
 
-	inputs, variants, err := splitSet(r, req.Set)
+	set, err := e.resolveRoute(i, req)
+	if err != nil {
+		return nil, err
+	}
+
+	inputs, variants, err := splitSet(r, set)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +205,8 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		i.values[recipe.VarVariant(name)] = value
 	}
 
+	i.setRoute()
+
 	if err := e.resolveSecrets(i, req); err != nil {
 		return nil, err
 	}
@@ -200,8 +217,9 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 // resolveMachine resolves a request for an app that is installed once for the
 // whole machine: one that comes as a package. It has one instance, named
 // after its recipe, and no owner. apt picks its version, so the request can
-// name none, and its recipe declares nothing a user could set.
-func (e *Engine) resolveMachine(r *recipe.Recipe, req Request) (*instance, error) {
+// name none. Only a proxy declares what a user could set: the login in front
+// of the routes.
+func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Request) (*instance, error) {
 	switch {
 	case req.Owner != "":
 		return nil, errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
@@ -226,9 +244,10 @@ func (e *Engine) resolveMachine(r *recipe.Recipe, req Request) (*instance, error
 		return nil, err
 	}
 
-	// The recipe declares no input and no variant, so anything set is
-	// refused here by its name.
-	if _, _, err := splitSet(r, req.Set); err != nil {
+	// A recipe that declares no input refuses anything set here, by its
+	// name. No machine recipe has a variant.
+	inputs, _, err := splitSet(r, req.Set)
+	if err != nil {
 		return nil, err
 	}
 
@@ -239,7 +258,11 @@ func (e *Engine) resolveMachine(r *recipe.Recipe, req Request) (*instance, error
 		values:   map[string]string{recipe.VarInstance: key.Name},
 	}
 
-	// It declares no secret either, and one that is given is refused.
+	if err := e.resolveLogin(ctx, i, inputs); err != nil {
+		return nil, err
+	}
+
+	// A secret the recipe does not declare is refused when given.
 	if err := e.resolveSecrets(i, req); err != nil {
 		return nil, err
 	}

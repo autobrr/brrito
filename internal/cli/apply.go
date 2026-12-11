@@ -139,7 +139,7 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 
 	e.OnEvent(out.event)
 
-	failed := a.installAll(ctx, out, e, entries)
+	failed := a.installAll(ctx, out, e, entries, proxyLeaves(e, statuses, unlisted))
 	if len(failed) > 0 && len(unlisted) > 0 {
 		return errors.Join(append(failed, a.keptUnlisted(unlisted))...)
 	}
@@ -149,16 +149,35 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 			return errors.Join(append(failed, errors.Wrap(ctx.Err(), "removed none of %s", joinKeys(unlisted[n:])))...)
 		}
 
-		if err := e.Remove(ctx, key, false); err != nil {
+		// A hook that fails on an app the instance served leaves the
+		// instance removed all the same.
+		err := e.Remove(ctx, key, false)
+		if err != nil {
 			failed = append(failed, err)
 
-			continue
+			if _, hook := errors.AsType[*engine.HookError](err); !hook {
+				continue
+			}
 		}
 
 		out.line("%s is removed", key)
 	}
 
 	return errors.Join(failed...)
+}
+
+// proxyLeaves reports whether the apply removes a proxy, and with it the
+// routes of the apps it installs first.
+func proxyLeaves(e engineService, statuses []engine.Status, unlisted []state.Key) bool {
+	return slices.ContainsFunc(statuses, func(status engine.Status) bool {
+		if !slices.Contains(unlisted, status.Instance.Key) {
+			return false
+		}
+
+		r, err := e.Recipe(status.Instance.Recipe)
+
+		return err == nil && r.Proxy != nil
+	})
 }
 
 // keptUnlisted says why the apply removed none of the instances the file
@@ -190,7 +209,10 @@ func (a *app) applied(ctx context.Context, e engineService, config string) (*des
 // The environment's secrets go to every entry. The engine takes one only for
 // a secret an instance has yet to make, so a value meant for another app
 // never fails one that is installed.
-func (a *app) installAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance) []error {
+//
+// unrouted is set when the apply goes on to remove the proxy. An app is
+// then not said to be served at a route it is about to lose.
+func (a *app) installAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unrouted bool) []error {
 	var failed []error
 
 	for n, entry := range entries {
@@ -203,6 +225,10 @@ func (a *app) installAll(ctx context.Context, out *printer, e engineService, ent
 			failed = append(failed, err)
 
 			continue
+		}
+
+		if unrouted {
+			plan.Route = ""
 		}
 
 		installed(out, plan)
@@ -219,11 +245,60 @@ func (a *app) installAll(ctx context.Context, out *printer, e engineService, ent
 // A remove the engine would refuse, for what another instance requires of
 // the one to go, is an error here as it is in the apply.
 func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unlisted []state.Key) error {
-	var failed []error
+	plans, failed := a.plans(ctx, e, entries, nil)
+
+	var gone []state.Key
+
+	// An apply that fails an entry removes nothing.
+	if len(failed) == 0 {
+		for _, key := range unlisted {
+			if err := e.CheckRemove(key, gone); err != nil {
+				failed = append(failed, err)
+
+				continue
+			}
+
+			gone = append(gone, key)
+		}
+	} else if len(unlisted) > 0 {
+		failed = append(failed, a.keptUnlisted(unlisted))
+	}
+
+	// The remove of a proxy takes the routes it serves away first, which
+	// the plans of those apps then show.
+	if len(gone) > 0 {
+		if after, err := a.plans(ctx, e, entries, gone); len(err) == 0 {
+			plans = after
+		}
+	}
+
+	for _, plan := range plans {
+		if err := out.instancePlan(plan); err != nil {
+			return err
+		}
+	}
+
+	for _, key := range gone {
+		if err := out.remove(key); err != nil {
+			return err
+		}
+	}
+
+	return errors.Join(failed...)
+}
+
+// plans plans every entry, as if the instances in leaving were about to be
+// removed. It returns the plans it could make and what failed the others.
+func (a *app) plans(ctx context.Context, e engineService, entries []desired.Instance, leaving []state.Key) ([]*engine.Plan, []error) {
+	var (
+		plans  []*engine.Plan
+		failed []error
+	)
 
 	for n, entry := range entries {
 		req := request(entry, nil, secretEnv(a.environ))
 		req.Provided = providedBy(e, entries[:n], entry.Owner)
+		req.Leaving = leaving
 
 		plan, err := e.Plan(ctx, req)
 		if err != nil {
@@ -232,32 +307,10 @@ func (a *app) planAll(ctx context.Context, out *printer, e engineService, entrie
 			continue
 		}
 
-		if err := out.instancePlan(plan); err != nil {
-			return err
-		}
+		plans = append(plans, plan)
 	}
 
-	if len(failed) > 0 && len(unlisted) > 0 {
-		return errors.Join(append(failed, a.keptUnlisted(unlisted))...)
-	}
-
-	var gone []state.Key
-
-	for _, key := range unlisted {
-		if err := e.CheckRemove(key, gone); err != nil {
-			failed = append(failed, err)
-
-			continue
-		}
-
-		if err := out.remove(key); err != nil {
-			return err
-		}
-
-		gone = append(gone, key)
-	}
-
-	return errors.Join(failed...)
+	return plans, failed
 }
 
 // providedBy names what the entries provide to an instance of owner. A dry

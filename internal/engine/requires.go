@@ -9,10 +9,12 @@ import (
 	"github.com/autobrr/bale/pkg/errors"
 )
 
-// installed is an instance on the machine with the recipe it came from.
+// installed is an instance on the machine with the recipe it came from and
+// the resources state records of it.
 type installed struct {
-	key    state.Key
-	recipe *recipe.Recipe
+	key       state.Key
+	recipe    *recipe.Recipe
+	resources []state.Resource
 }
 
 // meets reports whether the instance provides the capability to an instance
@@ -48,7 +50,7 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 			continue
 		}
 
-		others = append(others, installed{key: key, recipe: r})
+		others = append(others, installed{key: key, recipe: r, resources: other.Resources})
 	}
 
 	return others, nil

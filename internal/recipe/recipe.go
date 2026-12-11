@@ -262,6 +262,8 @@ type Service struct {
 	// Env is the environment the app starts with. An input goes here or into
 	// Exec when a change to it has to reach an app that is already installed:
 	// the engine rewrites the service on every apply, and a seeded file never.
+	// A variable made of the route's base URL is left out of the service
+	// while that is empty, so the app keeps what its own config says.
 	Env map[string]string `toml:"env"`
 }
 

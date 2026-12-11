@@ -146,6 +146,10 @@ func execProgram(value string) string {
 // unitEnvironment renders the service's environment as one Environment= line
 // per variable. They go in name order, so the unit comes out the same on
 // every run and only a real change rewrites it.
+//
+// A variable made of the route is left out while there is no route, so the
+// app keeps the base URL its own config gives it. Any other value goes in as
+// it is, an empty one too.
 func (i *instance) unitEnvironment() (string, error) {
 	var lines strings.Builder
 
@@ -155,10 +159,22 @@ func (i *instance) unitEnvironment() (string, error) {
 			return "", errors.Wrap(err, "could not render service env %s of recipe: %s", name, i.recipe.Name)
 		}
 
+		if value == "" && usesRoute(i.recipe.Service.Env[name]) {
+			continue
+		}
+
 		lines.WriteString("Environment=" + unitQuoted(name+"="+value) + "\n")
 	}
 
 	return lines.String(), nil
+}
+
+// usesRoute reports whether a text takes a variable of the route, which is
+// empty for an instance no proxy serves.
+func usesRoute(text string) bool {
+	names, _ := recipe.Variables(text)
+
+	return slices.Contains(names, recipe.VarBaseURL) || slices.Contains(names, recipe.VarRoutePath)
 }
 
 // unitQuoted puts a value in double quotes, which systemd needs around one
