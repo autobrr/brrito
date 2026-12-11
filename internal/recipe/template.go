@@ -22,6 +22,15 @@ const (
 	VarBin = "bin"
 	// VarVersion is the installed version.
 	VarVersion = "version"
+	// VarBaseURL is the path a proxy serves the instance under, such as
+	// /autobrr, and empty when no proxy does. Only a recipe with a route has
+	// it. An app is told its base URL with it, and answers at
+	// {{base_url}}/ either way.
+	VarBaseURL = "base_url"
+	// VarRoutePath is the base URL with a slash after it, such as /autobrr/,
+	// for an app that wants its base URL so. It is empty when no proxy
+	// serves the instance, where {{base_url}}/ is a lone slash.
+	VarRoutePath = "route_path"
 )
 
 // Prefixes of the variables a recipe declares itself.
