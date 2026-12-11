@@ -326,3 +326,61 @@ func TestCatalog_Sonarr(t *testing.T) {
 </Config>
 `, config)
 }
+
+func TestCatalog_Radarr(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("radarr")
+	require.NoError(t, err)
+
+	values := map[string]string{
+		recipe.VarBin:            "/var/lib/bale/instances/ze0s/radarr/current/bin",
+		recipe.VarConfigDir:      "/home/ze0s/.config/radarr",
+		recipe.VarOwner:          "ze0s",
+		recipe.VarInstance:       "radarr2",
+		"inputs.host":            "0.0.0.0",
+		"inputs.port":            "7879",
+		"secrets.api_key":        "<key from a file & more>",
+		"secrets.webui_password": "pass\"word",
+	}
+
+	// Radarr exits on an error it cannot get past, so that systemd starts it
+	// again, instead of waiting without listening.
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/bale/instances/ze0s/radarr/current/bin/Radarr -nobrowser -exitimmediately -data=/home/ze0s/.config/radarr", exec)
+
+	// Host, port and the updater reach Radarr through the service, which bale
+	// rewrites on every apply, and win over what config.xml says.
+	env := make(map[string]string, len(r.Service.Env))
+
+	for name, text := range r.Service.Env {
+		env[name], err = recipe.Render(text, values)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, map[string]string{
+		"RADARR__SERVER__BINDADDRESS":   "0.0.0.0",
+		"RADARR__SERVER__PORT":          "7879",
+		"RADARR__UPDATE__MECHANISM":     "External",
+		"RADARR__UPDATE__AUTOMATICALLY": "false",
+	}, env)
+
+	// The seeded config holds the key, turns the login form on, and holds
+	// the web UI's first user, escaped, since a secret picked by hand can
+	// hold any character.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+	assert.Equal(t, recipe.FileFormatXML, r.Files[0].Format)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
+	require.NoError(t, err)
+	assert.Equal(t, `<Config>
+  <ApiKey>&lt;key from a file &amp; more&gt;</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
+  <Username>ze0s</Username>
+  <Password>pass&#34;word</Password>
+</Config>
+`, config)
+}

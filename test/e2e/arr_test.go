@@ -1,0 +1,372 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json/v2"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/autobrr/bale/internal/catalog"
+	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/bale/recipes"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// arr is one of the apps that share Sonarr's code base. They read config.xml
+// and the same settings from the environment, answer the same API under
+// /api/v3, and have the same login form.
+type arr struct {
+	// name is the recipe's, and the name of its first instance.
+	name string
+
+	// program is the name of the app's process.
+	program string
+
+	// port is where the recipe has the web UI listen by default.
+	port string
+}
+
+func (a arr) config() string {
+	return ownerHome + "/.config/" + a.name
+}
+
+func (a arr) secrets() string {
+	return "/var/lib/bale/secrets/" + owner + "/" + a.name + ".json"
+}
+
+func (a arr) unit() string {
+	return "bale-" + a.name + ".service"
+}
+
+// arrAPI asks an arr app's API on port and returns the status code and the
+// body. bash speaks the HTTP, so the image needs no curl. The key goes into
+// the request as it is, which the letters and digits of a key from bale need
+// no escape for. With no key, the request carries none.
+func arrAPI(t *testing.T, instance *incus.Instance, method, port, path, key string) (int, string) {
+	t.Helper()
+
+	header := ""
+	if key != "" {
+		header = `X-Api-Key: ` + key + `\r\n`
+	}
+
+	out := sh(t, instance, `
+exec 3<>/dev/tcp/127.0.0.1/`+port+`
+printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n%bContent-Length: 0\r\n\r\n' '`+method+`' '`+path+`' '`+port+`' '`+header+`' >&3
+tr -d '\r' <&3
+`)
+
+	head, body, _ := strings.Cut(out, "\n\n")
+	statusLine, _, _ := strings.Cut(head, "\n")
+
+	fields := strings.Fields(statusLine)
+	require.GreaterOrEqual(t, len(fields), 2, "no status line from the app: %s", out)
+
+	code, err := strconv.Atoi(fields[1])
+	require.NoError(t, err, statusLine)
+
+	return code, body
+}
+
+// arrLogin signs in to an arr app's web UI on port and returns where the app
+// sends the browser after. The form goes as it is, which the owner's name and
+// the letters and digits of a password from bale need no escape for.
+func arrLogin(t *testing.T, instance *incus.Instance, port, user, password string) string {
+	t.Helper()
+
+	form := "username=" + user + "&password=" + password
+
+	return sh(t, instance, `
+exec 3<>/dev/tcp/127.0.0.1/`+port+`
+printf 'POST /login HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n\r\n%s' '`+port+`' '`+strconv.Itoa(len(form))+`' '`+form+`' >&3
+tr -d '\r' <&3 | sed --quiet 's/^Location: //Ip'
+`)
+}
+
+// apiKey returns the API key bale keeps for an instance.
+func apiKey(t *testing.T, instance *incus.Instance, name string) string {
+	t.Helper()
+
+	out := bale(t, instance, "secret", name, "api_key")
+	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
+
+	return strings.TrimSpace(out)
+}
+
+// shipped returns the recipe bale ships under name.
+func shipped(t *testing.T, name string) *recipe.Recipe {
+	t.Helper()
+
+	c, err := catalog.NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName(name)
+	require.NoError(t, err)
+
+	return r
+}
+
+// aptPackages returns the apt packages the shipped recipe name needs on the
+// instance's release.
+func aptPackages(t *testing.T, instance *incus.Instance, name string) []string {
+	t.Helper()
+
+	names, err := shipped(t, name).Apt.For(sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`))
+	require.NoError(t, err)
+
+	return names
+}
+
+// aptMarks says of each package whether apt holds it as installed by hand,
+// installed for another's sake, or not installed at all.
+func aptMarks(t *testing.T, instance *incus.Instance, names []string) map[string]string {
+	t.Helper()
+
+	out := sh(t, instance, `
+for name in `+strings.Join(names, " ")+`; do
+	if [ "$(dpkg-query --show --showformat='${db:Status-Status}' "$name" 2>/dev/null)" != installed ]; then
+		echo "$name missing"
+	elif apt-mark showauto "$name" | grep -qx "$name"; then
+		echo "$name auto"
+	else
+		echo "$name manual"
+	fi
+done
+`)
+
+	marks := make(map[string]string, len(names))
+
+	for line := range strings.Lines(out) {
+		name, mark, ok := strings.Cut(strings.TrimSpace(line), " ")
+		require.True(t, ok, line)
+
+		marks[name] = mark
+	}
+
+	return marks
+}
+
+// testArr installs an arr app with the apt packages it needs, checks what it
+// takes from bale, restarts it and shuts it down from its own web UI, and
+// removes it.
+func testArr(t *testing.T, app arr) {
+	instance := launch(t)
+	online(t, instance)
+
+	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+
+	before := files(t, instance)
+	packages := aptPackages(t, instance, app.name)
+	marksBefore := aptMarks(t, instance, packages)
+
+	step(t, "install", func(t *testing.T) {
+		out := bale(t, instance, "install", app.name, "--owner", owner)
+		assertUp(t, instance, app.name)
+
+		// The output names where the secrets are, and not the secrets.
+		key := apiKey(t, instance, app.name)
+		password := strings.TrimSpace(bale(t, instance, "secret", app.name, "webui_password"))
+		assert.Contains(t, out, "bale secret "+app.name+" prints its api_key and webui_password\n")
+		assert.NotContains(t, out, key)
+		assert.NotContains(t, out, password)
+
+		// The web UI's first user is the owner, with the password bale made.
+		// The app makes the user from config.xml once it has started, which
+		// can be seconds after it answers, and then takes both out of the
+		// file.
+		sh(t, instance, `
+for _ in $(seq 240); do
+	grep --quiet --extended-regexp '<(Username|Password)>' `+app.config()+`/config.xml || exit 0
+	sleep 0.5
+done
+
+echo "`+app.program+` left the user in config.xml" >&2
+journalctl --unit=`+app.unit()+` --output=cat | grep --extended-regexp 'Application started|initial user|no user existed' >&2
+exit 1
+`)
+
+		assert.Equal(t, "/", arrLogin(t, instance, app.port, owner, password))
+		assert.Contains(t, arrLogin(t, instance, app.port, owner, password[1:]), "loginFailed=true")
+
+		// Every package the release needs is there, and installed by name.
+		for name, mark := range aptMarks(t, instance, packages) {
+			assert.Equal(t, "manual", mark, "package %s", name)
+		}
+
+		// The web UI listens on loopback alone.
+		assert.Equal(t, app.port, status(t, instance, app.name).Inputs["port"])
+		assert.Equal(t, []string{"127.0.0.1:" + app.port}, slices.DeleteFunc(listening(t, instance), func(addr string) bool {
+			_, port, err := net.SplitHostPort(addr)
+
+			return err != nil || port != app.port
+		}))
+
+		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+app.config()))
+		assert.Equal(t, owner+" 600", sh(t, instance, "stat --format='%U %a' "+app.config()+"/config.xml"))
+		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' "+app.secrets()))
+
+		// The API takes the key bale made, and only that one.
+		code, body := arrAPI(t, instance, "GET", app.port, "/api/v3/system/status", key)
+		require.Equal(t, 200, code, body)
+
+		var system struct {
+			Version string `json:"version"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &system))
+
+		// With no --version, an install gets the first version of the lock
+		// that has a build for the machine, which is the first on both arches.
+		assert.Equal(t, shipped(t, app.name).Lock.Versions[0].Version, system.Version)
+
+		code, _ = arrAPI(t, instance, "GET", app.port, "/api/v3/system/status", key[1:])
+		assert.Equal(t, 401, code)
+
+		// The web UI asks for the owner's password before it shows anything,
+		// the API key among it. With its login off, it would hand the key to
+		// anyone who asked.
+		code, body = arrAPI(t, instance, "GET", app.port, "/initialize.json", "")
+		assert.Equal(t, 302, code, body)
+		assert.NotContains(t, body, key)
+
+		assert.Contains(t, bale(t, instance, "install", app.name, "--owner", owner), "is up to date")
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "settings_from_the_unit", func(t *testing.T) {
+		// What the unit's environment says wins over config.xml, which bale
+		// writes once and leaves to the app. The app writes none of these
+		// three into it.
+		sh(t, instance, `
+systemctl stop `+app.unit()+`
+runuser --user `+owner+` -- sed --in-place 's|</Config>|  <Port>9000</Port>\n  <BindAddress>*</BindAddress>\n  <UpdateAutomatically>True</UpdateAutomatically>\n</Config>|' `+app.config()+`/config.xml
+systemctl start `+app.unit()+`
+
+for _ in $(seq 120); do
+	(exec 3<>/dev/tcp/127.0.0.1/`+app.port+`) 2>/dev/null && exit 0
+	sleep 0.5
+done
+
+echo "`+app.program+` did not come up on port `+app.port+`" >&2
+exit 1
+`)
+
+		assertUp(t, instance, app.name)
+		assert.Equal(t, []string{"127.0.0.1:" + app.port}, slices.DeleteFunc(listening(t, instance), func(addr string) bool {
+			_, port, err := net.SplitHostPort(addr)
+
+			return err != nil || (port != app.port && port != "9000")
+		}))
+
+		// The app leaves versions to bale.
+		code, body := arrAPI(t, instance, "GET", app.port, "/api/v3/config/host", apiKey(t, instance, app.name))
+		require.Equal(t, 200, code, body)
+
+		var host struct {
+			UpdateMechanism     string `json:"updateMechanism"`
+			UpdateAutomatically bool   `json:"updateAutomatically"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &host))
+		assert.Equal(t, "external", host.UpdateMechanism)
+		assert.False(t, host.UpdateAutomatically)
+
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "restart_from_the_web_ui", func(t *testing.T) {
+		// Sonarr 5 and Radarr 7 restart inside their own process. The app
+		// listens again, and says so, and the unit keeps its run, so a crash
+		// that systemd started again would not pass.
+		unit := "systemctl show " + app.unit() + " --property=InvocationID,NRestarts"
+		run := sh(t, instance, unit)
+
+		started := `journalctl --unit=` + app.unit() + ` --output=cat | grep --count 'Now listening on'`
+		before := sh(t, instance, started)
+
+		code, body := arrAPI(t, instance, "POST", app.port, "/api/v3/system/restart", apiKey(t, instance, app.name))
+		require.Equal(t, 200, code, body)
+
+		sh(t, instance, `
+for _ in $(seq 120); do
+	if [ "$(`+started+`)" -gt `+before+` ] && (exec 3<>/dev/tcp/127.0.0.1/`+app.port+`) 2>/dev/null; then
+		exit 0
+	fi
+	sleep 0.5
+done
+
+echo "`+app.program+` did not come back after its restart" >&2
+systemctl status `+app.unit()+` --no-pager >&2
+exit 1
+`)
+
+		assert.Equal(t, run, sh(t, instance, unit))
+		assertUp(t, instance, app.name)
+		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact "+app.program))
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "shutdown_from_the_web_ui", func(t *testing.T) {
+		// The app exits 0, and the unit starts it again. Only systemctl stop
+		// or bale stops an app.
+		run := sh(t, instance, "systemctl show "+app.unit()+" --property=InvocationID --value")
+
+		code, body := arrAPI(t, instance, "POST", app.port, "/api/v3/system/shutdown", apiKey(t, instance, app.name))
+		require.Equal(t, 200, code, body)
+
+		sh(t, instance, `
+for _ in $(seq 120); do
+	now=$(systemctl show `+app.unit()+` --property=InvocationID --value)
+	if [ -n "$now" ] && [ "$now" != `+run+` ] && (exec 3<>/dev/tcp/127.0.0.1/`+app.port+`) 2>/dev/null; then
+		exit 0
+	fi
+	sleep 0.5
+done
+
+echo "`+app.program+` did not come back after its shutdown" >&2
+systemctl status `+app.unit()+` --no-pager >&2
+exit 1
+`)
+
+		assertUp(t, instance, app.name)
+		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact "+app.program))
+		bale(t, instance, "doctor")
+	})
+
+	step(t, "remove", func(t *testing.T) {
+		bale(t, instance, "remove", app.name, "--purge")
+
+		sh(t, instance, "! test -e "+app.config())
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/secrets"))
+		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
+
+		// bale removes no package. One it installed, or took over from apt,
+		// goes back to apt as installed for another's sake, and one that was
+		// installed by hand stays so.
+		want := make(map[string]string, len(packages))
+
+		for _, name := range packages {
+			want[name] = "auto"
+			if marksBefore[name] == "manual" {
+				want[name] = "manual"
+			}
+		}
+
+		assert.Equal(t, want, aptMarks(t, instance, packages))
+
+		assertNoStrays(t, before, files(t, instance))
+	})
+}
+
+func TestSonarr(t *testing.T) {
+	testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989"})
+}
+
+func TestRadarr(t *testing.T) {
+	testArr(t, arr{name: "radarr", program: "Radarr", port: "7878"})
+}
