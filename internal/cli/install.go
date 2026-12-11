@@ -244,6 +244,11 @@ func readSecretFile(path string) (string, error) {
 
 	defer f.Close()
 
+	// A pipe, such as <(...), is fine, and a directory is the wrong path.
+	if info, err := f.Stat(); err == nil && info.IsDir() {
+		return "", errors.Invalid("secret file %s is a directory", path)
+	}
+
 	// A pipe or a device could go on without end, so the read stops one byte
 	// past the most a secret may hold.
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretSize+1))

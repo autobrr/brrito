@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/autobrr/bale/internal/host"
@@ -61,6 +62,11 @@ func TestExitCode(t *testing.T) {
 			name: "missing_secret_file",
 			args: []string{"install", "keeper", "--owner=ze0s", "--secret-file=password=/nonexistent/bale-secret"},
 			want: exitInvalid, wantErr: "no such file or directory",
+		},
+		{
+			name: "secret_file_is_a_directory",
+			args: []string{"install", "keeper", "--owner=ze0s", "--secret-file=password=/"},
+			want: exitInvalid, wantErr: "secret file / is a directory",
 		},
 		{name: "unknown_instance", args: []string{"remove", "nope"}, want: exitInvalid, wantErr: "instance not found"},
 		{
@@ -164,4 +170,17 @@ func TestExitCode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The shell commands of completion write to the output the caller set, as
+// every other command does.
+func TestCompletion(t *testing.T) {
+	a, _ := newTestApp(t)
+
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		out := mustRun(t, a, "completion", shell)
+		assert.Contains(t, out, "completion", shell)
+	}
+
+	assert.True(t, strings.HasPrefix(mustRun(t, a, "completion", "bash"), "# bash completion V2 for bale"))
 }

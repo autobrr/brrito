@@ -42,6 +42,13 @@ func Execute() int {
 // returns is about the command line: an unknown command, or a flag cobra
 // could not parse.
 func execute(ctx context.Context, root *cobra.Command) error {
+	// cobra adds the completion command as it runs, after this, and its shell
+	// commands write to the output the root has when they are made. Made here,
+	// once the caller set the output, their arguments are checked as every
+	// other command's are.
+	root.InitDefaultCompletionCmd()
+	markArgs(root)
+
 	command, err := root.ExecuteContextC(ctx)
 	if err != nil && command == root {
 		return errors.MarkInvalid(err)
@@ -83,16 +90,11 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandSecret(a))
 	command.AddCommand(CommandVersion())
 
-	// Wrong arguments and flags are bad input, as a broken bale.toml is.
+	// Wrong flags are bad input, as a broken bale.toml is. execute marks
+	// wrong arguments.
 	command.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return errors.MarkInvalid(err)
 	})
-
-	// cobra adds help and completion as it runs, after this. Added now, their
-	// arguments are checked the same way.
-	command.InitDefaultHelpCmd()
-	command.InitDefaultCompletionCmd()
-	markArgs(command)
 
 	return command
 }
