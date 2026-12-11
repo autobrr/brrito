@@ -360,8 +360,9 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 
 	sha256 := strings.ToLower(req.SHA256)
 
-	// bale.toml names the build an instance runs on every apply. The same
-	// bytes cannot be another build, so other variants still need their own.
+	// bale.toml asks for the build the instance runs, by its url and sha256,
+	// on every apply. Those bytes were built for the variants the instance
+	// has, so other variants need the url of another build.
 	if i.recorded != nil && i.recorded.URL == req.URL && i.recorded.SHA256 == sha256 {
 		if err := i.sameVariants(); err != nil {
 			return err

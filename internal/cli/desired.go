@@ -105,9 +105,10 @@ func asked(req engine.Request) desired.Instance {
 	}
 }
 
-// restoreDesired puts the file back after an apply that failed, which
-// already put back what it changed on the machine: any but an
-// *engine.HookError.
+// restoreDesired puts the file back after a command that failed and left
+// the machine as it was: an install that rolled back, which is any error but
+// an *engine.HookError, or a remove that comes back as an
+// *engine.UntouchedError.
 func (a *app) restoreDesired(err error, before *desired.File) error {
 	if restoreErr := a.desired.Write(before); restoreErr != nil {
 		return errors.Join(err, errors.Wrap(restoreErr, "could not put back %s", a.desired.Path()))

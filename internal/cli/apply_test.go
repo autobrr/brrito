@@ -195,6 +195,27 @@ func TestRemove_Desired(t *testing.T) {
 	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s", Name: "second"}}, readDesired(t, f))
 }
 
+// A remove that fails partway leaves the entry out, so the next apply takes
+// the rest and does not install it again.
+func TestRemove_Desired_Partway(t *testing.T) {
+	a, f := newTestApp(t)
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+
+	// A directory in place of the config file stops the purge after the
+	// unit went.
+	require.NoError(t, f.Remove(testConfig+"/config.toml"))
+	require.NoError(t, f.MkdirAll(testConfig+"/config.toml/kept", 0o755))
+
+	_, err := run(t, a, "remove", "demo", "--purge")
+	require.ErrorContains(t, err, "ze0s/demo is partly removed, and bale remove demo --purge takes the rest: ")
+	assert.Empty(t, readDesired(t, f))
+
+	out := mustRun(t, a, "apply")
+	assert.True(t, strings.HasSuffix(out, "ze0s/demo is removed\n"), out)
+	assert.NotContains(t, out, "is installed")
+	assert.Empty(t, listed(t, a))
+}
+
 func TestApply(t *testing.T) {
 	a, f := newTestApp(t)
 	writeDesired(t, f, desiredPath, `
@@ -348,10 +369,15 @@ recipe = "nope"
 owner  = "ze0s"
 `)
 
-	_, err := run(t, a, "apply")
+	// A dry run shows the same.
+	out, err := run(t, a, "apply", "--dry-run")
+	require.ErrorContains(t, err, "removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since not every instance applied")
+	assert.NotContains(t, out, "remove ze0s/demo")
+
+	_, err = run(t, a, "apply")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "could not find recipe")
-	assert.Contains(t, err.Error(), "removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since an instance failed")
+	assert.Contains(t, err.Error(), "removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since not every instance applied")
 
 	assert.Equal(t, []string{"demo", "second"}, listed(t, a))
 }
@@ -408,40 +434,53 @@ func (c cancelAfterInstall) Install(ctx context.Context, req engine.Request) (*e
 
 // A canceled apply starts no other instance, and removes none.
 func TestApply_Canceled(t *testing.T) {
-	a, f := newTestApp(t)
-	mustRun(t, a, "install", "demo", "--owner=ze0s")
+	tests := []struct {
+		name    string
+		entries string
+		wantErr []string
+	}{
+		{
+			name:    "before_an_instance",
+			entries: "\n[[instance]]\nrecipe = \"keeper\"\nowner = \"ze0s\"\n",
+			wantErr: []string{
+				"applied none of ze0s/keeper: context canceled",
+				"removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since not every instance applied",
+			},
+		},
+		{
+			name:    "before_the_removes",
+			wantErr: []string{"removed none of ze0s/demo: context canceled"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, f := newTestApp(t)
+			mustRun(t, a, "install", "demo", "--owner=ze0s")
 
-	writeDesired(t, f, desiredPath, `
-schema = 1
+			writeDesired(t, f, desiredPath, "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\nname = \"second\"\n"+tt.entries)
 
-[[instance]]
-recipe = "demo"
-owner  = "ze0s"
-name   = "second"
+			e, err := a.engine()
+			require.NoError(t, err)
 
-[[instance]]
-recipe = "keeper"
-owner  = "ze0s"
-`)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 
-	e, err := a.engine()
-	require.NoError(t, err)
+			a.engine = func() (engineService, error) { return cancelAfterInstall{engineService: e, cancel: cancel}, nil }
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+			command := newRootCommand(a)
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"apply"})
 
-	a.engine = func() (engineService, error) { return cancelAfterInstall{engineService: e, cancel: cancel}, nil }
+			err = command.ExecuteContext(ctx)
+			require.ErrorIs(t, err, context.Canceled)
 
-	command := newRootCommand(a)
-	command.SetOut(io.Discard)
-	command.SetErr(io.Discard)
-	command.SetArgs([]string{"apply"})
+			for _, want := range tt.wantErr {
+				assert.ErrorContains(t, err, want)
+			}
 
-	err = command.ExecuteContext(ctx)
-	require.ErrorIs(t, err, context.Canceled)
-	assert.ErrorContains(t, err, "applied none of ze0s/keeper: context canceled")
-	assert.ErrorContains(t, err, "removed none of ze0s/demo")
-
-	a.engine = func() (engineService, error) { return e, nil }
-	assert.Equal(t, []string{"demo", "second"}, listed(t, a))
+			a.engine = func() (engineService, error) { return e, nil }
+			assert.Equal(t, []string{"demo", "second"}, listed(t, a))
+		})
+	}
 }

@@ -9,8 +9,19 @@ import (
 )
 
 // Remove takes an instance off the machine. What the app wrote, its config
-// and its data, stays unless purge is set.
-func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
+// and its data, stays unless purge is set. A remove that fails before it
+// takes anything away comes back as an *UntouchedError.
+func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err error) {
+	// Set before the first step that changes the machine. Once one has, the
+	// instance is not whole, even when it fails.
+	touched := false
+
+	defer func() {
+		if err != nil && !touched {
+			err = &UntouchedError{Instance: key, Err: err}
+		}
+	}()
+
 	unlock, err := e.state.Lock()
 	if err != nil {
 		return errors.Wrap(err, "could not start remove")
@@ -52,6 +63,8 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 
 		e.listener(Event{Type: EventStep, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
 
+		touched = true
+
 		if err := r.Delete(ctx, purge); err != nil {
 			return errors.Wrap(err, "could not remove instance: %s", key)
 		}
@@ -68,6 +81,10 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 		e.listener(Event{Type: EventStepDone, Instance: key, Action: action, Kind: last.Kind, ID: last.ID})
 	}
 
+	// An instance with no resources left is gone from the machine already,
+	// from a remove that failed before.
+	touched = true
+
 	// An apply that was killed may have left its journal, and with the
 	// instance gone there is nothing for it to undo.
 	if err := e.host.Remove(e.journalPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -79,4 +96,19 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) error {
 	}
 
 	return nil
+}
+
+// UntouchedError is a remove that failed before it took anything off the
+// machine, so the instance is still whole.
+type UntouchedError struct {
+	Instance state.Key
+	Err      error
+}
+
+func (e *UntouchedError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *UntouchedError) Unwrap() error {
+	return e.Err
 }

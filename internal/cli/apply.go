@@ -25,7 +25,7 @@ its change in place, and runs again at the next apply. The removes wait for a
 run in which every instance applies, so that a typo in a name never takes an
 app away. So an instance that takes the port or the name of one the file
 drops needs a bale remove of that one first. Ctrl-C stops the apply before the
-next instance.
+next instance, and before its removes.
 
 With no bale.toml yet, bale writes one from what is installed. --config checks
 another file, writes it as /etc/bale/bale.toml and applies it. A dry run plans
@@ -148,7 +148,7 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 // keptUnlisted says why the apply removed none of the instances the file
 // does not list.
 func (a *app) keptUnlisted(unlisted []state.Key) error {
-	return errors.New("removed none of %s, which %s does not list, since an instance failed", joinKeys(unlisted), a.desired.Path())
+	return errors.New("removed none of %s, which %s does not list, since not every instance applied", joinKeys(unlisted), a.desired.Path())
 }
 
 // applied returns the file to apply, and whether it has to be written first:

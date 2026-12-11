@@ -70,7 +70,7 @@ An install that fails puts back everything it changed, short of removing a packa
 
 ### bale.toml
 
-`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. It holds no secret. `bale install` and `bale remove` write it, and the first of them writes it from what is installed. When bale changes the file it writes all of it again, and a comment in it does not survive.
+`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. It holds no secret. `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
 
 ```toml
 schema = 1
@@ -98,7 +98,7 @@ sudo bale apply --config /root/bale.toml
 
 The environment gives secrets, as `BALE_SECRET_<NAME>`, that an app does not have yet. An app keeps the secrets it has, through a remove without `--purge` too.
 
-bale applies the file as root, so it reads one that only root can change, and refuses a symlink, since it writes the file whole. When bale writes the file for the first time, from what is installed, an input or variant goes in only where it is not the recipe's default.
+bale applies the file as root, so it reads the file only when root owns it and no one else can write it, and refuses a symlink, since it writes the file whole. It checks the file and not `/etc/bale`, so keep that directory root's too. When bale writes the file for the first time, from what is installed, an input or variant goes in only where it is not the recipe's default.
 
 ## Building
 
