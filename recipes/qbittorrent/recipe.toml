@@ -63,3 +63,23 @@ exec = "{{bin}}/qbittorrent-nox --profile={{config_dir}} --webui-port={{inputs.w
 [health]
 http = "/"
 port = "{{inputs.webui_port}}"
+
+# qBittorrent has no base URL to be told: its web UI writes its links
+# relative to the page, and answers at the root, so nginx strips the base URL
+# from each request. Its own login sits behind the login of nginx, which an
+# instance turns off with basic_auth=false.
+#
+# The seeded config has what qBittorrent needs behind nginx, which a config
+# from before routes lacks until its owner sets it in the web UI:
+#
+# - No check of the Host header. qBittorrent refuses a Host with another port
+#   than its own, as nginx hands on from a browser that came through a tunnel
+#   or a port that is not 80. With any name allowed, which is its default,
+#   the port is all the check holds a browser to.
+# - 127.0.0.1 as a proxy it trusts, so it takes the address nginx names as
+#   the client's. It bans an address after five failed logins, and without
+#   this every request through nginx comes from 127.0.0.1, so five keep
+#   everyone from signing in for an hour.
+[route]
+port  = "{{inputs.webui_port}}"
+strip = true

@@ -55,12 +55,24 @@ exec = "{{bin}}/qui serve --config-dir={{config_dir}}"
 # Versions are bale's to change. The program is in bale's store, which its
 # owner cannot write, so qui's own update fails on it. With these, the web UI
 # offers no update and qui asks no server for one.
+#
+# Behind nginx qui answers under its base URL, which it wants with a slash at
+# each end. Without nginx the variable is empty and left out, and the base
+# URL is what config.toml says.
 [service.env]
 QUI__HOST                = "{{inputs.host}}"
 QUI__PORT                = "{{inputs.port}}"
+QUI__BASE_URL            = "{{route_path}}"
 QUI__CHECK_FOR_UPDATES   = "false"
 QUI__DISABLE_SELF_UPDATE = "true"
 
+# qui answers this at the root whatever its base URL is. Under the base URL
+# every path gets the web UI's page, which says nothing of qui's health.
 [health]
 http = "/health"
+port = "{{inputs.port}}"
+
+# qui has its own login, and its API takes a key. Both sit behind the login
+# of nginx, which an instance turns off with basic_auth=false.
+[route]
 port = "{{inputs.port}}"
