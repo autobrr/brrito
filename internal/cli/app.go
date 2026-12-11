@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/autobrr/bale/internal/catalog"
+	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
@@ -40,6 +42,7 @@ type engineService interface {
 	Secrets(key state.Key) (map[string]string, error)
 
 	Find(name string) (state.Key, error)
+	Recipe(name string) (*recipe.Recipe, error)
 	List(ctx context.Context) ([]engine.Status, error)
 	Status(ctx context.Context, key state.Key) (*engine.Status, error)
 	Logs(ctx context.Context, key state.Key, lines int) (string, error)
@@ -50,6 +53,9 @@ type app struct {
 	// engine builds the engine when a command first needs it. A command
 	// that needs none, such as version, then runs as any user.
 	engine func() (engineService, error)
+	// desired is bale.toml. A command that reads it builds the engine
+	// first, which checks for root.
+	desired desiredRepo
 	// sudoUser is who ran bale through sudo, empty when nobody did.
 	sudoUser string
 	// environ is the environment bale runs in, which can give secrets.
@@ -59,6 +65,7 @@ type app struct {
 func newApp() *app {
 	return &app{
 		engine:   newEngine,
+		desired:  desired.NewRepo(host.NewLocal(), desiredPath, desiredLock),
 		sudoUser: os.Getenv("SUDO_USER"),
 		environ:  os.Environ(),
 	}

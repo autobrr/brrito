@@ -339,10 +339,12 @@ func TestAutobrr(t *testing.T) {
 		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'bale-*' 2>&1 || true"))
 		assert.Equal(t, brokenLinks, sh(t, instance, "find /etc/systemd/system -xtype l | sort"))
 
-		// What bale keeps for itself: the lock, the place for instances,
-		// and downloads and artifacts for the next install.
-		assert.Equal(t, "cache\ninstances\nlock", sh(t, instance, "ls -A /var/lib/bale"))
+		// What bale keeps for itself: the locks, the place for instances,
+		// downloads and artifacts for the next install, and a bale.toml that
+		// lists no app.
+		assert.Equal(t, "cache\ndesired.lock\ninstances\nlock", sh(t, instance, "ls -A /var/lib/bale"))
 		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/instances"))
+		assert.Equal(t, "0", sh(t, instance, "grep --count --fixed-strings '[[instance]]' /etc/bale/bale.toml || true"))
 
 		assertNoStrays(t, before, files(t, instance))
 	})
@@ -359,7 +361,7 @@ func assertNoStrays(t *testing.T, before, after []string) {
 
 	kept := func(name string) bool {
 		// bale's own directories are checked on their own.
-		return under(name, "/opt/bale") || under(name, "/var/lib/bale") ||
+		return under(name, "/opt/bale") || under(name, "/var/lib/bale") || under(name, "/etc/bale") ||
 			// The directory above an app's config is the owner's, and bale
 			// leaves it once it made it.
 			name == ownerHome+"/.config" ||

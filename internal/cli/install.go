@@ -5,8 +5,10 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/pkg/errors"
 
@@ -19,6 +21,10 @@ The app runs as the owner, under systemd. A second instance of an app needs a
 name of its own. An install that fails puts back everything it changed, but
 for a hook that fails on an instance that was installed before: the rest of
 the change stays, and the next install or repair runs the hook again.
+
+The flags go into the instance's entry in /etc/bale/bale.toml, which bale
+apply reads, and the entry is what bale installs. So an instance keeps the
+--version, --url and --set it was given until another install changes them.
 
 --url installs a build of your own in place of one the recipe pins, from an
 https URL or an absolute path on this machine. It needs --sha256, and the
@@ -109,11 +115,36 @@ func CommandInstall(a *app) *cobra.Command {
 	return command
 }
 
+// install folds the request into the instance's entry in bale.toml, writes
+// the file and applies the entry. The entry is what the engine gets, so an
+// instance installed with --version or --url keeps it through a later
+// install that names neither.
 func (a *app) install(ctx context.Context, out *printer, req engine.Request, dryRun bool) error {
 	e, err := a.engine()
 	if err != nil {
 		return err
 	}
+
+	unlock, err := a.lockDesired(dryRun)
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
+
+	f, made, err := a.desiredFile(ctx, e)
+	if err != nil {
+		return err
+	}
+
+	before := &desired.File{Instances: slices.Clone(f.Instances)}
+
+	entry, err := f.Ask(asked(req))
+	if err != nil {
+		return errors.Wrap(err, "could not add instance to %s", a.desired.Path())
+	}
+
+	req = request(entry, req.Secrets, req.SecretEnv)
 
 	if dryRun {
 		plan, err := e.Plan(ctx, req)
@@ -124,13 +155,36 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 		return out.plan(plan)
 	}
 
+	// The file goes first. A kill before the apply ends leaves it ahead of
+	// the machine, and the next apply carries on. A file the install leaves
+	// as it was is not written, and keeps its comments.
+	write := made || !before.Equal(f)
+	if write {
+		if err := a.desired.Write(f); err != nil {
+			return err
+		}
+	}
+
 	e.OnEvent(out.event)
 
+	// A hook that failed on an instance that was there leaves the rest of
+	// the apply in place, which the file then says.
 	plan, err := e.Install(ctx, req)
+	if _, kept := errors.AsType[*engine.HookError](err); err != nil && write && !kept {
+		return a.restoreDesired(err, before)
+	}
+
 	if err != nil {
 		return err
 	}
 
+	installed(out, plan)
+
+	return nil
+}
+
+// installed says what an apply of one instance did.
+func installed(out *printer, plan *engine.Plan) {
 	if plan.Changes() {
 		out.line("%s %s is installed", plan.Instance.Key, build(plan.Instance))
 	} else {
@@ -142,8 +196,6 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 	if len(plan.Secrets) > 0 {
 		out.line("bale secret %s prints its %s", plan.Instance.Name, strings.Join(plan.Secrets, " and "))
 	}
-
-	return nil
 }
 
 // maxSecretSize is the most a file given with --secret-file may hold. A

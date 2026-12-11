@@ -54,8 +54,11 @@ func (e *Engine) resolveSecrets(i *instance, req Request) error {
 	maps.Copy(i.secrets, kept)
 
 	for _, name := range slices.Sorted(maps.Keys(i.recipe.Secrets)) {
+		// The environment can be set for more than one app, so its value
+		// gives a secret the instance has yet to make, and never fails one
+		// it keeps.
 		given, isGiven := req.Secrets[name]
-		if !isGiven {
+		if _, isKept := kept[name]; !isGiven && !isKept {
 			given, isGiven = req.SecretEnv[name]
 		}
 

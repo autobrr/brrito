@@ -56,6 +56,20 @@ func TestInstall_Custom(t *testing.T) {
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}})
 	require.EqualError(t, err, "instance ze0s/torrent runs a custom build: give the url of a build with libtorrent=1.2, or a version from the lock")
 
+	// So does the build it runs, named again as bale.toml names it.
+	_, err = e.Plan(t.Context(), Request{
+		Recipe: "torrent",
+		Owner:  "ze0s",
+		Set:    map[string]string{"libtorrent": "1.2"},
+		URL:    ownURL,
+		SHA256: strings.ToUpper(ownSHA256),
+	})
+	require.EqualError(t, err, "instance ze0s/torrent runs a custom build: give the url of a build with libtorrent=1.2, or a version from the lock")
+
+	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", URL: ownURL, SHA256: ownSHA256, Set: map[string]string{"port": "8091"}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"libtorrent": "2.1"}, plan.Instance.Variants)
+
 	// With a URL it is another custom build, and inputs change as ever.
 	plan, err = e.Install(t.Context(), Request{
 		Recipe: "torrent",

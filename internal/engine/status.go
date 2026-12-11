@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
@@ -30,6 +31,11 @@ type Health struct {
 	OK  bool
 	// Detail says what the check got when the app is not up.
 	Detail string
+}
+
+// Recipe returns the recipe with a name, as this bale ships it.
+func (e *Engine) Recipe(name string) (*recipe.Recipe, error) {
+	return e.recipes.FindByName(name) //nolint:wrapcheck // The catalog names the recipe.
 }
 
 // Find returns the key of the instance with a name. A name is used once on
