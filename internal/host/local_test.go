@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func TestLocal_Run(t *testing.T) {
@@ -410,4 +411,14 @@ func TestLocal_Run_NoProgram(t *testing.T) {
 
 	_, exited := errors.AsType[*ExitError](err)
 	assert.False(t, exited)
+}
+
+// A pipe at the name does not hold OpenRegular up, as it would an open that
+// waits for a writer.
+func TestLocal_OpenRegular_Pipe(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "pipe")
+	require.NoError(t, unix.Mkfifo(name, 0o600))
+
+	_, _, err := NewLocal().OpenRegular(name)
+	require.ErrorIs(t, err, ErrNotFile)
 }

@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"testing"
 
 	"github.com/autobrr/bale/internal/desired"
@@ -27,6 +29,9 @@ func TestUpgrade(t *testing.T) {
 	assert.Equal(t, `ze0s/torrent is up to date on 5.3.0
 ze0s/torrent is held from 5.3.1 by its version in /etc/bale/bale.toml
 `, mustRun(t, a, "upgrade"))
+
+	// A program reads the same from the plan.
+	assert.Contains(t, mustRun(t, a, "upgrade", "-o", "json"), `"version":"5.3.0","held_from":"5.3.1"`)
 
 	// No install or apply moves the app to a version its entry allows:
 	// that is the upgrade's to do.
@@ -64,7 +69,31 @@ ze0s/torrent is held from 5.3.1 by its version in /etc/bale/bale.toml
 	assert.Equal(t, "ze0s/torrent is up to date on 5.3.1\n", mustRun(t, a, "upgrade"))
 	assert.Equal(t, "ze0s/torrent is up to date on 5.3.1\n", mustRun(t, a, "upgrade", "torrent"))
 	assert.Equal(t, "ze0s/torrent 5.3.1 libtorrent=2.1 is up to date\n", mustRun(t, a, "upgrade", "--dry-run"))
-	assert.Empty(t, mustRun(t, a, "upgrade", "-o", "json"))
+
+	// A program gets the plan of an app that stayed too, with no version
+	// it ran before.
+	out = mustRun(t, a, "upgrade", "-o", "json")
+	assert.Contains(t, out, `"version":"5.3.1"`)
+	assert.Contains(t, out, `"changes":false`)
+	assert.NotContains(t, out, `"running"`)
+	assert.Len(t, lines(out), 1)
+}
+
+// With --output=json the plan follows the events of the app it is of.
+func TestUpgrade_JSON(t *testing.T) {
+	a, _ := newTestApp(t)
+
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--version", "5.3.0")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--version", "latest")
+
+	out := lines(mustRun(t, a, "upgrade", "-o", "json"))
+	require.NotEmpty(t, out)
+
+	for _, event := range out[:len(out)-1] {
+		assert.Contains(t, event, `"type":`)
+	}
+
+	assert.Contains(t, out[len(out)-1], `"version":"5.3.1","running":"5.3.0"`)
 }
 
 // An app keeps its variant through an upgrade, and with it the newest
@@ -136,8 +165,11 @@ func TestUpgrade_Names(t *testing.T) {
 	require.EqualError(t, err, "instance ze0s/torrent is not in /etc/bale/bale.toml: bale install adds it")
 	assert.True(t, errors.IsInvalid(err))
 
-	// With no name it is left out, and stays on its version.
-	assert.Equal(t, "ze0s/other is up to date on 5.3.1\n", mustRun(t, a, "upgrade"))
+	// With no name it is left out, which the upgrade says, and stays on its
+	// version.
+	assert.Equal(t, `ze0s/torrent is not in /etc/bale/bale.toml, and is left as it is
+ze0s/other is up to date on 5.3.1
+`, mustRun(t, a, "upgrade"))
 	assert.Contains(t, mustRun(t, a, "status", "torrent"), "Version:  5.3.0\n")
 }
 
@@ -187,4 +219,91 @@ version = "5.4"
 	assert.True(t, errors.IsInvalid(err))
 	assert.Contains(t, out, "ze0s/demo stays on 2.0.0, and is changed as /etc/bale/bale.toml asks\n")
 	assert.Contains(t, readFile(t, f, testConfig+"/managed.conf"), "port=7480\n")
+}
+
+// An entry that would move its app down is refused, and the apps after it
+// are still upgraded.
+func TestUpgrade_NeverDown(t *testing.T) {
+	a, f := newTestApp(t)
+
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--name", "other", "--version", "5.3.0")
+
+	writeDesired(t, f, desiredPath, `schema = 1
+
+[[instance]]
+recipe = "torrent"
+owner = "ze0s"
+version = "5.3.0"
+
+[[instance]]
+recipe = "torrent"
+owner = "ze0s"
+name = "other"
+`)
+
+	out, err := run(t, a, "upgrade")
+	require.EqualError(t, err, "instance ze0s/torrent runs 5.3.1, and its version 5.3.0 allows 5.3.0 at most: an upgrade moves no app to an older version, which bale install --version does")
+	assert.True(t, errors.IsInvalid(err))
+	assert.Contains(t, out, "ze0s/other is moved from 5.3.0 to 5.3.1\n")
+	assert.Contains(t, mustRun(t, a, "status", "torrent"), "Version:  5.3.1\n")
+
+	// The install is what moves it down.
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--version", "5.3.0")
+	assert.Contains(t, mustRun(t, a, "status", "torrent"), "Version:  5.3.0\n")
+}
+
+// An entry that names a build of the user's own is the apply's to install,
+// though the app still runs a version of the lock.
+func TestUpgrade_EntryWithURL(t *testing.T) {
+	a, f := newTestApp(t)
+
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--version", "5.3.0")
+
+	writeDesired(t, f, desiredPath, `schema = 1
+
+[[instance]]
+recipe = "torrent"
+owner = "ze0s"
+url = "https://example.com/own/torrent.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+`)
+
+	assert.Equal(t, "ze0s/torrent runs a build of your own, which only --url or --version changes\n", mustRun(t, a, "upgrade"))
+	assert.Contains(t, mustRun(t, a, "status", "torrent"), "Version:  5.3.0\n")
+}
+
+// A canceled upgrade starts no other app, and names those it left.
+func TestUpgrade_Canceled(t *testing.T) {
+	a, _ := newTestApp(t)
+
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--version", "5.3.0")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--version", "latest")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--name", "other", "--version", "5.3.0")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--name", "other", "--version", "latest")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--name", "third", "--version", "5.3.0")
+	mustRun(t, a, "install", "torrent", "--owner", "ze0s", "--name", "third", "--version", "latest")
+
+	e, err := a.engine()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	a.engine = func() (engineService, error) { return cancelAfterInstall{engineService: e, cancel: cancel}, nil }
+
+	command := newRootCommand(a)
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"upgrade"})
+
+	err = execute(ctx, command)
+	require.ErrorIs(t, err, context.Canceled)
+	require.EqualError(t, err, "upgraded none of ze0s/other, ze0s/third: context canceled")
+
+	a.engine = func() (engineService, error) { return e, nil }
+
+	assert.Contains(t, mustRun(t, a, "status", "torrent"), "Version:  5.3.1\n")
+	assert.Contains(t, mustRun(t, a, "status", "other"), "Version:  5.3.0\n")
+	assert.Contains(t, mustRun(t, a, "status", "third"), "Version:  5.3.0\n")
 }

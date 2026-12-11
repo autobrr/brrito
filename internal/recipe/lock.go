@@ -127,20 +127,20 @@ func (l *Lock) Lists(constraint string) bool {
 	})
 }
 
-// Newer reports whether version a is newer than version b. Two versions of
-// numbers and dots compare by their numbers. Any other pair goes by the
-// lock, which lists the newest first, and a version the lock does not list
-// is not known to be newer or older.
+// Newer reports whether version a is newer than version b. It goes by the
+// numbers a version starts with, so 5.1.0-rc1 is newer than 5.0.3, listed or
+// not. Two versions that start with the same numbers, or with none, go by
+// the lock, which lists the newest first. One of those that the lock does
+// not list is not known to be newer or older.
 func (l *Lock) Newer(a, b string) bool {
 	if a == b {
 		return false
 	}
 
-	left, leftOK := versionNumbers(a)
-	right, rightOK := versionNumbers(b)
+	left, right := leadingNumbers(a), leadingNumbers(b)
 
-	if leftOK && rightOK {
-		return slices.Compare(left, right) > 0
+	if order := slices.Compare(left, right); left != nil && right != nil && order != 0 {
+		return order > 0
 	}
 
 	at := func(version string) int {
@@ -150,6 +150,22 @@ func (l *Lock) Newer(a, b string) bool {
 	first, second := at(a), at(b)
 
 	return first >= 0 && second >= 0 && first < second
+}
+
+// leadingNumbers returns the numbers a version starts with: 5.0.3 for
+// 5.0.3-rc1, and none for a version such as nightly.
+func leadingNumbers(version string) []uint64 {
+	end := strings.IndexFunc(version, func(r rune) bool { return r != '.' && (r < '0' || r > '9') })
+	if end < 0 {
+		end = len(version)
+	}
+
+	numbers, ok := versionNumbers(strings.TrimRight(version[:end], "."))
+	if !ok {
+		return nil
+	}
+
+	return numbers
 }
 
 // Artifact returns the version's artifact for arch and the variant values.

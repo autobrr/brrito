@@ -14,14 +14,17 @@ import (
 
 const upgradeLong = `Move installed apps to the newest version this bale pins.
 
-With no name every installed app is upgraded, and with names only those. An
-app moves to the newest version its entry in /etc/bale/bale.toml allows, and
-never to an older one. The entry's version is the limit: with none, or with
-latest, the app takes the newest version there is. A line such as 5.1 keeps
-it on the newest 5.1, and a full version such as 5.1.2 keeps it where it is.
-bale install --version changes the limit. A newer bale pins newer versions,
-and no other command moves an app to one: install, apply and repair keep the
-version an app runs while its entry allows it.
+With no name every installed app that /etc/bale/bale.toml lists is upgraded,
+and with names only those. An app moves to the newest version its entry in
+the file allows, and never to an older one: an entry that would move the app
+down is refused, and bale install --version is what moves one down.
+
+The entry's version is the limit. With none, or with latest, the app takes
+the newest version there is. A line such as 5.1 keeps it on the newest 5.1,
+and a full version such as 5.1.2 keeps it where it is. bale install --version
+changes the limit. A newer bale pins newer versions, and no other command
+moves an app to one: install, apply and repair keep the version an app runs
+while its entry allows it.
 
 The app stops while bale copies the files its recipe names as data, such as
 its database, and starts on the new version. When it does not come up, bale
@@ -30,7 +33,10 @@ puts back the version before and those files, as they were.
 An app that runs a build of your own, from --url, is left alone, and so is
 one that comes as a package, which apt upgrades. An app that fails is put
 back and the others still run. What else an app's entry asks for is applied
-with the upgrade, as bale apply does.`
+with the upgrade, as bale apply does.
+
+With --output=json the events of each app are followed by its plan, which
+names the version it ran and the one it runs now.`
 
 func CommandUpgrade(a *app) *cobra.Command {
 	var command = &cobra.Command{
@@ -136,6 +142,12 @@ func (a *app) upgradeOne(ctx context.Context, out *printer, e engineService, req
 		return err
 	}
 
+	// After the events of the apply, a program gets the plan that was
+	// applied: the version before and after, and what holds the app back.
+	if out.json {
+		return out.value(newPlanJSON(plan))
+	}
+
 	name := plan.Instance.String()
 
 	switch {
@@ -207,7 +219,21 @@ func (a *app) upgradable(ctx context.Context, out *printer, e engineService, f *
 		}
 	}
 
+	if len(names) == 0 {
+		a.unlisted(out, f, statuses)
+	}
+
 	return entries, nil
+}
+
+// unlisted says which installed apps the file does not list. Those are the
+// ones the next apply removes, and an upgrade is no way around that.
+func (a *app) unlisted(out *printer, f *desired.File, statuses []engine.Status) {
+	for _, status := range statuses {
+		if _, listed := f.Find(status.Instance.Key); !listed {
+			out.line("%s is not in %s, and is left as it is", status.Instance.Key, a.desired.Path())
+		}
+	}
 }
 
 // named returns the instances the names stand for. Each has to be installed

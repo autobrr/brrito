@@ -99,6 +99,39 @@ func (l *Local) Open(name string) (io.ReadCloser, error) {
 	return file, nil
 }
 
+// OpenRegular opens a regular file as a stream and describes the file it
+// opened. It follows no symlink at name, and returns ErrNotFile for one and
+// for anything else that is no regular file.
+//
+// It is for a file in a directory someone else can write to. The description
+// is of the open file and not of the name, so whoever swaps the name between
+// a check and the open gets nothing read that was not checked. A pipe put
+// there does not hold the open up.
+func (l *Local) OpenRegular(name string) (io.ReadCloser, FileInfo, error) {
+	file, err := os.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		// The kernel refuses to open a symlink this way with ELOOP.
+		if errors.Is(err, syscall.ELOOP) {
+			err = ErrNotFile
+		}
+
+		return nil, FileInfo{}, errors.Wrap(cause(err), "could not open file: %s", name)
+	}
+
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = ErrNotFile
+	}
+
+	if err != nil {
+		_ = file.Close()
+
+		return nil, FileInfo{}, errors.Wrap(cause(err), "could not open file: %s", name)
+	}
+
+	return file, newFileInfo(info), nil
+}
+
 // WriteFile replaces name with a file holding data, with exactly perm.
 //
 // The data goes to a temporary file that is renamed over name, so a reader

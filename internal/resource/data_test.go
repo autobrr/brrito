@@ -3,6 +3,8 @@ package resource
 import (
 	"context"
 	"encoding/json/jsontext"
+	"io"
+	"io/fs"
 	"syscall"
 	"testing"
 
@@ -72,10 +74,93 @@ func TestData_SnapshotRestore(t *testing.T) {
 	assert.Equal(t, "schema 1", content(t, f, testDB))
 	assertPath(t, f, testDB, 0o640, Owner{UID: 1000, GID: 1001})
 
-	for _, gone := range []string{testWAL, testDB + restoreSuffix, testDataDir} {
+	for _, gone := range []string{testWAL, testDB + restoreSuffix} {
 		_, err = f.Lstat(gone)
 		require.ErrorIs(t, err, syscall.ENOENT, gone)
 	}
+
+	// The copies stay for an undo that has to run again, and put the same
+	// back a second time. Dropping them is the engine's to ask.
+	require.NoError(t, f.WriteFile(testDB, []byte("schema 3"), 0o600))
+	require.NoError(t, loaded.Restore(t.Context(), snapshot))
+	assert.Equal(t, "schema 1", content(t, f, testDB))
+
+	require.NoError(t, loaded.Delete(t.Context(), false))
+
+	_, err = f.Stat(testDataDir)
+	require.ErrorIs(t, err, syscall.ENOENT)
+}
+
+// failingCreate is a machine with no room for one file.
+type failingCreate struct {
+	*host.Fake
+
+	path string
+}
+
+func (h *failingCreate) CreateFile(name string, r io.Reader, perm fs.FileMode) error {
+	if name == h.path {
+		return syscall.ENOSPC
+	}
+
+	return h.Fake.CreateFile(name, r, perm)
+}
+
+// A restore that fails for one file changes none: an old database next to a
+// new journal of it is a broken one.
+func TestData_Restore_AllOrNothing(t *testing.T) {
+	d, f := newData(t)
+
+	notes := testConfigDir + "/notes.db"
+	require.NoError(t, f.WriteFile(notes, []byte("notes 1"), 0o600))
+	require.NoError(t, f.Chown(notes, testOwner.UID, testOwner.GID))
+
+	d.Files = []string{testDB, testWAL, notes}
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, f.WriteFile(testDB, []byte("schema 2"), 0o600))
+	require.NoError(t, f.WriteFile(testWAL, []byte("pages"), 0o600))
+	require.NoError(t, f.WriteFile(notes, []byte("notes 2"), 0o600))
+
+	d.files = &failingCreate{Fake: f, path: notes + restoreSuffix}
+
+	err = d.Restore(t.Context(), snapshot)
+	require.ErrorIs(t, err, syscall.ENOSPC)
+	require.ErrorContains(t, err, "could not put back "+notes)
+
+	assert.Equal(t, "schema 2", content(t, f, testDB))
+	assert.Equal(t, "pages", content(t, f, testWAL))
+	assert.Equal(t, "notes 2", content(t, f, notes))
+
+	_, err = f.Lstat(testDB + restoreSuffix)
+	require.ErrorIs(t, err, syscall.ENOENT, "the file that was staged is taken away again")
+
+	// With room again, the same restore goes through.
+	d.files = f
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+	assert.Equal(t, "schema 1", content(t, f, testDB))
+	assert.Equal(t, "notes 1", content(t, f, notes))
+}
+
+// A link the owner put on the way since the copy is not followed out of
+// their home, where root would write a database over a file of its own.
+func TestData_Restore_LinkOnTheWay(t *testing.T) {
+	d, f := newData(t)
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, f.MkdirAll("/etc", 0o755))
+	require.NoError(t, f.RemoveAll(testConfigDir))
+	require.NoError(t, f.Symlink("/etc", testConfigDir))
+
+	err = d.Restore(t.Context(), snapshot)
+	require.EqualError(t, err, "could not use "+testConfigDir+": the symlink "+testConfigDir+" leads out of what user 1000 owns")
+
+	_, err = f.Stat("/etc/autobrr.db")
+	require.ErrorIs(t, err, syscall.ENOENT)
 }
 
 // A file the app deleted since comes back, and a second snapshot starts over
@@ -148,6 +233,17 @@ func TestData_Snapshot_Refuses(t *testing.T) {
 			wantErr: "could not keep a copy of " + testWAL + ": it is no file",
 		},
 		{
+			// A hard link to a file of root's, where the kernel allows one,
+			// is a file in the owner's directory that they cannot read.
+			name: "file_of_another_user",
+			spoil: func(t *testing.T, f *host.Fake) {
+				t.Helper()
+
+				require.NoError(t, f.WriteFile(testWAL, []byte("root:hash"), 0o600))
+			},
+			wantErr: "could not keep a copy of " + testWAL + ": it belongs to user 0 and not to 1000",
+		},
+		{
 			name: "link_on_the_way",
 			spoil: func(t *testing.T, f *host.Fake) {
 				t.Helper()
@@ -173,6 +269,38 @@ func TestData_Snapshot_Refuses(t *testing.T) {
 			require.ErrorIs(t, err, syscall.ENOENT)
 		})
 	}
+}
+
+// cancelingOpen is a machine on which the apply is canceled while a file is
+// read.
+type cancelingOpen struct {
+	*host.Fake
+
+	cancel func()
+}
+
+func (h *cancelingOpen) OpenRegular(name string) (io.ReadCloser, host.FileInfo, error) {
+	stream, info, err := h.Fake.OpenRegular(name)
+
+	h.cancel()
+
+	return stream, info, err
+}
+
+// A copy stops in the middle of a file when the apply is canceled.
+func TestData_Snapshot_CanceledMidCopy(t *testing.T) {
+	d, f := newData(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	d.files = &cancelingOpen{Fake: f, cancel: cancel}
+
+	_, err := d.Snapshot(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = f.Stat(testDataDir)
+	require.ErrorIs(t, err, syscall.ENOENT)
 }
 
 func TestData_Snapshot_Canceled(t *testing.T) {

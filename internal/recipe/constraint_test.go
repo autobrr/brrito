@@ -127,9 +127,19 @@ func TestLock_Newer(t *testing.T) {
 		{"5.0.3-rc1", "5.0.3", false},
 		{"5.10.0", "nightly", true},
 		{"nightly", "4.0.20.3014", true},
-		// And is not known to be newer or older when the lock lacks it.
+		// The numbers a version starts with say enough when they differ,
+		// listed or not.
 		{"5.10.0", "6.0.0-beta", false},
-		{"6.0.0-beta", "5.10.0", false},
+		{"6.0.0-beta", "5.10.0", true},
+		{"5.1.0-rc1", "5.0.3", true},
+		{"5.0.3", "5.1.0-rc1", false},
+		{"5.0.3", "5.0.2-rc1", true},
+		// With the same numbers, a version the lock does not list is not
+		// known to be newer or older.
+		{"5.0.3", "5.0.3-rc0", false},
+		{"5.0.3-rc0", "5.0.3", false},
+		{"nightly", "weekly", false},
+		{"5.10.0", "weekly", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.a+"_"+tt.b, func(t *testing.T) {
@@ -212,4 +222,14 @@ func TestParse_Data_Errors(t *testing.T) {
 
 	_, err := Parse(toFS(files))
 	require.ErrorContains(t, err, "invalid version 'latest': the word stands for the newest version")
+}
+
+// An app from a package has its version changed by apt, with no bale around
+// to copy anything first.
+func TestParse_Data_Package(t *testing.T) {
+	files := newPackageFS()
+	files["recipe.toml"] += "\n[data]\nfiles = [\"{{config_dir}}/nginx.db\"]\n"
+
+	_, err := Parse(toFS(files))
+	require.ErrorContains(t, err, "data is for an app bale changes the version of, and apt changes this one's")
 }

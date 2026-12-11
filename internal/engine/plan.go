@@ -599,15 +599,27 @@ func dropAction(r managed, purge bool) Action {
 	return ActionDelete
 }
 
-// changesBuild reports whether the instance moves off the build state
-// recorded for it.
+// changesBuild reports whether the apply moves the instance's link to
+// another build.
 //
-// It goes by the artifact and not by the version. A custom build, or other
-// variants, is other code under the same version. And an apply that was cut
-// off left its version in state from its first moment, with the artifact of
-// the one before until the link moved.
+// It goes by where the link points and not by the version state recorded. A
+// custom build, or other variants, is other code under the same version. And
+// an apply that was cut off left its version and its artifact in state from
+// before the link moved, so state can name a build the app never ran.
+//
+// With no link there is nothing to say what the app ran last, and the
+// artifact state recorded is the best account of it.
 func (e *Engine) changesBuild(i *instance) (bool, error) {
 	want := e.store.Dir(i.storeArtifact())
+
+	target, err := e.host.Readlink(e.link(i.key))
+	if err == nil {
+		return target != want, nil
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Wrap(err, "could not plan instance: %s", i.key)
+	}
 
 	for _, recorded := range i.recorded.Resources {
 		if recorded.Kind != resource.KindArtifact {

@@ -117,10 +117,10 @@ func (p *printer) event(event engine.Event) {
 
 // planJSON is a plan. Recipe, version and inputs are left out only in a
 // doctor report for an instance that could not be planned. Running is the
-// version the instance runs when the plan moves it to another, and held_from the newest version when the instance's version
-// constraint keeps it on an older one. Variants are left out for an app that
-// has none, the URL for a build from the lock, and the route for an app no
-// proxy serves.
+// version the instance runs, when the plan moves it to another. held_from
+// is the newest version, when the instance's version constraint keeps it on
+// an older one. Variants are left out for an app that has none, the URL for
+// a build from the lock, and the route for an app no proxy serves.
 type planJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`

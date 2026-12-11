@@ -7,8 +7,10 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 
+	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -29,6 +31,8 @@ type dataFiles interface {
 	parentFiles
 
 	Open(name string) (io.ReadCloser, error)
+	OpenRegular(name string) (io.ReadCloser, host.FileInfo, error)
+	Sync(name string) error
 	CreateFile(name string, r io.Reader, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
 	RemoveAll(name string) error
@@ -42,7 +46,8 @@ type dataFiles interface {
 //
 // It is no part of an instance, and state never holds one. Snapshot makes
 // the copies, so the journal has them from before the version changes, and
-// Restore puts them back. Delete drops them once the apply is over.
+// Restore puts them back. Delete drops them, which is the engine's to ask
+// once the journal that names them is gone.
 type Data struct {
 	// Dir is where the copies are kept, a directory of root's.
 	Dir string `json:"-"`
@@ -124,7 +129,8 @@ type dataFile struct {
 // database.
 //
 // It leaves no half a copy behind when it fails, and it starts over on what
-// an earlier one left.
+// an earlier one left. The copies are on disk when it returns, since the
+// journal that names them is.
 func (d *Data) Snapshot(ctx context.Context) (jsontext.Value, error) {
 	if err := d.files.RemoveAll(d.Dir); err != nil {
 		return nil, errors.Wrap(err, "could not keep a copy of the data: %s", d.Dir)
@@ -134,18 +140,12 @@ func (d *Data) Snapshot(ctx context.Context) (jsontext.Value, error) {
 		return nil, errors.Wrap(err, "could not keep a copy of the data: %s", d.Dir)
 	}
 
-	snapshot := dataSnapshot{Files: make([]dataFile, 0, len(d.Files))}
+	snapshot, err := d.keepAll(ctx)
+	if err != nil {
+		// Best effort. The copy already failed, and that is the error to report.
+		_ = d.files.RemoveAll(d.Dir)
 
-	for n, path := range d.Files {
-		file, err := d.keep(ctx, path, d.copyPath(n))
-		if err != nil {
-			// Best effort. The copy already failed, and that is the error to report.
-			_ = d.files.RemoveAll(d.Dir)
-
-			return nil, err
-		}
-
-		snapshot.Files = append(snapshot.Files, file)
+		return nil, err
 	}
 
 	data, err := json.Marshal(snapshot)
@@ -156,13 +156,35 @@ func (d *Data) Snapshot(ctx context.Context) (jsontext.Value, error) {
 	return data, nil
 }
 
+func (d *Data) keepAll(ctx context.Context) (dataSnapshot, error) {
+	snapshot := dataSnapshot{Files: make([]dataFile, 0, len(d.Files))}
+
+	for n, path := range d.Files {
+		file, err := d.keep(ctx, path, d.copyPath(n))
+		if err != nil {
+			return dataSnapshot{}, err
+		}
+
+		snapshot.Files = append(snapshot.Files, file)
+	}
+
+	if err := d.files.Sync(d.Dir); err != nil {
+		return dataSnapshot{}, errors.Wrap(err, "could not keep a copy of the data: %s", d.Dir)
+	}
+
+	return snapshot, nil
+}
+
 func (d *Data) copyPath(n int) string {
 	return filepath.Join(d.Dir, strconv.Itoa(n))
 }
 
-// keep copies one file. Only a file is copied: read through a symlink, the
-// copy would hold what the link leads to, and a restore would hand that to
-// the owner.
+// keep copies one file. Only a file of the owner's is copied. Read through a
+// symlink, or from a hard link to a file of someone else's, the copy would
+// hold what the owner cannot read, and a restore would hand it to them.
+//
+// What the file is comes from the open file and not from its name, which the
+// owner can point elsewhere between a check and the open.
 func (d *Data) keep(ctx context.Context, path, to string) (dataFile, error) {
 	if err := ctx.Err(); err != nil {
 		return dataFile{}, errors.Wrap(err, "could not keep a copy of %s", path)
@@ -172,20 +194,25 @@ func (d *Data) keep(ctx context.Context, path, to string) (dataFile, error) {
 		return dataFile{}, err
 	}
 
-	info, err := d.files.Lstat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return dataFile{Path: path}, nil
-		}
+	source, info, err := d.files.OpenRegular(path)
 
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		return dataFile{Path: path}, nil
+	case errors.Is(err, host.ErrNotFile):
+		return dataFile{}, errors.New("could not keep a copy of %s: it is no file", path)
+	default:
 		return dataFile{}, errors.Wrap(err, "could not keep a copy of %s", path)
 	}
 
-	if !info.Mode.IsRegular() {
-		return dataFile{}, errors.New("could not keep a copy of %s: it is no file", path)
+	defer source.Close()
+
+	if info.UID != d.Owner.UID {
+		return dataFile{}, errors.New("could not keep a copy of %s: it belongs to user %d and not to %d", path, info.UID, d.Owner.UID)
 	}
 
-	if err := d.copy(ctx, path, to, dataFileMode); err != nil {
+	if err := d.files.CreateFile(to, &contextReader{ctx: ctx, r: source}, dataFileMode); err != nil {
 		return dataFile{}, errors.Wrap(err, "could not keep a copy of %s", path)
 	}
 
@@ -197,20 +224,8 @@ func (d *Data) keep(ctx context.Context, path, to string) (dataFile, error) {
 	}, nil
 }
 
-// copy streams a file, which may be a database of any size, and stops when
-// the apply is canceled.
-func (d *Data) copy(ctx context.Context, from, to string, perm fs.FileMode) error {
-	source, err := d.files.Open(from)
-	if err != nil {
-		return err //nolint:wrapcheck // The callers wrap it.
-	}
-
-	defer source.Close()
-
-	return d.files.CreateFile(to, &contextReader{ctx: ctx, r: source}, perm) //nolint:wrapcheck // The callers wrap it.
-}
-
-// contextReader fails a read once its context is done.
+// contextReader fails a read once its context is done, so a copy of a file
+// of any size stops when the apply is canceled.
 type contextReader struct {
 	ctx context.Context //nolint:containedctx // It lives for one copy, and io.Reader has no place for it.
 	r   io.Reader
@@ -225,56 +240,105 @@ func (c *contextReader) Read(p []byte) (int, error) {
 }
 
 // Restore puts every file back as Snapshot found it, and takes away one that
-// was not there, which the newer version made. It then drops the copies.
+// was not there, which the newer version made. The copies stay, for an undo
+// that has to run again.
 //
-// A copy goes to a file next to the one it replaces and is renamed over it,
-// so no reader finds half a database, and a symlink put at the file's path
-// since is replaced and not written through.
+// Every copy first goes to a file next to the one it replaces. Only when all
+// of them are there are they renamed into place. A restore that fails for
+// one file, as on a full disk, then leaves the app's files as they were, and
+// never an old database next to a new journal of it. The rename also means
+// no reader finds half a file, and a symlink put at the file's path since is
+// replaced and not written through.
 func (d *Data) Restore(ctx context.Context, data jsontext.Value) error {
 	var snapshot dataSnapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return errors.Wrap(err, "could not read snapshot of the data: %s", d.Dir)
 	}
 
-	for n, file := range snapshot.Files {
-		if err := d.putBack(ctx, file, d.copyPath(n)); err != nil {
-			return err
+	if err := d.stage(ctx, snapshot); err != nil {
+		// Best effort. The restore already failed, and that is the error to report.
+		for _, file := range snapshot.Files {
+			_ = d.files.Remove(file.Path + restoreSuffix)
 		}
-	}
 
-	return d.Delete(ctx, false)
-}
-
-func (d *Data) putBack(ctx context.Context, file dataFile, from string) error {
-	if err := checkLinks(d.files, filepath.Dir(file.Path), d.Owner); err != nil {
 		return err
 	}
 
-	if !file.Exists {
-		if err := d.files.Remove(file.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errors.Wrap(err, "could not remove %s, which was not there before", file.Path)
+	var dirs []string
+
+	for _, file := range snapshot.Files {
+		changed, err := d.place(file)
+		if err != nil {
+			return err
 		}
 
-		return nil
+		if dir := filepath.Dir(file.Path); changed && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
 	}
 
-	tmp := file.Path + restoreSuffix
-
-	// An undo that was cut off may have left one.
-	if err := d.files.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errors.Wrap(err, "could not put back %s", file.Path)
+	// The files are on disk before the engine drops the copies.
+	for _, dir := range dirs {
+		if err := d.files.Sync(dir); err != nil {
+			return errors.Wrap(err, "could not put back the data in %s", dir)
+		}
 	}
 
-	if err := d.copy(ctx, from, tmp, fs.FileMode(file.Perm)); err != nil {
-		return errors.Wrap(err, "could not put back %s", file.Path)
+	return nil
+}
+
+// place renames the staged copy of a file into place, or removes a file
+// that was not there before. It says whether it changed the directory.
+func (d *Data) place(file dataFile) (bool, error) {
+	if file.Exists {
+		if err := d.files.Rename(file.Path+restoreSuffix, file.Path); err != nil {
+			return false, errors.Wrap(err, "could not put back %s", file.Path)
+		}
+
+		return true, nil
 	}
 
-	if err := d.files.Chown(tmp, file.Owner.UID, file.Owner.GID); err != nil {
-		return errors.Wrap(err, "could not put back %s", file.Path)
+	err := d.files.Remove(file.Path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Wrap(err, "could not remove %s, which was not there before", file.Path)
 	}
 
-	if err := d.files.Rename(tmp, file.Path); err != nil {
-		return errors.Wrap(err, "could not put back %s", file.Path)
+	return err == nil, nil
+}
+
+// stage writes each copy next to the file it is to replace.
+func (d *Data) stage(ctx context.Context, snapshot dataSnapshot) error {
+	for n, file := range snapshot.Files {
+		if err := checkLinks(d.files, filepath.Dir(file.Path), d.Owner); err != nil {
+			return err
+		}
+
+		if !file.Exists {
+			continue
+		}
+
+		tmp := file.Path + restoreSuffix
+
+		// An undo that was cut off may have left one.
+		if err := d.files.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Wrap(err, "could not put back %s", file.Path)
+		}
+
+		source, err := d.files.Open(d.copyPath(n))
+		if err != nil {
+			return errors.Wrap(err, "could not put back %s", file.Path)
+		}
+
+		err = d.files.CreateFile(tmp, &contextReader{ctx: ctx, r: source}, fs.FileMode(file.Perm))
+		_ = source.Close()
+
+		if err != nil {
+			return errors.Wrap(err, "could not put back %s", file.Path)
+		}
+
+		if err := d.files.Chown(tmp, file.Owner.UID, file.Owner.GID); err != nil {
+			return errors.Wrap(err, "could not put back %s", file.Path)
+		}
 	}
 
 	return nil

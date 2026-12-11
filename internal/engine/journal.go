@@ -119,6 +119,26 @@ func (j *journal) record(kind, id string, attrs, snapshot jsontext.Value) error 
 	return j.write()
 }
 
+// snapshot returns what the journal keeps of a resource.
+func (j *journal) snapshot(kind, id string) (jsontext.Value, bool) {
+	for _, step := range j.Steps {
+		if step.Kind == kind && step.ID == id {
+			return step.Snapshot, true
+		}
+	}
+
+	return nil, false
+}
+
+// drop takes a resource out of the journal, whose undo then leaves it alone.
+func (j *journal) drop(kind, id string) error {
+	j.Steps = slices.DeleteFunc(j.Steps, func(step journalStep) bool {
+		return step.Kind == kind && step.ID == id
+	})
+
+	return j.write()
+}
+
 // holds reports whether the journal has a resource on record.
 func (j *journal) holds(kind, id string) bool {
 	return slices.ContainsFunc(j.Steps, func(step journalStep) bool {

@@ -38,6 +38,8 @@ type machine interface {
 	Lstat(name string) (host.FileInfo, error)
 	ReadFile(name string) ([]byte, error)
 	Open(name string) (io.ReadCloser, error)
+	OpenRegular(name string) (io.ReadCloser, host.FileInfo, error)
+	Sync(name string) error
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	CreateFile(name string, r io.Reader, perm fs.FileMode) error
 	Mkdir(name string, perm fs.FileMode) error
