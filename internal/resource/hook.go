@@ -20,6 +20,8 @@ const (
 	hookPath = "/usr/local/bin:/usr/bin:/bin"
 	// hookLocale prints a non-ASCII secret in a script's trace as it is, and
 	// so as output finds it. In the C locale bash quotes it as $'\303\244'.
+	// A character the machine's C library does not know yet, such as an
+	// emoji newer than it, still comes out that way and is not redacted.
 	hookLocale = "C.UTF-8"
 )
 

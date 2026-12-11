@@ -215,9 +215,10 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 	return failed
 }
 
-// HookError is a hook that failed on an instance that state held before the
-// apply. The rest of the apply stands, and the hook runs again at the next
-// install or repair.
+// HookError is a hook that failed on an instance that was there before the
+// apply, as its journal records it. A first install that a kill cut short is
+// still new. The rest of the apply stands, and the hook runs again at the
+// next install or repair.
 //
 // The app answered on what the apply changed before the hook ran. An upgrade
 // may then have moved its data on, as the *arr apps do with their database,
