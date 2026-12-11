@@ -785,6 +785,12 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 			releases = recipe.Releases
 		}
 
+		// An app that comes as a package is the machine's, and has no owner.
+		req := Request{Recipe: r.Name, Owner: "ze0s"}
+		if r.Machine() {
+			req.Owner = ""
+		}
+
 		for _, arch := range []string{"amd64", "arm64"} {
 			for _, release := range releases {
 				t.Run(r.Name+"_"+arch+"_"+release, func(t *testing.T) {
@@ -795,7 +801,7 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 					id, version, _ := strings.Cut(release, "-")
 					require.NoError(t, f.WriteFile(osRelease, []byte("ID="+id+"\nVERSION_ID=\""+version+"\"\n"), 0o644))
 
-					plan, err := e.Plan(t.Context(), Request{Recipe: r.Name, Owner: "ze0s"})
+					plan, err := e.Plan(t.Context(), req)
 					require.NoError(t, err)
 					assert.True(t, plan.Changes())
 					assert.NotEmpty(t, plan.Steps)

@@ -32,6 +32,11 @@ func TestNewCatalog_Shipped(t *testing.T) {
 
 	// An install that sets nothing has to work on both arches.
 	for _, r := range list {
+		// apt picks the build of an app that comes as a package.
+		if r.Machine() {
+			continue
+		}
+
 		defaults := make(map[string]string, len(r.Variants))
 		for name, variant := range r.Variants {
 			defaults[name] = variant.Default
@@ -444,6 +449,30 @@ func TestCatalog_Qui(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, config, "--name qui2 --set port=7477\n")
 	assert.Contains(t, config, `sessionSecret = "a \"secret\" \\ picked by hand"`+"\n")
+}
+
+func TestCatalog_Nginx(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("nginx")
+	require.NoError(t, err)
+
+	// nginx is the distro's package under the unit that package ships, once
+	// for the machine. bale locks no version of it.
+	assert.True(t, r.Machine())
+	assert.Equal(t, recipe.SourcePackage, r.Source.Default)
+	assert.Equal(t, "nginx", r.Source.Package.Name)
+	assert.Equal(t, "nginx.service", r.Service.Unit)
+	assert.Empty(t, r.Service.Exec)
+	assert.Empty(t, r.Lock.Versions)
+
+	// The package is the app, and not one bale installs beside it.
+	assert.Nil(t, r.Apt)
+
+	// What nginx answers is up to its admin's sites, so its unit alone says
+	// whether it is up.
+	assert.Nil(t, r.Health)
 }
 
 func TestCatalog_Prowlarr(t *testing.T) {
