@@ -1,0 +1,202 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json/v2"
+	"strings"
+	"testing"
+
+	"github.com/autobrr/bale/internal/incus"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// freshConfig is all a new machine is given of what it is to become: the
+// six apps and the nginx in front of them, with a name to serve them under.
+//
+// nginx comes last, as in the example of bale apply's own help. bale has to
+// put it ahead of the apps it serves, or none of them gets its route.
+const freshConfig = `schema = 1
+
+[[instance]]
+recipe = "qbittorrent"
+owner  = "` + owner + `"
+set    = { peer_port = 51413 }
+
+[[instance]]
+recipe = "sonarr"
+owner  = "` + owner + `"
+
+[[instance]]
+recipe = "radarr"
+owner  = "` + owner + `"
+
+[[instance]]
+recipe = "prowlarr"
+owner  = "` + owner + `"
+
+[[instance]]
+recipe = "qui"
+owner  = "` + owner + `"
+
+[[instance]]
+recipe = "autobrr"
+owner  = "` + owner + `"
+
+[[instance]]
+recipe = "nginx"
+set    = { domain = "` + tlsDomain + `", acme_server = "https://localhost:14000/dir" }
+`
+
+// unattended runs bale as a provisioning tool does, and returns what it
+// printed. bale gets a session of its own, which has no terminal to ask
+// anything on, nothing to read, and the bare environment of a systemd
+// service: a PATH, and no HOME or TERM. cloud-init runs its commands so. The
+// script fails before bale runs if a terminal can be reached all the same.
+func unattended(t *testing.T, instance *incus.Instance, args ...string) string {
+	t.Helper()
+
+	// The output is kept whole, with the line break at its end.
+	res, err := instance.Exec(t.Context(), "bash", "-c", `
+setsid --wait env --ignore-environment PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+if [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || (: </dev/tty) 2>/dev/null; then
+	echo "a terminal is attached" >&2
+	exit 97
+fi
+
+exec bale "$@"
+' bale `+strings.Join(args, " ")+` </dev/null
+`)
+	require.NoError(t, err, "stdout: %s", res.Stdout)
+
+	return res.Stdout
+}
+
+// mainPIDs returns the main process of each unit, which a restart changes.
+func mainPIDs(t *testing.T, instance *incus.Instance, units ...string) string {
+	t.Helper()
+
+	return sh(t, instance, "for unit in "+strings.Join(units, " ")+"; do systemctl show --property MainPID --value $unit; done | xargs")
+}
+
+// TestFreshMachine sets a new machine up from a bale.toml alone, in one
+// apply with no terminal: nginx, a certificate for its domain, and all six
+// apps, each behind the login of nginx on its route. The same apply again
+// changes nothing.
+//
+// Before the apply the machine gets its owner, and what stands in for the
+// world around it: the certificate authority, and a name that leads to it.
+func TestFreshMachine(t *testing.T) {
+	instance := launch(t)
+	online(t, instance)
+
+	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+	sh(t, instance, tlsSetup)
+	sh(t, instance, "cat >/root/bale.toml <<'EOF'\n"+freshConfig+"EOF")
+
+	apps := []string{"qbittorrent", "sonarr", "radarr", "prowlarr", "qui", "autobrr"}
+
+	// The unit of each instance, and what bale doctor says of one that is
+	// as its recipe has it.
+	units := append(make([]string, 0, len(apps)+1), nginxUnit)
+	sound := append(make([]string, 0, len(apps)+1), "nginx: ok")
+
+	for _, name := range apps {
+		units = append(units, "bale-"+name+".service")
+		sound = append(sound, owner+"/"+name+": ok")
+	}
+
+	var password string
+
+	step(t, "apply", func(t *testing.T) {
+		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
+
+		// nginx goes first, so each app gets its route with its install,
+		// and nothing is left for a second apply.
+		require.Contains(t, out, "nginx is installed\n")
+		assert.NotContains(t, out, "bale apply routes")
+
+		for _, name := range apps {
+			assert.Regexp(t, `(?m)^`+owner+`/`+name+` \S.* is installed$`, out)
+			assert.Contains(t, out, name+" is served at /"+name+"/\n")
+			assert.Less(t, strings.Index(out, "nginx is installed\n"), strings.Index(out, owner+"/"+name+" "), "nginx is installed before %s", name)
+		}
+
+		var list []instanceStatus
+		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "list", "--output=json")), &list))
+		assert.Len(t, list, len(apps)+1)
+
+		assertRuns(t, instance)
+		assert.Equal(t, tlsDomain, status(t, instance, "nginx").Inputs["domain"])
+
+		password = proxyPassword(t, instance)
+	})
+
+	step(t, "behind_login", func(t *testing.T) {
+		assertBehindLogin(t, instance, httpsGet, password, apps...)
+
+		// Port 80 serves no app, with the login or without: it sends
+		// every request on to https.
+		for _, name := range apps {
+			code, _ := routeGet(t, instance, "/"+name+routePages[name], "bale", password)
+			assert.Equal(t, 301, code, "%s on port 80", name)
+		}
+
+		// Nothing but the routes is served under the name.
+		code, _ := httpsGet(t, instance, "/", "bale", password)
+		assert.Equal(t, 404, code)
+	})
+
+	step(t, "base_url", func(t *testing.T) {
+		assertBaseURLs(t, instance, httpsGet, password)
+
+		// autobrr is told where it is served, and writes its links there.
+		assert.Contains(t, sh(t, instance, "cat "+autobrrUnitFile), `Environment="AUTOBRR__BASE_URL=/autobrr/"`)
+
+		_, page := httpsGet(t, instance, "/autobrr/", "bale", password)
+		assert.Contains(t, page, `/autobrr\/`)
+	})
+
+	step(t, "api_key", func(t *testing.T) {
+		assertAPIKeys(t, instance, httpsGet, password)
+	})
+
+	step(t, "apply_again", func(t *testing.T) {
+		before := mainPIDs(t, instance, units...)
+		require.NotContains(t, strings.Fields(before), "0", "a unit has no main process")
+
+		// Nothing is planned.
+		dry := strings.Split(strings.TrimSpace(bale(t, instance, "apply", "--config", "/root/bale.toml", "--dry-run")), "\n")
+		assert.Len(t, dry, len(units))
+
+		for _, line := range dry {
+			assert.Regexp(t, ` is up to date$`, line)
+		}
+
+		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
+
+		assert.Regexp(t, `(?m)^nginx is up to date$`, out)
+
+		for _, name := range apps {
+			assert.Regexp(t, `(?m)^`+owner+`/`+name+` \S.* is up to date$`, out)
+			assert.Contains(t, out, name+" is served at /"+name+"/\n")
+		}
+
+		// No step is taken. What is left says where each instance stands:
+		// that it answers, that nothing changed, which secrets it has, and
+		// where it is served.
+		for line := range strings.Lines(out) {
+			assert.Regexp(t, `^(wait up to \S+ for http://127\.0\.0\.1:\d+/\S*|\S.* is up to date|bale secret [a-z]+ prints its [a-z_ ]+|[a-z]+ is served at /[a-z]+/)\n$`, line)
+		}
+
+		// No app and no nginx was started over.
+		assert.Equal(t, before, mainPIDs(t, instance, units...))
+
+		code, _ := httpsGet(t, instance, "/autobrr"+routePages["autobrr"], "bale", password)
+		assert.Equal(t, 200, code)
+
+		assert.ElementsMatch(t, sound, strings.Split(strings.TrimSpace(bale(t, instance, "doctor")), "\n"))
+	})
+}
