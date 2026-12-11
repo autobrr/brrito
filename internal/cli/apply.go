@@ -157,7 +157,8 @@ func (a *app) applied(ctx context.Context, e engineService, config string) (*des
 }
 
 // installAll applies each entry and returns what failed. The engine puts
-// back an instance that fails, and the next one runs.
+// back an instance that fails, but for a hook that failed on one that was
+// there, and the next one runs.
 func (a *app) installAll(ctx context.Context, out *printer, e engineService, f *desired.File, recorded map[state.Key]struct{}) []error {
 	var failed []error
 

@@ -2,10 +2,12 @@ package cli
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/autobrr/bale/internal/desired"
+	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/state"
 
@@ -82,6 +84,41 @@ func TestInstall_Desired_Failed(t *testing.T) {
 	// The file says what an instance is, before the engine does.
 	_, err = run(t, a, "install", "torrent", "--owner=ze0s", "--name=demo")
 	require.EqualError(t, err, "could not add instance to /etc/bale/bale.toml: instance ze0s/demo is demo, not torrent")
+}
+
+// A hook that fails on an instance that was there keeps the rest of the
+// apply, and the file keeps what the install asked for.
+func TestInstall_Desired_HookFailed(t *testing.T) {
+	a, f := newTestApp(t)
+	mustRun(t, a, "install", "hooked", "--owner=ze0s", "--name=demo")
+
+	// State lost the hook's record, so the next apply runs it again.
+	repo := state.NewRepo(f, stateDir)
+
+	instance, err := repo.FindByKey(state.Key{Owner: "ze0s", Name: "demo"})
+	require.NoError(t, err)
+
+	instance.Resources = slices.DeleteFunc(instance.Resources, func(r state.Resource) bool { return r.Kind == "hook" })
+	require.NoError(t, repo.Store(instance))
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		if cmd.Name == "/bin/bash" {
+			return host.Result{Stderr: "refused\n", ExitCode: 1}, nil
+		}
+
+		return host.Result{}, nil
+	})
+
+	_, err = run(t, a, "install", "hooked", "--owner=ze0s", "--name=demo", "--set=port=7476")
+
+	var hookErr *engine.HookError
+	require.ErrorAs(t, err, &hookErr)
+
+	assert.Equal(t, []desired.Instance{{Recipe: "hooked", Owner: "ze0s", Name: "demo", Set: map[string]string{"port": "7476"}}}, readDesired(t, f))
+
+	instance, err = repo.FindByKey(state.Key{Owner: "ze0s", Name: "demo"})
+	require.NoError(t, err)
+	assert.Equal(t, "7476", instance.Inputs["port"])
 }
 
 func TestInstall_Desired_Locked(t *testing.T) {

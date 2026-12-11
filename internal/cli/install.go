@@ -167,8 +167,10 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 
 	e.OnEvent(out.event)
 
+	// A hook that failed on an instance that was there leaves the rest of
+	// the apply in place, which the file then says.
 	plan, err := e.Install(ctx, req)
-	if err != nil && write {
+	if _, kept := errors.AsType[*engine.HookError](err); err != nil && write && !kept {
 		return a.restoreDesired(err, before)
 	}
 
