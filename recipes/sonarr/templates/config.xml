@@ -1,5 +1,6 @@
 <Config>
   <ApiKey>{{secrets.api_key}}</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
   <Username>{{owner}}</Username>
   <Password>{{secrets.webui_password}}</Password>
 </Config>
