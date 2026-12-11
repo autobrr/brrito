@@ -30,6 +30,7 @@ sudo bale doctor                         # check every app and change nothing
 sudo bale repair autobrr                 # put back what doctor reports
 sudo bale remove autobrr                 # remove, keeping config and data
 sudo bale remove autobrr --purge         # remove config and data too
+sudo bale upgrade                        # move every app to the newest version
 sudo bale apply                          # make the machine match bale.toml
 sudo bale renew                          # renew the certificates that are due
 ```
@@ -48,7 +49,18 @@ sudo bale install qbittorrent --name qbittorrent-racing --version 5.3.0 --set li
 
 Only bale changes the version of an app it downloads. Sonarr's, Radarr's, Prowlarr's and qui's web UIs offer no updates: bale turns their updaters off, and none of them can write to where bale keeps the program.
 
-Sonarr installs its version 5 pre-release, and `--version 4.0.20.3014` picks version 4. An instance keeps its version until `--version` names another. Sonarr, Radarr and Prowlarr migrate their database at the first start of a new version, and bale makes no backup before it changes a version, so back up first, from System, Backup in the app's web UI. Don't move a Sonarr instance from 5 back to 4: bale does it and reports it healthy, but Sonarr 4 then fails to save some settings to the database 5 migrated.
+`--version` takes a version, a line of versions such as `5.3`, or `latest`, and an install with none takes the newest. An app keeps the version it runs through every install, apply and repair, also once a newer bale pins a newer one. `sudo bale upgrade` is what moves apps on: all of them, or the ones it is given by name, each to the newest version its `--version` allows and never to an older one. An app installed with a full version stays on it, one installed with `5.3` follows the 5.3 releases, and one installed with none, or with `latest`, follows the newest. `sudo bale install <app> --version latest` lifts a limit set before. An app from a `--url` is left as it is, and so is nginx, which apt upgrades.
+
+```sh
+sudo bale upgrade                              # every app
+sudo bale upgrade sonarr                       # one app
+sudo bale upgrade --dry-run                    # print what would change
+sudo bale install sonarr --version 4           # keep Sonarr on version 4
+```
+
+autobrr, qui, Sonarr, Radarr and Prowlarr migrate their database at the first start of a new version. Before bale changes the version of one of them it stops the app and copies its database, and Sonarr's, Radarr's and Prowlarr's `config.xml` with it. When the new version does not come up, bale puts the version before and those files back, and otherwise it drops the copy, so a backup from the app's web UI is still yours to make. qBittorrent has nothing copied.
+
+Sonarr installs its version 5 pre-release, and `--version 4` installs version 4 and keeps it there. Don't move a Sonarr instance from 5 back to 4: bale does it and reports it healthy, but Sonarr 4 then fails to save some settings to the database 5 migrated.
 
 `--url` installs a build of your own in place of the one the recipe pins, from an https URL or an absolute path on the machine. It needs `--sha256`, and `--version` names it. The instance keeps the build until `--url` names another one or `--version` picks one the recipe pins.
 
@@ -112,7 +124,7 @@ An install that fails puts back everything it changed, short of removing a packa
 
 ### bale.toml
 
-`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. An app with no owner, as nginx, has none in the file. It holds no secret. `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
+`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. The version is the limit `bale upgrade` keeps to, and an upgrade leaves the file as it is. An app with no owner, as nginx, has none in the file. It holds no secret. `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
 
 ```toml
 schema = 1

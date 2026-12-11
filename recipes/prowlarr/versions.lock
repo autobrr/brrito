@@ -12,3 +12,16 @@ sha256 = "e9c66fd3d2c5e94ca51e2495eb9e99ee16004dc396cac4e74905d1408fe31767"
 arch   = "arm64"
 url    = "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.linux-core-arm64.tar.gz"
 sha256 = "1e74262cf955ee60b8091d100a109d66402e5786ede5f3b68fa77347d562174a"
+
+[[version]]
+version = "3.0.2.5780"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/Prowlarr/Prowlarr/releases/download/v3.0.2.5780/Prowlarr.master.3.0.2.5780.linux-core-x64.tar.gz"
+sha256 = "201cec2be9e1c5c4910abe2eccd153381cf06c4500ba6c003126a6f5810c2426"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/Prowlarr/Prowlarr/releases/download/v3.0.2.5780/Prowlarr.master.3.0.2.5780.linux-core-arm64.tar.gz"
+sha256 = "b428fe4e887c199e815cd23735938c0913685cc220496075be42fa2db8bce999"

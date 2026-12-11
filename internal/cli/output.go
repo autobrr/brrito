@@ -116,14 +116,18 @@ func (p *printer) event(event engine.Event) {
 }
 
 // planJSON is a plan. Recipe, version and inputs are left out only in a
-// doctor report for an instance that could not be planned. Variants are left
-// out for an app that has none, the URL for a build from the lock, and the
-// route for an app no proxy serves.
+// doctor report for an instance that could not be planned. Running is the
+// version the instance runs when the plan moves it to another, and held_from the newest version when the instance's version
+// constraint keeps it on an older one. Variants are left out for an app that
+// has none, the URL for a build from the lock, and the route for an app no
+// proxy serves.
 type planJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`
 	Recipe   string            `json:"recipe,omitzero"`
 	Version  string            `json:"version,omitzero"`
+	Running  string            `json:"running,omitzero"`
+	HeldFrom string            `json:"held_from,omitzero"`
 	Inputs   map[string]string `json:"inputs,omitzero"`
 	Variants map[string]string `json:"variants,omitzero"`
 	URL      string            `json:"url,omitzero"`
@@ -152,6 +156,7 @@ func newPlanJSON(plan *engine.Plan) planJSON {
 		Name:     plan.Instance.Name,
 		Recipe:   plan.Instance.Recipe,
 		Version:  plan.Instance.Version,
+		HeldFrom: plan.HeldFrom,
 		Inputs:   plan.Instance.Inputs,
 		Variants: plan.Instance.Variants,
 		URL:      plan.Instance.URL,
@@ -159,6 +164,10 @@ func newPlanJSON(plan *engine.Plan) planJSON {
 		Route:    plan.Route,
 		Changes:  plan.Changes(),
 		Steps:    make([]stepJSON, 0, len(plan.Steps)),
+	}
+
+	if plan.Running != plan.Instance.Version {
+		out.Running = plan.Running
 	}
 
 	for _, step := range plan.Steps {

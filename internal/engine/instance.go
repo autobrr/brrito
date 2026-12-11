@@ -48,9 +48,15 @@ type Request struct {
 	// Name defaults to the recipe's name. A second instance of an app needs
 	// one of its own.
 	Name string
-	// Version defaults to what the instance runs, or to the newest that has
-	// a build for the machine and the variants.
+	// Version is a constraint: a version, a line of them such as 5.1, or
+	// latest, which none also means. An instance keeps the version it runs
+	// while that is within the constraint, and otherwise gets the newest
+	// within it that has a build for the machine and the variants.
 	Version string
+	// Upgrade moves an instance to the newest version within the constraint.
+	// It never moves one to an older version, and it leaves a custom build
+	// and an app from a package as they are.
+	Upgrade bool
 	// Set overrides the recipe's defaults by name, for inputs and variants
 	// alike, as --set does. A recipe never uses one name for both.
 	Set map[string]string
@@ -91,7 +97,10 @@ type instance struct {
 	// custom is set for a build the user gave, whose URL and sha256 state
 	// keeps with the instance.
 	custom bool
-	format store.Format
+	// heldFrom is the newest version the instance could run, when its
+	// version constraint keeps it on an older one.
+	heldFrom string
+	format   store.Format
 	// bins are the executables in the artifact, from the recipe or, for a
 	// version its lock no longer lists, from what state recorded.
 	bins   []string
@@ -450,7 +459,7 @@ func (e *Engine) resolveBuild(i *instance, req Request) error {
 	case req.Version == "" && i.recorded != nil && i.recorded.URL != "":
 		return e.keepCustom(i)
 	default:
-		return e.resolveVersion(i, req.Version)
+		return e.resolveVersion(i, req)
 	}
 }
 
@@ -465,6 +474,10 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 
 	if req.SHA256 == "" {
 		return errors.Invalid("the build at %s needs its sha256, which bale checks the download against", req.URL)
+	}
+
+	if req.Version == recipe.Latest {
+		return errors.Invalid("the build at %s cannot be named %s, which stands for the newest version the recipe pins", req.URL, recipe.Latest)
 	}
 
 	i.version = req.Version
@@ -590,23 +603,33 @@ func (i *instance) storeArtifact() store.Artifact {
 	}
 }
 
-func (e *Engine) resolveVersion(i *instance, asked string) error {
-	i.version = asked
+// resolveVersion picks a version from the lock. The request's version is a
+// constraint: a version, a line such as 5.1, or latest, which is also what
+// none means.
+//
+// An instance keeps the version it runs while that is within the constraint.
+// A lock that lists a newer one changes nothing by itself, so an apply of the
+// same file on a newer bale is still no change. An upgrade is what moves the
+// instance, to the newest version within the constraint and never to an
+// older one.
+func (e *Engine) resolveVersion(i *instance, req Request) error {
+	lock := i.recipe.Lock
 
-	if i.version == "" && i.recorded != nil {
-		i.version = i.recorded.Version
+	// A custom build's version is a name the user gave it, and it never
+	// stands for the lock's build of a version of that name.
+	running := ""
+	if i.recorded != nil && i.recorded.URL == "" {
+		running = i.recorded.Version
 	}
 
-	if i.version == "" {
-		newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
-		if !ok {
-			return errors.Invalid("recipe %s has no %s build%s", i.recipe.Name, e.arch, withVariants(i.variants))
-		}
-
-		i.version = newest.Version
+	var err error
+	if i.version, err = e.pickVersion(i, req, running); err != nil {
+		return err
 	}
 
-	version, listed := i.recipe.Lock.Find(i.version)
+	e.holdBack(i, req.Version)
+
+	version, listed := lock.Find(i.version)
 	if artifact, built := version.Artifact(e.arch, i.variants); listed && built {
 		i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
 		i.format = store.Format(i.recipe.Source.Prebuilt.Format)
@@ -614,9 +637,7 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 		return nil
 	}
 
-	// A custom build's version is a name the user gave it, and it never
-	// stands for the lock's build of a version of that name.
-	if i.recorded != nil && i.recorded.URL == "" && i.version == i.recorded.Version {
+	if running != "" && i.version == running {
 		return e.resolveRunning(i)
 	}
 
@@ -625,6 +646,48 @@ func (e *Engine) resolveVersion(i *instance, asked string) error {
 	}
 
 	return e.noBuild(i)
+}
+
+// pickVersion returns the version a request leads to, for an instance that
+// runs the version running, or none. A version it returns may still have no
+// build, which resolveVersion then says.
+func (e *Engine) pickVersion(i *instance, req Request, running string) (string, error) {
+	lock := i.recipe.Lock
+
+	newest, found := lock.NewestWithin(req.Version, e.arch, i.variants)
+
+	switch {
+	case running != "" && lock.Within(req.Version, running):
+		if req.Upgrade && found && lock.Newer(newest.Version, running) {
+			return newest.Version, nil
+		}
+
+		return running, nil
+	case found:
+		return newest.Version, nil
+	case req.Version == "" || req.Version == recipe.Latest:
+		return "", errors.Invalid("recipe %s has no %s build%s", i.recipe.Name, e.arch, withVariants(i.variants))
+	}
+
+	// No version within the constraint has a build. resolveVersion says so
+	// for a version the lock lists, and a line has no one version to name.
+	if _, listed := lock.Find(req.Version); !listed && lock.Lists(req.Version) {
+		return "", errors.Invalid("recipe %s has no %s build of a version within %s%s", i.recipe.Name, e.arch, req.Version, withVariants(i.variants))
+	}
+
+	return req.Version, nil
+}
+
+// holdBack notes the newest version the instance could run, when a
+// constraint keeps it on an older one.
+func (e *Engine) holdBack(i *instance, constraint string) {
+	if constraint == "" || constraint == recipe.Latest {
+		return
+	}
+
+	if newest, ok := i.recipe.Lock.Newest(e.arch, i.variants); ok && i.recipe.Lock.Newer(newest.Version, i.version) {
+		i.heldFrom = newest.Version
+	}
 }
 
 // noBuild is the error for a version the lock lists with no build for the

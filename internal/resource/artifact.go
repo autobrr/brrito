@@ -136,6 +136,27 @@ func (a *Artifact) Apply(ctx context.Context) error {
 		return nil
 	}
 
+	dir, err := a.fetch(ctx)
+	if err != nil {
+		return err
+	}
+
+	if err := a.files.MkdirAll(filepath.Dir(a.Link), linkDirMode); err != nil {
+		return errors.Wrap(err, "could not link artifact: %s", a.Link)
+	}
+
+	return a.point(dir)
+}
+
+// Fetch puts the artifact into the store and leaves the link alone. An apply
+// that has to stop the app before the link moves downloads first with it.
+func (a *Artifact) Fetch(ctx context.Context) error {
+	_, err := a.fetch(ctx)
+
+	return err
+}
+
+func (a *Artifact) fetch(ctx context.Context) (string, error) {
 	dir, err := a.store.Add(ctx, store.Artifact{
 		App:     a.App,
 		Version: a.Version,
@@ -145,14 +166,10 @@ func (a *Artifact) Apply(ctx context.Context) error {
 		Bins:    a.Bins,
 	})
 	if err != nil {
-		return errors.Wrap(err, "could not store artifact: %s %s", a.App, a.Version)
+		return "", errors.Wrap(err, "could not store artifact: %s %s", a.App, a.Version)
 	}
 
-	if err := a.files.MkdirAll(filepath.Dir(a.Link), linkDirMode); err != nil {
-		return errors.Wrap(err, "could not link artifact: %s", a.Link)
-	}
-
-	return a.point(dir)
+	return dir, nil
 }
 
 // point moves the link to target in one step, so whoever follows the link

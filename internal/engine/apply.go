@@ -144,11 +144,11 @@ func (e *Engine) apply(ctx context.Context, plan *Plan) error {
 
 	err = e.run(ctx, plan, j)
 	if err == nil {
-		return j.close()
+		return e.commit(ctx, j)
 	}
 
 	if _, ok := errors.AsType[*HookError](err); ok {
-		return errors.Join(err, j.close())
+		return errors.Join(err, e.commit(ctx, j))
 	}
 
 	e.listener(Event{Type: EventRollback, Instance: key, Err: err})
@@ -162,6 +162,111 @@ func (e *Engine) apply(ctx context.Context, plan *Plan) error {
 	}
 
 	return err
+}
+
+// commit ends an apply that stands: it drops the journal, and then the copy
+// of the data files the apply kept for an undo.
+//
+// The journal goes first. A bale that is killed in between leaves a copy
+// that no journal names, which the next apply that changes the version
+// writes over and a remove takes. The other way round, a journal would name
+// a copy that is gone, and an undo that follows it could not finish.
+func (e *Engine) commit(ctx context.Context, j *journal) error {
+	if err := j.close(); err != nil {
+		return err
+	}
+
+	for _, recorded := range j.Steps {
+		if recorded.Kind != resource.KindData {
+			continue
+		}
+
+		data, err := e.load(state.Resource{Kind: recorded.Kind, ID: recorded.ID, Attrs: recorded.Attrs})
+		if err != nil {
+			return err
+		}
+
+		if err := data.Delete(ctx, false); err != nil {
+			return err //nolint:wrapcheck // The resource's error says what and where.
+		}
+	}
+
+	return nil
+}
+
+// keepData copies the instance's data files before a step changes the build
+// it runs, so that an undo can put them back. See resource.Data.
+//
+// The app stops for the copy, and stays down until the apply restarts it on
+// the new build. The download comes before the stop, so the app is not down
+// for as long as that takes.
+//
+// A journal that holds the data already is that of an apply that was cut
+// off. Its copy is from before the first attempt, which is what an undo has
+// to return to, and the app may have started on the new build since.
+func (e *Engine) keepData(ctx context.Context, plan *Plan, j *journal) error {
+	if plan.data == nil || j.holds(plan.data.Kind(), plan.data.ID()) {
+		return nil
+	}
+
+	key := plan.Instance.Key
+
+	for _, step := range plan.Steps {
+		if artifact, ok := step.resource.(*resource.Artifact); ok && step.Action != ActionDelete {
+			if err := artifact.Fetch(ctx); err != nil {
+				return errors.Wrap(err, "could not apply instance: %s", key)
+			}
+		}
+	}
+
+	if err := e.stop(ctx, plan, j); err != nil {
+		return err
+	}
+
+	attrs, err := plan.data.Attrs()
+	if err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	e.listener(Event{Type: EventStep, Instance: key, Action: ActionKeep, Kind: plan.data.Kind(), ID: plan.data.ID()})
+
+	if err := keep(ctx, j, plan.data, attrs); err != nil {
+		return errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	e.listener(Event{Type: EventStepDone, Instance: key, Action: ActionKeep, Kind: plan.data.Kind(), ID: plan.data.ID()})
+
+	return nil
+}
+
+// stop stops the app of a plan and marks it for a restart. The journal holds
+// the unit first, so an undo starts the app again.
+func (e *Engine) stop(ctx context.Context, plan *Plan, j *journal) error {
+	key := plan.Instance.Key
+
+	for n, step := range plan.Steps {
+		unit, ok := step.resource.(runner)
+		if !ok || step.Action == ActionDelete || step.Action == ActionKeep {
+			continue
+		}
+
+		attrs, err := step.resource.Attrs()
+		if err != nil {
+			return errors.Wrap(err, "could not stop instance: %s", key)
+		}
+
+		if err := keep(ctx, j, step.resource, attrs); err != nil {
+			return errors.Wrap(err, "could not stop instance: %s", key)
+		}
+
+		if err := unit.Stop(ctx); err != nil {
+			return errors.Wrap(err, "could not stop instance: %s", key)
+		}
+
+		plan.Steps[n].restart = true
+	}
+
+	return nil
 }
 
 // run takes the steps of a plan in order, waits for the app to answer and
@@ -181,6 +286,10 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 	}
 
 	if err := e.claimUnit(ctx, plan, &instance, j); err != nil {
+		return err
+	}
+
+	if err := e.keepData(ctx, plan, j); err != nil {
 		return err
 	}
 

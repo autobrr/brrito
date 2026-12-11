@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"io/fs"
 	"path/filepath"
+	"slices"
 
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
@@ -104,10 +105,8 @@ func readJournal(files journalFiles, path string, data []byte) (*journal, error)
 // record keeps what a resource was before its step runs. A resource the
 // journal already holds keeps its first snapshot.
 func (j *journal) record(kind, id string, attrs, snapshot jsontext.Value) error {
-	for _, step := range j.Steps {
-		if step.Kind == kind && step.ID == id {
-			return nil
-		}
+	if j.holds(kind, id) {
+		return nil
 	}
 
 	j.Steps = append(j.Steps, journalStep{
@@ -118,6 +117,13 @@ func (j *journal) record(kind, id string, attrs, snapshot jsontext.Value) error 
 	})
 
 	return j.write()
+}
+
+// holds reports whether the journal has a resource on record.
+func (j *journal) holds(kind, id string) bool {
+	return slices.ContainsFunc(j.Steps, func(step journalStep) bool {
+		return step.Kind == kind && step.ID == id
+	})
 }
 
 func (j *journal) write() error {

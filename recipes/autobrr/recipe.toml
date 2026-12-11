@@ -30,6 +30,17 @@ template = "templates/config.toml"
 mode     = "seed"
 perm     = "0600"
 
+# autobrr migrates its database at the first start of a new version, and an
+# older autobrr refuses a database that is ahead of it. bale copies these
+# before it changes the version and puts them back when the change fails.
+# The -wal and -shm files are SQLite's, which has them while autobrr runs.
+[data]
+files = [
+    "{{config_dir}}/autobrr.db",
+    "{{config_dir}}/autobrr.db-wal",
+    "{{config_dir}}/autobrr.db-shm",
+]
+
 [service]
 exec = "{{bin}}/autobrr --config={{config_dir}}"
 

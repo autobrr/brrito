@@ -1,0 +1,231 @@
+package resource
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"syscall"
+	"testing"
+
+	"github.com/autobrr/bale/internal/host"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	testDataDir = "/var/lib/bale/instances/ze0s/autobrr/data"
+	testDB      = testConfigDir + "/autobrr.db"
+	testWAL     = testConfigDir + "/autobrr.db-wal"
+)
+
+// newData returns the data of an instance whose app made a database.
+func newData(t *testing.T) (*Data, *host.Fake) {
+	t.Helper()
+
+	f := newHost(t)
+	require.NoError(t, f.MkdirAll(testConfigDir, 0o700))
+	require.NoError(t, f.Chown(testHome+"/.config", testOwner.UID, testOwner.GID))
+	require.NoError(t, f.Chown(testConfigDir, testOwner.UID, testOwner.GID))
+	require.NoError(t, f.WriteFile(testDB, []byte("schema 1"), 0o640))
+	require.NoError(t, f.Chown(testDB, testOwner.UID, 1001))
+
+	return NewData(f, testDataDir, []string{testDB, testWAL}, testOwner), f
+}
+
+func content(t *testing.T, f *host.Fake, name string) string {
+	t.Helper()
+
+	data, err := f.ReadFile(name)
+	require.NoError(t, err)
+
+	return string(data)
+}
+
+func TestData_SnapshotRestore(t *testing.T) {
+	d, f := newData(t)
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"files":[
+		{"path":"`+testDB+`","exists":true,"perm":"0640","owner":{"uid":1000,"gid":1001}},
+		{"path":"`+testWAL+`","exists":false}
+	]}`, string(snapshot))
+
+	// The copies are root's alone: a database holds what the app keeps
+	// secret.
+	assertPath(t, f, testDataDir, 0o700, Owner{})
+	assertPath(t, f, testDataDir+"/0", 0o600, Owner{})
+	assert.Equal(t, "schema 1", content(t, f, testDataDir+"/0"))
+
+	// The new version migrates the database and leaves its journal.
+	require.NoError(t, f.WriteFile(testDB, []byte("schema 2"), 0o600))
+	require.NoError(t, f.WriteFile(testWAL, []byte("pages"), 0o600))
+
+	// What state would keep of it leads to the same restore.
+	attrs, err := d.Attrs()
+	require.NoError(t, err)
+
+	loaded, err := LoadData(f, d.ID(), attrs)
+	require.NoError(t, err)
+	require.NoError(t, loaded.Restore(t.Context(), snapshot))
+
+	assert.Equal(t, "schema 1", content(t, f, testDB))
+	assertPath(t, f, testDB, 0o640, Owner{UID: 1000, GID: 1001})
+
+	for _, gone := range []string{testWAL, testDB + restoreSuffix, testDataDir} {
+		_, err = f.Lstat(gone)
+		require.ErrorIs(t, err, syscall.ENOENT, gone)
+	}
+}
+
+// A file the app deleted since comes back, and a second snapshot starts over
+// on what the first one left.
+func TestData_Restore_DeletedFile(t *testing.T) {
+	d, f := newData(t)
+
+	// A copy an apply that was killed left, of a file the recipe no longer
+	// names.
+	require.NoError(t, f.MkdirAll(testDataDir, 0o700))
+	require.NoError(t, f.WriteFile(testDataDir+"/7", []byte("stale"), 0o600))
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	_, err = f.Stat(testDataDir + "/7")
+	require.ErrorIs(t, err, syscall.ENOENT)
+
+	require.NoError(t, f.Remove(testDB))
+	// An undo that was cut off left half a file.
+	require.NoError(t, f.WriteFile(testDB+restoreSuffix, []byte("sch"), 0o600))
+
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+	assert.Equal(t, "schema 1", content(t, f, testDB))
+}
+
+// A symlink put at the file's path after the copy is replaced and not
+// written through.
+func TestData_Restore_ReplacesSymlink(t *testing.T) {
+	d, f := newData(t)
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, f.MkdirAll("/etc", 0o755))
+	require.NoError(t, f.WriteFile("/etc/passwd", []byte("root"), 0o644))
+	require.NoError(t, f.Remove(testDB))
+	require.NoError(t, f.Symlink("/etc/passwd", testDB))
+
+	require.NoError(t, d.Restore(t.Context(), snapshot))
+
+	info, err := f.Lstat(testDB)
+	require.NoError(t, err)
+	assert.True(t, info.Mode.IsRegular())
+	assert.Equal(t, "root", content(t, f, "/etc/passwd"))
+}
+
+func TestData_Snapshot_Refuses(t *testing.T) {
+	tests := []struct {
+		name    string
+		spoil   func(t *testing.T, f *host.Fake)
+		wantErr string
+	}{
+		{
+			name: "symlink",
+			spoil: func(t *testing.T, f *host.Fake) {
+				t.Helper()
+
+				require.NoError(t, f.Symlink(testDB, testWAL))
+			},
+			wantErr: "could not keep a copy of " + testWAL + ": it is no file",
+		},
+		{
+			name: "directory",
+			spoil: func(t *testing.T, f *host.Fake) {
+				t.Helper()
+
+				require.NoError(t, f.Mkdir(testWAL, 0o755))
+			},
+			wantErr: "could not keep a copy of " + testWAL + ": it is no file",
+		},
+		{
+			name: "link_on_the_way",
+			spoil: func(t *testing.T, f *host.Fake) {
+				t.Helper()
+
+				require.NoError(t, f.MkdirAll("/etc", 0o755))
+				require.NoError(t, f.RemoveAll(testConfigDir))
+				require.NoError(t, f.Symlink("/etc", testConfigDir))
+			},
+			wantErr: "could not use " + testConfigDir + ": the symlink " + testConfigDir + " leads out of what user 1000 owns",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, f := newData(t)
+
+			tt.spoil(t, f)
+
+			_, err := d.Snapshot(t.Context())
+			require.EqualError(t, err, tt.wantErr)
+
+			// The first file was copied by then, and no half a copy stays.
+			_, err = f.Stat(testDataDir)
+			require.ErrorIs(t, err, syscall.ENOENT)
+		})
+	}
+}
+
+func TestData_Snapshot_Canceled(t *testing.T) {
+	d, f := newData(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := d.Snapshot(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = f.Stat(testDataDir)
+	require.ErrorIs(t, err, syscall.ENOENT)
+}
+
+// A restore whose copy is gone fails and leaves the app's file as it is.
+func TestData_Restore_CopyGone(t *testing.T) {
+	d, f := newData(t)
+
+	snapshot, err := d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, f.WriteFile(testDB, []byte("schema 2"), 0o600))
+	require.NoError(t, f.RemoveAll(testDataDir))
+
+	err = d.Restore(t.Context(), snapshot)
+	require.ErrorContains(t, err, "could not put back "+testDB)
+	assert.Equal(t, "schema 2", content(t, f, testDB))
+
+	err = d.Restore(t.Context(), jsontext.Value("{"))
+	require.ErrorContains(t, err, "could not read snapshot of the data")
+}
+
+func TestData_NoPartOfAnInstance(t *testing.T) {
+	d, f := newData(t)
+
+	change, err := d.Diff(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Change{Action: ActionNone}, change)
+	require.NoError(t, d.Apply(t.Context()))
+	assert.False(t, d.Stays(false))
+	assert.Equal(t, KindData, d.Kind())
+
+	_, err = d.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	// Delete takes the copies and leaves the app's files.
+	require.NoError(t, d.Delete(t.Context(), true))
+
+	_, err = f.Stat(testDataDir)
+	require.ErrorIs(t, err, syscall.ENOENT)
+	assert.Equal(t, "schema 1", content(t, f, testDB))
+
+	_, err = LoadData(f, testDataDir, jsontext.Value("{"))
+	require.ErrorContains(t, err, "could not read data from the journal")
+}

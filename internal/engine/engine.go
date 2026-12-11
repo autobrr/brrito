@@ -11,6 +11,7 @@ package engine
 import (
 	"context"
 	"encoding/json/jsontext"
+	"io"
 	"io/fs"
 	"runtime"
 	"time"
@@ -36,7 +37,9 @@ type machine interface {
 	Stat(name string) (host.FileInfo, error)
 	Lstat(name string) (host.FileInfo, error)
 	ReadFile(name string) ([]byte, error)
+	Open(name string) (io.ReadCloser, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
+	CreateFile(name string, r io.Reader, perm fs.FileMode) error
 	Mkdir(name string, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
 	Chmod(name string, perm fs.FileMode) error

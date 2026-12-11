@@ -160,7 +160,7 @@ func TestApply_Machine(t *testing.T) {
 	// The file bale makes from state lists the app as it was written.
 	require.NoError(t, f.Remove(desiredPath))
 	mustRun(t, a, "apply")
-	assert.Equal(t, []desired.Instance{{Recipe: "web"}, {Recipe: "demo", Owner: "ze0s", Version: "2.0.0"}}, readDesired(t, f))
+	assert.Equal(t, []desired.Instance{{Recipe: "web"}, {Recipe: "demo", Owner: "ze0s"}}, readDesired(t, f))
 
 	// An entry that goes takes the app along.
 	writeDesired(t, f, desiredPath, "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n")

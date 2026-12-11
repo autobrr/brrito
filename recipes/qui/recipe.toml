@@ -46,6 +46,16 @@ template = "templates/config.toml"
 mode     = "seed"
 perm     = "0600"
 
+# qui migrates its database at the first start of a new version. bale copies
+# these before it changes the version and puts them back when the change
+# fails. The -wal and -shm files are SQLite's, which has them while qui runs.
+[data]
+files = [
+    "{{config_dir}}/qui.db",
+    "{{config_dir}}/qui.db-wal",
+    "{{config_dir}}/qui.db-shm",
+]
+
 [service]
 exec = "{{bin}}/qui serve --config-dir={{config_dir}}"
 
