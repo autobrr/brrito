@@ -1,0 +1,390 @@
+// Package desired reads and writes bale.toml, the file that lists the
+// instances a machine should have. An entry holds what the user asked for, the
+// flags of bale install as they were given, and never a secret. State keeps
+// what bale resolved from it, such as the port it picked.
+package desired
+
+import (
+	"bytes"
+	"cmp"
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// SchemaVersion is the version of the file's layout this bale reads and
+// writes.
+const SchemaVersion = 1
+
+// header opens every file bale writes. The encoder writes the entries and
+// nothing else, so a comment the user added is gone after the next write.
+const header = `# The instances bale keeps on this machine, which bale apply makes it match.
+# bale install and bale remove write it again when they change it, and drop comments.
+
+`
+
+// File is the desired state of a machine.
+type File struct {
+	Instances []Instance
+}
+
+// Instance is one entry of the file: an instance as the user asked for it.
+type Instance struct {
+	Recipe string
+	Owner  string
+	// Name defaults to the recipe's name.
+	Name string
+	// Version, URL and SHA256 are --version, --url and --sha256. With none
+	// of them the instance keeps the build it runs, or a new one gets the
+	// newest.
+	Version string
+	URL     string
+	SHA256  string
+	// Set holds inputs and variants by name, as --set gives them.
+	Set map[string]string
+}
+
+// fileTOML and instanceTOML are the file as TOML has it. A value set can be a
+// string, a whole number or a boolean there, as port = 7474 reads better than
+// port = "7474".
+type fileTOML struct {
+	Schema    int            `toml:"schema"`
+	Instances []instanceTOML `toml:"instance"`
+}
+
+type instanceTOML struct {
+	Recipe  string         `toml:"recipe"`
+	Owner   string         `toml:"owner"`
+	Name    string         `toml:"name,omitempty"`
+	Version string         `toml:"version,omitempty"`
+	URL     string         `toml:"url,omitempty"`
+	SHA256  string         `toml:"sha256,omitempty"`
+	Set     map[string]any `toml:"set,omitempty"`
+}
+
+// Key is the instance the entry stands for.
+func (i Instance) Key() state.Key {
+	return state.Key{Owner: i.Owner, Name: cmp.Or(i.Name, i.Recipe)}
+}
+
+// Parse reads a file. name is what errors call it.
+func Parse(name string, data []byte) (*File, error) {
+	var head struct {
+		Schema int `toml:"schema"`
+	}
+	if err := toml.Unmarshal(data, &head); err != nil {
+		return nil, parseError(name, err)
+	}
+
+	if head.Schema != SchemaVersion {
+		return nil, errors.New("%s has schema %d, and this bale reads %d", name, head.Schema, SchemaVersion)
+	}
+
+	var raw fileTOML
+
+	decoder := toml.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&raw); err != nil {
+		return nil, parseError(name, err)
+	}
+
+	f := &File{Instances: make([]Instance, 0, len(raw.Instances))}
+
+	for n, entry := range raw.Instances {
+		instance := Instance{
+			Recipe:  entry.Recipe,
+			Owner:   entry.Owner,
+			Name:    entry.Name,
+			Version: entry.Version,
+			URL:     entry.URL,
+			SHA256:  entry.SHA256,
+		}
+
+		if len(entry.Set) > 0 {
+			set, err := setValues(entry.Set)
+			if err != nil {
+				return nil, errors.Wrap(err, "invalid instance %d in %s", n+1, name)
+			}
+
+			instance.Set = set
+		}
+
+		f.Instances = append(f.Instances, instance)
+	}
+
+	if err := f.Validate(); err != nil {
+		return nil, errors.Wrap(err, "invalid %s", name)
+	}
+
+	return f, nil
+}
+
+func parseError(name string, err error) error {
+	if strict, ok := errors.AsType[*toml.StrictMissingError](err); ok {
+		return errors.New("could not parse %s: unknown key\n%s", name, strict.String())
+	}
+
+	if syntax, ok := errors.AsType[*toml.DecodeError](err); ok {
+		return errors.New("could not parse %s\n%s", name, syntax.String())
+	}
+
+	return errors.Wrap(err, "could not parse %s", name)
+}
+
+// setValues turns the values of a set table into the strings --set gives.
+func setValues(values map[string]any) (map[string]string, error) {
+	set := make(map[string]string, len(values))
+
+	for name, value := range values {
+		switch v := value.(type) {
+		case string:
+			set[name] = v
+		case int64:
+			set[name] = strconv.FormatInt(v, 10)
+		case bool:
+			set[name] = strconv.FormatBool(v)
+		default:
+			return nil, errors.New("set %s must be a string, a whole number or a boolean", name)
+		}
+	}
+
+	return set, nil
+}
+
+// Validate checks what the engine cannot: that each entry names a recipe and
+// an owner, and that no two entries name one instance. A name is used once
+// on a machine, whoever owns it.
+func (f *File) Validate() error {
+	names := make(map[string]struct{}, len(f.Instances))
+
+	for n, entry := range f.Instances {
+		if err := entry.validate(); err != nil {
+			return errors.Wrap(err, "invalid instance %d", n+1)
+		}
+
+		name := entry.Key().Name
+		if _, ok := names[name]; ok {
+			return errors.New("two instances are named %s", name)
+		}
+
+		names[name] = struct{}{}
+	}
+
+	return nil
+}
+
+func (i Instance) validate() error {
+	if i.Recipe == "" {
+		return errors.New("no recipe")
+	}
+
+	if i.Owner == "" {
+		return errors.New("no owner")
+	}
+
+	if err := i.Key().Validate(); err != nil {
+		return err //nolint:wrapcheck // The error names the owner or the name, and the caller the entry.
+	}
+
+	if i.SHA256 != "" && i.URL == "" {
+		return errors.New("a sha256 pins the build at a url, and no url was given")
+	}
+
+	if _, ok := i.Set[""]; ok {
+		return errors.New("a value is set with no name")
+	}
+
+	return nil
+}
+
+// Encode writes the file as bale.toml holds it.
+func (f *File) Encode() ([]byte, error) {
+	raw := fileTOML{
+		Schema:    SchemaVersion,
+		Instances: make([]instanceTOML, 0, len(f.Instances)),
+	}
+
+	for _, entry := range f.Instances {
+		raw.Instances = append(raw.Instances, instanceTOML{
+			Recipe:  entry.Recipe,
+			Owner:   entry.Owner,
+			Name:    entry.Name,
+			Version: entry.Version,
+			URL:     entry.URL,
+			SHA256:  entry.SHA256,
+			Set:     tomlValues(entry.Set),
+		})
+	}
+
+	data, err := toml.Marshal(raw)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not encode desired state")
+	}
+
+	return append([]byte(header), data...), nil
+}
+
+// tomlValues writes a number and a boolean as TOML ones, the way a user would
+// write them. Only a value that reads back as the same string counts, so
+// "0123" stays a string.
+func tomlValues(set map[string]string) map[string]any {
+	if len(set) == 0 {
+		return nil
+	}
+
+	values := make(map[string]any, len(set))
+
+	for name, value := range set {
+		if number, err := strconv.ParseInt(value, 10, 64); err == nil && strconv.FormatInt(number, 10) == value {
+			values[name] = number
+
+			continue
+		}
+
+		if value == "true" || value == "false" {
+			values[name] = value == "true"
+
+			continue
+		}
+
+		values[name] = value
+	}
+
+	return values
+}
+
+// Equal reports whether two files list the same entries in the same order.
+func (f *File) Equal(other *File) bool {
+	return slices.EqualFunc(f.Instances, other.Instances, Instance.Equal)
+}
+
+// Equal reports whether two entries ask for the same.
+func (i Instance) Equal(other Instance) bool {
+	return i.Recipe == other.Recipe && i.Owner == other.Owner && i.Name == other.Name &&
+		i.Version == other.Version && i.URL == other.URL && i.SHA256 == other.SHA256 &&
+		maps.Equal(i.Set, other.Set)
+}
+
+// Find returns the entry for an instance.
+func (f *File) Find(key state.Key) (Instance, bool) {
+	n := f.index(key)
+	if n < 0 {
+		return Instance{}, false
+	}
+
+	return f.Instances[n], true
+}
+
+func (f *File) index(key state.Key) int {
+	return slices.IndexFunc(f.Instances, func(entry Instance) bool {
+		return entry.Key() == key
+	})
+}
+
+// Ask folds what bale install asks for into the entry for its instance, or
+// adds one, and returns the entry as it now is. The flags change an entry as
+// they change an installed instance: a url moves it onto a custom build, a
+// version alone moves it off one, and each value set replaces the one before.
+func (f *File) Ask(asked Instance) (Instance, error) {
+	if asked.SHA256 != "" && asked.URL == "" {
+		return Instance{}, errors.New("a sha256 pins the build at a url, and no url was given")
+	}
+
+	// An entry names the instance only when the recipe's name is not its
+	// name.
+	if asked.Name == asked.Recipe {
+		asked.Name = ""
+	}
+
+	n := f.index(asked.Key())
+	if n < 0 {
+		if err := asked.validate(); err != nil {
+			return Instance{}, err
+		}
+
+		f.Instances = append(f.Instances, asked)
+
+		return asked, nil
+	}
+
+	entry := f.Instances[n]
+	if entry.Recipe != asked.Recipe {
+		return Instance{}, errors.New("instance %s is %s, not %s", entry.Key(), entry.Recipe, asked.Recipe)
+	}
+
+	switch {
+	case asked.URL != "":
+		entry.URL, entry.SHA256, entry.Version = asked.URL, asked.SHA256, asked.Version
+	case asked.Version != "":
+		entry.URL, entry.SHA256, entry.Version = "", "", asked.Version
+	}
+
+	if len(asked.Set) > 0 {
+		entry.Set = maps.Clone(entry.Set)
+		if entry.Set == nil {
+			entry.Set = make(map[string]string, len(asked.Set))
+		}
+
+		maps.Copy(entry.Set, asked.Set)
+	}
+
+	if err := entry.validate(); err != nil {
+		return Instance{}, err
+	}
+
+	f.Instances[n] = entry
+
+	return entry, nil
+}
+
+// Delete takes the entry for an instance out, and reports whether there was
+// one.
+func (f *File) Delete(key state.Key) bool {
+	n := f.index(key)
+	if n < 0 {
+		return false
+	}
+
+	f.Instances = slices.Delete(f.Instances, n, n+1)
+
+	return true
+}
+
+// FromState writes the file a machine has had so far: each instance as state
+// records it, with its version, its custom build and every input and variant
+// it resolved. A machine that bale set up before it kept the file then loses
+// nothing at its first apply, and a new machine built from the file gets the
+// same ports.
+func FromState(instances []state.Instance) *File {
+	f := &File{Instances: make([]Instance, 0, len(instances))}
+
+	for _, instance := range instances {
+		entry := Instance{
+			Recipe:  instance.Recipe,
+			Owner:   instance.Owner,
+			Version: instance.Version,
+			URL:     instance.URL,
+			SHA256:  instance.SHA256,
+		}
+
+		if instance.Name != instance.Recipe {
+			entry.Name = instance.Name
+		}
+
+		if len(instance.Inputs)+len(instance.Variants) > 0 {
+			entry.Set = make(map[string]string, len(instance.Inputs)+len(instance.Variants))
+			maps.Copy(entry.Set, instance.Inputs)
+			maps.Copy(entry.Set, instance.Variants)
+		}
+
+		f.Instances = append(f.Instances, entry)
+	}
+
+	return f
+}

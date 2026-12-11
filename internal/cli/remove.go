@@ -11,7 +11,7 @@ func CommandRemove(a *app) *cobra.Command {
 		Long: `Remove an installed app.
 
 The app's config and data stay on the machine, so that a later install picks
-them up again. With --purge they go too.`,
+them up again. With --purge they go too. The instance leaves bale.toml first.`,
 		Example: "  bale remove autobrr\n  bale remove autobrr --purge",
 		Args:    cobra.ExactArgs(1),
 	}
@@ -35,9 +35,29 @@ them up again. With --purge they go too.`,
 			return err
 		}
 
+		unlock, err := a.lockDesired(false)
+		if err != nil {
+			return err
+		}
+
+		defer unlock()
+
 		key, err := e.Find(args[0])
 		if err != nil {
 			return err
+		}
+
+		f, made, err := a.desiredFile(cmd.Context(), e)
+		if err != nil {
+			return err
+		}
+
+		// The entry goes first. A kill before the remove ends leaves an
+		// instance the file no longer lists, which the next apply removes.
+		if f.Delete(key) || made {
+			if err := a.desired.Write(f); err != nil {
+				return err
+			}
 		}
 
 		e.OnEvent(out.event)

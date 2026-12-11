@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/autobrr/bale/internal/catalog"
+	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/state"
@@ -245,7 +246,8 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 	e.SetHealthInterval(time.Millisecond)
 
 	return &app{
-		engine: func() (engineService, error) { return e, nil },
+		engine:  func() (engineService, error) { return e, nil },
+		desired: desired.NewRepo(f, desiredPath, desiredLock),
 	}, f
 }
 

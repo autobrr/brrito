@@ -32,6 +32,7 @@ func newRootCommand(a *app) *cobra.Command {
 	}
 
 	command.AddCommand(CommandInstall(a))
+	command.AddCommand(CommandApply(a))
 	command.AddCommand(CommandRemove(a))
 	command.AddCommand(CommandRepair(a))
 	command.AddCommand(CommandDoctor(a))

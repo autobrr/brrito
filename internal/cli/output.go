@@ -192,6 +192,36 @@ func (p *printer) plan(plan *engine.Plan) error {
 	return nil
 }
 
+// instancePlan writes what an apply of one of several instances would do,
+// under the instance's name.
+func (p *printer) instancePlan(plan *engine.Plan) error {
+	if p.json || !plan.Changes() {
+		return p.plan(plan)
+	}
+
+	p.line("%s %s", plan.Instance.Key, build(plan.Instance))
+	p.steps(plan, "  ")
+
+	return nil
+}
+
+type removeJSON struct {
+	Owner  string `json:"owner"`
+	Name   string `json:"name"`
+	Remove bool   `json:"remove"`
+}
+
+// remove writes that an apply would remove an instance.
+func (p *printer) remove(key state.Key) error {
+	if p.json {
+		return p.value(removeJSON{Owner: key.Owner, Name: key.Name, Remove: true})
+	}
+
+	p.line("remove %s", key)
+
+	return nil
+}
+
 // build names what an instance runs: the version, and the value of each
 // variant. Two instances of one version on other variants run other builds.
 func build(instance state.Instance) string {

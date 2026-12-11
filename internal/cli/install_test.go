@@ -254,6 +254,7 @@ func TestCommands_NoEngine(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"install", "demo", "--owner=ze0s"},
+		{"apply"},
 		{"remove", "demo"},
 		{"repair", "demo"},
 		{"doctor"},

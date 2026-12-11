@@ -1,0 +1,108 @@
+package cli
+
+import (
+	"context"
+	"io/fs"
+
+	"github.com/autobrr/bale/internal/desired"
+	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
+)
+
+const (
+	desiredPath = "/etc/bale/bale.toml"
+	desiredLock = stateDir + "/desired.lock"
+)
+
+// desiredRepo is what the commands ask of the file that lists the instances
+// a machine should have.
+type desiredRepo interface {
+	Path() string
+	Lock() (func() error, error)
+	Read() (*desired.File, error)
+	ReadFrom(path string) (*desired.File, error)
+	Write(f *desired.File) error
+}
+
+// lockDesired takes the lock on the file, which a command holds from reading
+// it until its apply ends. A dry run writes nothing, so it takes none, and
+// leaves a machine bale never ran on as it was.
+func (a *app) lockDesired(dryRun bool) (func(), error) {
+	if dryRun {
+		return func() {}, nil
+	}
+
+	unlock, err := a.desired.Lock()
+	if err != nil {
+		return nil, err
+	}
+
+	// The kernel drops the lock with the process, so a failed unlock costs
+	// nothing.
+	return func() { _ = unlock() }, nil
+}
+
+// desiredFile returns the file, or when there is none yet the one state
+// makes. made says the file came from state and is not on disk.
+func (a *app) desiredFile(ctx context.Context, e engineService) (*desired.File, bool, error) {
+	f, err := a.desired.Read()
+	if err == nil {
+		return f, false, nil
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, false, err
+	}
+
+	statuses, err := e.List(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+
+	instances := make([]state.Instance, 0, len(statuses))
+	for _, status := range statuses {
+		instances = append(instances, status.Instance)
+	}
+
+	return desired.FromState(instances), true, nil
+}
+
+// request is what the engine gets for an entry. The file holds no secret, so
+// those come from the command.
+func request(entry desired.Instance, secrets, secretEnv map[string]string) engine.Request {
+	return engine.Request{
+		Recipe:    entry.Recipe,
+		Owner:     entry.Owner,
+		Name:      entry.Key().Name,
+		Version:   entry.Version,
+		Set:       entry.Set,
+		URL:       entry.URL,
+		SHA256:    entry.SHA256,
+		Secrets:   secrets,
+		SecretEnv: secretEnv,
+	}
+}
+
+// asked is the entry the flags of bale install stand for.
+func asked(req engine.Request) desired.Instance {
+	return desired.Instance{
+		Recipe:  req.Recipe,
+		Owner:   req.Owner,
+		Name:    req.Name,
+		Version: req.Version,
+		URL:     req.URL,
+		SHA256:  req.SHA256,
+		Set:     req.Set,
+	}
+}
+
+// restoreDesired puts the file back after an apply that failed, which
+// already put back what it changed on the machine.
+func (a *app) restoreDesired(err error, before *desired.File) error {
+	if restoreErr := a.desired.Write(before); restoreErr != nil {
+		return errors.Join(err, errors.Wrap(restoreErr, "could not put back %s", a.desired.Path()))
+	}
+
+	return err
+}
