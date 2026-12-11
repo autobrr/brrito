@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,33 @@ func tlsCode(t *testing.T, instance *incus.Instance, args string) string {
 	t.Helper()
 
 	return sh(t, instance, "curl --silent --output /dev/null --write-out '%{http_code}' "+args+"; true")
+}
+
+// httpsGet asks nginx on port 443 for path under the domain, as routeGet
+// asks port 80, and returns the status code and the body. It trusts the
+// authority's root on top of the system's, since curl built on OpenSSL
+// keeps its CA path beside --cacert, and the code is 0 when the connection
+// or the certificate fails. A password from bale is letters and digits.
+func httpsGet(t *testing.T, instance *incus.Instance, path, user, password string) (int, string) {
+	t.Helper()
+
+	login := ""
+	if user != "" {
+		login = "--user '" + user + ":" + password + "' "
+	}
+
+	out := sh(t, instance, "curl --silent --cacert "+tlsRoot+" "+login+"--write-out '\\n%{http_code}' 'https://"+tlsDomain+path+"'; true")
+
+	// A page with no body leaves the code alone.
+	body, status, found := strings.CutLast(out, "\n")
+	if !found {
+		body, status = "", out
+	}
+
+	code, err := strconv.Atoi(status)
+	require.NoError(t, err, "no status code from curl: %s", out)
+
+	return code, body
 }
 
 // tlsSettled waits for the status code, which nginx gives once it has read

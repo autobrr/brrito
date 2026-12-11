@@ -12,16 +12,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// routeAsk asks the proxy for a path, with a basic auth login when user is
+// not empty, and returns the status code and the body: routeGet on port 80,
+// and httpsGet on port 443 where a domain has the apps served there.
+type routeAsk func(t *testing.T, instance *incus.Instance, path, user, password string) (int, string)
+
+// routeArrs are the apps that share Sonarr's code base, on the ports their
+// recipes give them.
+var routeArrs = []arr{
+	{name: "sonarr", port: "8989", api: "v3"},
+	{name: "radarr", port: "7878", api: "v3"},
+	{name: "prowlarr", port: "9696", api: "v1"},
+}
+
+// routePages is what each app answers 200 on under its route, without a
+// login of its own.
+var routePages = map[string]string{
+	"sonarr":      "/login",
+	"radarr":      "/login",
+	"prowlarr":    "/login",
+	"qui":         "/",
+	"qbittorrent": "/",
+	"autobrr":     "/api/healthz/liveness",
+}
+
 // routeSettled asks nginx for path with no login until it answers want. A
 // reload returns before nginx has read its config, so the first request
 // after a change to a route can still get what nginx had.
-func routeSettled(t *testing.T, instance *incus.Instance, path string, want int) {
+func routeSettled(t *testing.T, instance *incus.Instance, ask routeAsk, path string, want int) {
 	t.Helper()
 
 	var code int
 
 	for range 40 {
-		if code, _ = routeGet(t, instance, path, "", ""); code == want {
+		if code, _ = ask(t, instance, path, "", ""); code == want {
 			return
 		}
 
@@ -29,6 +53,107 @@ func routeSettled(t *testing.T, instance *incus.Instance, path string, want int)
 	}
 
 	assert.Equal(t, want, code, "nginx on %s", path)
+}
+
+// assertBehindLogin checks that each app is up and answers under its route,
+// to the login of nginx alone.
+func assertBehindLogin(t *testing.T, instance *incus.Instance, ask routeAsk, password string, names ...string) {
+	t.Helper()
+
+	for _, name := range names {
+		page := "/" + name + routePages[name]
+
+		assertUp(t, instance, name)
+
+		// The login is in front of the app.
+		routeSettled(t, instance, ask, page, 401)
+
+		code, _ := ask(t, instance, page, "bale", "not-the-password")
+		assert.Equal(t, 401, code, "%s with another password", name)
+
+		code, _ = ask(t, instance, page, "bale", password)
+		assert.Equal(t, 200, code, "%s through its route", name)
+	}
+}
+
+// assertBaseURLs checks what each app is told of the path it is served
+// under, and that its pages work there.
+func assertBaseURLs(t *testing.T, instance *incus.Instance, ask routeAsk, password string) {
+	t.Helper()
+
+	// Sonarr, Radarr and Prowlarr answer under their URL base on their
+	// own port too, where bale asks after their health.
+	for _, app := range routeArrs {
+		assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/"+app.unit()), `__SERVER__URLBASE=/`+app.name+`"`)
+		assert.Contains(t, bale(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/"+app.name+"/ping\n")
+	}
+
+	// qui writes its links under its base URL.
+	assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/bale-qui.service"), `Environment="QUI__BASE_URL=/qui/"`)
+	// Its health stays at the root of its own port.
+	assert.Contains(t, bale(t, instance, "status", "qui"), "healthy at http://127.0.0.1:7476/health\n")
+
+	_, page := ask(t, instance, "/qui/", "bale", password)
+	assert.Contains(t, page, `href="/qui/`)
+
+	// qBittorrent is told nothing: it writes its links relative to the
+	// page, and nginx takes the base URL off what it asks for.
+	assert.Contains(t, bale(t, instance, "status", "qbittorrent"), "healthy at http://127.0.0.1:8080/\n")
+
+	_, page = ask(t, instance, "/qbittorrent/", "bale", password)
+	assert.Contains(t, page, `src="scripts/`)
+
+	code, _ := ask(t, instance, "/qbittorrent/images/qbittorrent-tray.svg", "bale", password)
+	assert.Equal(t, 200, code)
+}
+
+// assertAPIKeys checks that the API of Sonarr, Radarr and Prowlarr takes
+// its key with no login of nginx, and that nothing else of them does.
+func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, password string) {
+	t.Helper()
+
+	for _, app := range routeArrs {
+		key := apiKey(t, instance, app.name)
+		statusPath := "/" + app.name + "/api/" + app.api + "/system/status"
+
+		// The key alone opens the API, and the app still asks for it.
+		code, body := ask(t, instance, statusPath+"?apikey="+key, "", "")
+		assert.Equal(t, 200, code, "%s takes its key with no login of nginx", app.name)
+		assert.Regexp(t, `"urlBase":\s*"/`+app.name+`"`, body)
+
+		code, _ = ask(t, instance, statusPath, "", "")
+		assert.Equal(t, 401, code, "%s asks for its key", app.name)
+
+		// A browser sends the login of nginx along, which the app
+		// is not thrown by.
+		code, _ = ask(t, instance, statusPath+"?apikey="+key, "bale", password)
+		assert.Equal(t, 200, code)
+
+		// The rest of the app stays behind the login of nginx, key
+		// or not.
+		code, _ = ask(t, instance, "/"+app.name+"/login?apikey="+key, "", "")
+		assert.Equal(t, 401, code)
+	}
+
+	// A calendar reads the feed with the key.
+	for _, app := range routeArrs[:2] {
+		feed := "/" + app.name + "/feed/" + app.api + "/calendar/" + app.name + ".ics"
+
+		code, _ := ask(t, instance, feed+"?apikey="+apiKey(t, instance, app.name), "", "")
+		assert.Equal(t, 200, code, "the calendar of %s", app.name)
+
+		code, _ = ask(t, instance, feed, "", "")
+		assert.Equal(t, 401, code)
+	}
+
+	// Prowlarr's hook set the owner as the first user, through an API
+	// that had moved under the URL base.
+	_, body := ask(t, instance, "/prowlarr/api/v1/config/host?apikey="+apiKey(t, instance, "prowlarr"), "", "")
+	assert.Regexp(t, `"username":\s*"`+owner+`"`, body)
+
+	// The feeds of its indexers are no part of /api.
+	code, _ := ask(t, instance, "/prowlarr/1/api?t=caps&apikey="+apiKey(t, instance, "prowlarr"), "", "")
+	assert.Equal(t, 401, code)
 }
 
 // TestRouteApps puts every app with a route behind an nginx that was there
@@ -41,21 +166,6 @@ func TestRouteApps(t *testing.T) {
 	online(t, instance)
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
-
-	arrs := []arr{
-		{name: "sonarr", port: "8989", api: "v3"},
-		{name: "radarr", port: "7878", api: "v3"},
-		{name: "prowlarr", port: "9696", api: "v1"},
-	}
-
-	// What each app answers 200 on, without a login of its own.
-	pages := map[string]string{
-		"sonarr":      "/login",
-		"radarr":      "/login",
-		"prowlarr":    "/login",
-		"qui":         "/",
-		"qbittorrent": "/",
-	}
 
 	bale(t, instance, "install", "nginx")
 
@@ -70,93 +180,21 @@ func TestRouteApps(t *testing.T) {
 		out := bale(t, instance, "install", "qbittorrent", "--owner", owner, "--set", "peer_port=51413")
 		assert.Contains(t, out, "qbittorrent is served at /qbittorrent/\n")
 
-		for name, page := range pages {
-			assertUp(t, instance, name)
-
-			// The login is in front of the app.
-			routeSettled(t, instance, "/"+name+page, 401)
-
-			code, _ := routeGet(t, instance, "/"+name+page, "bale", password)
-			assert.Equal(t, 200, code, "%s through its route", name)
-		}
+		assertBehindLogin(t, instance, routeGet, password, "sonarr", "radarr", "prowlarr", "qui", "qbittorrent")
 	})
 
 	step(t, "base_url", func(t *testing.T) {
-		// Sonarr, Radarr and Prowlarr answer under their URL base on their
-		// own port too, where bale asks after their health.
-		for _, app := range arrs {
-			assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/"+app.unit()), `__SERVER__URLBASE=/`+app.name+`"`)
-			assert.Contains(t, bale(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/"+app.name+"/ping\n")
-		}
-
-		// qui writes its links under its base URL.
-		assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/bale-qui.service"), `Environment="QUI__BASE_URL=/qui/"`)
-		// Its health stays at the root of its own port.
-		assert.Contains(t, bale(t, instance, "status", "qui"), "healthy at http://127.0.0.1:7476/health\n")
-
-		_, page := routeGet(t, instance, "/qui/", "bale", password)
-		assert.Contains(t, page, `href="/qui/`)
-
-		// qBittorrent is told nothing: it writes its links relative to the
-		// page, and nginx takes the base URL off what it asks for.
-		assert.Contains(t, bale(t, instance, "status", "qbittorrent"), "healthy at http://127.0.0.1:8080/\n")
-
-		_, page = routeGet(t, instance, "/qbittorrent/", "bale", password)
-		assert.Contains(t, page, `src="scripts/`)
-
-		code, _ := routeGet(t, instance, "/qbittorrent/images/qbittorrent-tray.svg", "bale", password)
-		assert.Equal(t, 200, code)
+		assertBaseURLs(t, instance, routeGet, password)
 
 		// A browser that came through a tunnel names another port than
 		// qBittorrent's, which qBittorrent refuses unless its config says
 		// otherwise.
-		code, _ = routeGetAs(t, instance, "localhost:8000", "/qbittorrent/", "bale", password)
+		code, _ := routeGetAs(t, instance, "localhost:8000", "/qbittorrent/", "bale", password)
 		assert.Equal(t, 200, code)
 	})
 
 	step(t, "api_key", func(t *testing.T) {
-		for _, app := range arrs {
-			key := apiKey(t, instance, app.name)
-			statusPath := "/" + app.name + "/api/" + app.api + "/system/status"
-
-			// The key alone opens the API, and the app still asks for it.
-			code, body := routeGet(t, instance, statusPath+"?apikey="+key, "", "")
-			assert.Equal(t, 200, code, "%s takes its key with no login of nginx", app.name)
-			assert.Regexp(t, `"urlBase":\s*"/`+app.name+`"`, body)
-
-			code, _ = routeGet(t, instance, statusPath, "", "")
-			assert.Equal(t, 401, code, "%s asks for its key", app.name)
-
-			// A browser sends the login of nginx along, which the app
-			// is not thrown by.
-			code, _ = routeGet(t, instance, statusPath+"?apikey="+key, "bale", password)
-			assert.Equal(t, 200, code)
-
-			// The rest of the app stays behind the login of nginx, key
-			// or not.
-			code, _ = routeGet(t, instance, "/"+app.name+"/login?apikey="+key, "", "")
-			assert.Equal(t, 401, code)
-		}
-
-		// A calendar reads the feed with the key.
-		for _, app := range arrs[:2] {
-			feed := "/" + app.name + "/feed/" + app.api + "/calendar/" + app.name + ".ics"
-
-			code, _ := routeGet(t, instance, feed+"?apikey="+apiKey(t, instance, app.name), "", "")
-			assert.Equal(t, 200, code, "the calendar of %s", app.name)
-
-			code, _ = routeGet(t, instance, feed, "", "")
-			assert.Equal(t, 401, code)
-		}
-
-		// Prowlarr's hook set the owner as the first user, through an API
-		// that had moved under the URL base.
-		_, body := routeGet(t, instance, "/prowlarr/api/v1/config/host?apikey="+apiKey(t, instance, "prowlarr"), "", "")
-		assert.Regexp(t, `"username":\s*"`+owner+`"`, body)
-
-		// The feeds of its indexers are no part of /api.
-		code, _ := routeGet(t, instance, "/prowlarr/1/api?t=caps&apikey="+apiKey(t, instance, "prowlarr"), "", "")
-		assert.Equal(t, 401, code)
+		assertAPIKeys(t, instance, routeGet, password)
 	})
 
 	step(t, "login_off", func(t *testing.T) {
@@ -164,12 +202,12 @@ func TestRouteApps(t *testing.T) {
 		// skipped it are no longer set apart.
 		bale(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=false")
 
-		routeSettled(t, instance, "/sonarr/login", 200)
+		routeSettled(t, instance, routeGet, "/sonarr/login", 200)
 		assert.Equal(t, "1", sh(t, instance, "grep --count '^location' /etc/nginx/bale/routes/sonarr.conf"))
 
 		bale(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=true")
 
-		routeSettled(t, instance, "/sonarr/login", 401)
+		routeSettled(t, instance, routeGet, "/sonarr/login", 401)
 	})
 
 	step(t, "proxy_removed", func(t *testing.T) {
@@ -177,7 +215,7 @@ func TestRouteApps(t *testing.T) {
 		require.Contains(t, out, "nginx is removed\n")
 
 		// Each app is at the root of its own port again.
-		for _, app := range arrs {
+		for _, app := range routeArrs {
 			assertUp(t, instance, app.name)
 			assert.NotContains(t, sh(t, instance, "cat /etc/systemd/system/"+app.unit()), "URLBASE")
 			assert.Contains(t, bale(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/ping\n")
