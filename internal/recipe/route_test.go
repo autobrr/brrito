@@ -47,6 +47,11 @@ func TestParse_Route(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &Route{Port: "{{inputs.port}}", Strip: true}, got.Route)
 
+	// What the app guards with a key of its own skips the proxy's login.
+	got, err = Parse(toFS(routed(t, "[route]\n", "[route]\nskip_auth = [\"/api\", \"/feed/v3.1\"]\n")))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/api", "/feed/v3.1"}, got.Route.SkipAuth)
+
 	got, err = Parse(toFS(routed(t)))
 	require.NoError(t, err)
 
@@ -332,6 +337,36 @@ unit = "nginx.service"
 [proxy]
 type = "nginx"
 `
+
+// A path that skips the login goes into the proxy's config, so it is a plain
+// path and nothing nginx reads as more.
+func TestParse_Route_SkipAuth_Errors(t *testing.T) {
+	const wantErr = "must be a path such as /api, of letters, digits and . _ -, with no slash at its end"
+
+	for name, path := range map[string]string{
+		"empty":          "",
+		"the_whole":      "/",
+		"no_slash_ahead": "api",
+		"a_slash_after":  "/api/",
+		"two_slashes":    "/api//v3",
+		"a_way_up":       "/api/../login",
+		"a_dot":          "/api/.",
+		"a_dot_ahead":    "/.well-known",
+		"a_pattern":      "/api.*",
+		"a_brace":        "/api {",
+		"a_space":        "/a pi",
+		"a_variable":     "/{{instance}}",
+		"a_semicolon":    "/api;",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(toFS(routed(t, "[route]\n", "[route]\nskip_auth = ['"+path+"']\n")))
+			require.ErrorContains(t, err, "route skip_auth '"+path+"' "+wantErr)
+		})
+	}
+
+	_, err := Parse(toFS(routed(t, "[route]\n", "[route]\nskip_auth = [\"/api\", \"/feed\", \"/api\"]\n")))
+	require.ErrorContains(t, err, "route skip_auth lists '/api' twice")
+}
 
 func TestParse_Proxy(t *testing.T) {
 	got, err := Parse(toFS(map[string]string{"recipe.toml": testProxyRecipe}))

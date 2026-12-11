@@ -294,6 +294,16 @@ type Route struct {
 	// base URL and still answers at the root, as autobrr and qBittorrent
 	// do. An app that answers under its base URL leaves it out.
 	Strip bool `toml:"strip"`
+	// SkipAuth lists the paths under the route that the proxy's login is
+	// not in front of, such as /api. It is for what the app guards with a
+	// key of its own, which a client that is no browser sends: such a
+	// client has the key and not the login. Everything under a path goes
+	// with it.
+	//
+	// The proxy takes a Basic login out of a request to such a path, since
+	// a browser sends the proxy's own there too. So this is not for an API
+	// that takes a Basic login of the app's.
+	SkipAuth []string `toml:"skip_auth"`
 }
 
 // ProxyType is a kind of proxy bale can write the config of.
@@ -1010,6 +1020,10 @@ func (r *Recipe) validateRoute() error {
 		return errors.New("route port uses input '%s', which is a %s and not a port", name, input.Type)
 	}
 
+	if err := r.Route.validateSkipAuth(); err != nil {
+		return err
+	}
+
 	// A seeded file is written once, and the base URL changes when a proxy
 	// comes or goes.
 	for _, file := range r.Files {
@@ -1024,6 +1038,26 @@ func (r *Recipe) validateRoute() error {
 
 		if name, ok := routeVariable(names); ok {
 			return errors.New("file '%s' is seeded and uses {{%s}}, which changes after the file is written: set it in the service's env or in a managed file", file.Path, name)
+		}
+	}
+
+	return nil
+}
+
+// A path the login is not in front of goes into the proxy's config as it is
+// written. Each part starts with a letter or a digit, so none is a . that a
+// proxy takes out of a path.
+var rxpSkipAuth = regexp.MustCompile(`^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$`)
+
+// validateSkipAuth checks the paths the login is not in front of.
+func (r *Route) validateSkipAuth() error {
+	for n, skip := range r.SkipAuth {
+		if !rxpSkipAuth.MatchString(skip) {
+			return errors.New("route skip_auth '%s' must be a path such as /api, of letters, digits and . _ -, with no slash at its end", skip)
+		}
+
+		if slices.Contains(r.SkipAuth[:n], skip) {
+			return errors.New("route skip_auth lists '%s' twice", skip)
 		}
 	}
 
