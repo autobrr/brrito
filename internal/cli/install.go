@@ -106,7 +106,7 @@ func CommandInstall(a *app) *cobra.Command {
 
 		// bale never guesses who an app belongs to.
 		if req.Owner == "" {
-			return errors.New("no owner: name the user the app runs as with --owner")
+			return errors.Invalid("no owner: name the user the app runs as with --owner")
 		}
 
 		return a.install(cmd.Context(), out, req, dryRun)
@@ -211,16 +211,16 @@ func readSecretFiles(flags []string) (map[string]string, error) {
 	for _, flag := range flags {
 		name, path, ok := strings.Cut(flag, "=")
 		if !ok || name == "" || path == "" {
-			return nil, errors.New("invalid --secret-file '%s': must be name=path", flag)
+			return nil, errors.Invalid("invalid --secret-file '%s': must be name=path", flag)
 		}
 
 		if _, ok := secrets[name]; ok {
-			return nil, errors.New("invalid --secret-file '%s': '%s' is given twice", flag, name)
+			return nil, errors.Invalid("invalid --secret-file '%s': '%s' is given twice", flag, name)
 		}
 
 		value, err := readSecretFile(path)
 		if err != nil {
-			return nil, errors.Wrap(err, "could not read secret '%s'", name)
+			return nil, errors.MarkInvalid(errors.Wrap(err, "could not read secret '%s'", name))
 		}
 
 		secrets[name] = value
@@ -284,11 +284,11 @@ func parseSet(sets []string) (map[string]string, error) {
 	for _, set := range sets {
 		name, value, ok := strings.Cut(set, "=")
 		if !ok || name == "" {
-			return nil, errors.New("invalid --set '%s': must be name=value", set)
+			return nil, errors.Invalid("invalid --set '%s': must be name=value", set)
 		}
 
 		if _, ok := values[name]; ok {
-			return nil, errors.New("invalid --set '%s': '%s' is set twice", set, name)
+			return nil, errors.Invalid("invalid --set '%s': '%s' is set twice", set, name)
 		}
 
 		values[name] = value

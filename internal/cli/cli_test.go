@@ -262,7 +262,7 @@ func run(t *testing.T, a *app, args ...string) (string, error) {
 	command.SetErr(io.Discard)
 	command.SetArgs(args)
 
-	err := command.ExecuteContext(t.Context())
+	err := execute(t.Context(), command)
 
 	return out.String(), err
 }

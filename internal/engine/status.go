@@ -52,7 +52,7 @@ func (e *Engine) Find(name string) (state.Key, error) {
 		return key.Name == name || key.String() == name
 	})
 	if n < 0 {
-		return state.Key{}, errors.Wrap(state.ErrNotFound, "could not find instance: %s", name)
+		return state.Key{}, errors.MarkInvalid(errors.Wrap(state.ErrNotFound, "could not find instance: %s", name))
 	}
 
 	return keys[n], nil

@@ -79,7 +79,9 @@ linters:
       # cobra has already printed the error by the time Execute returns it. The
       # value only decides the exit code, so a wrap would add nothing.
       ignore-sig-regexps:
-        - \(\*github\.com/spf13/cobra\.Command\)\.Execute(Context)?\(
+        - \(\*github\.com/spf13/cobra\.Command\)\.Execute(Context)?C?\(
+        # They create or mark an error, as errors.New and errors.Wrap do.
+        - github\.com/autobrr/bale/pkg/errors\.(Mark)?Invalid\(
       # A command hands the engine's error to cobra as it is. The engine words
       # it for the user, and a wrap would only repeat the command's name.
       ignore-interface-regexps:

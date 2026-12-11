@@ -81,9 +81,9 @@ func (r *Repo) Read() (*File, error) {
 
 	switch {
 	case info.IsSymlink():
-		return nil, errors.New("%s is a symlink, and bale writes the file itself: put the file there", r.path)
+		return nil, errors.Invalid("%s is a symlink, and bale writes the file itself: put the file there", r.path)
 	case info.UID != 0 || info.Mode.Perm()&0o022 != 0:
-		return nil, errors.New("%s can be changed by others than root, and bale applies it as root: make it root's, mode 600", r.path)
+		return nil, errors.Invalid("%s can be changed by others than root, and bale applies it as root: make it root's, mode 600", r.path)
 	}
 
 	return r.ReadFrom(r.path)
@@ -93,15 +93,19 @@ func (r *Repo) Read() (*File, error) {
 // --config names.
 func (r *Repo) ReadFrom(path string) (*File, error) {
 	info, err := r.files.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.MarkInvalid(errors.Wrap(err, "could not read %s", path))
+	}
+
 	if err != nil {
 		return nil, errors.Wrap(err, "could not read %s", path)
 	}
 
 	switch {
 	case !info.Mode.IsRegular():
-		return nil, errors.New("%s is not a file", path)
+		return nil, errors.Invalid("%s is not a file", path)
 	case info.Size > maxFileSize:
-		return nil, errors.New("%s holds %d bytes, more than the %d a desired state may", path, info.Size, maxFileSize)
+		return nil, errors.Invalid("%s holds %d bytes, more than the %d a desired state may", path, info.Size, maxFileSize)
 	}
 
 	data, err := r.files.ReadFile(path)

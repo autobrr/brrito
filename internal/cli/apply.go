@@ -34,7 +34,11 @@ same free port.
 
 The environment gives secrets, as BALE_SECRET_<NAME>, that an instance does
 not have yet. An instance keeps the secrets it has, through a remove without
---purge too.`
+--purge too.
+
+bale apply exits 2 when every instance that failed was refused for what the
+file asks, such as a version the recipe does not have, and 1 when any failed
+on the machine. The instances that applied stay applied either way.`
 
 const applyExample = `  bale apply
   bale apply --dry-run
@@ -146,9 +150,10 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 }
 
 // keptUnlisted says why the apply removed none of the instances the file
-// does not list.
+// does not list. It follows from the errors before it, so it is marked as
+// bad input to leave the exit status to them.
 func (a *app) keptUnlisted(unlisted []state.Key) error {
-	return errors.New("removed none of %s, which %s does not list, since not every instance applied", joinKeys(unlisted), a.desired.Path())
+	return errors.Invalid("removed none of %s, which %s does not list, since not every instance applied", joinKeys(unlisted), a.desired.Path())
 }
 
 // applied returns the file to apply, and whether it has to be written first:

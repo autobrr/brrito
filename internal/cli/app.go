@@ -74,7 +74,7 @@ func newApp() *app {
 // newEngine builds the engine for the machine bale runs on.
 func newEngine() (engineService, error) {
 	if os.Geteuid() != 0 {
-		return nil, errors.New("bale manages system services and has to run as root, so run it with sudo")
+		return nil, errors.Invalid("bale manages system services and has to run as root, so run it with sudo")
 	}
 
 	recipeCatalog, err := catalog.NewCatalog(recipes.FS)

@@ -41,7 +41,7 @@ func SecretEnv(name string) string {
 func (e *Engine) resolveSecrets(i *instance, req Request) error {
 	for _, name := range slices.Sorted(maps.Keys(req.Secrets)) {
 		if _, ok := i.recipe.Secrets[name]; !ok {
-			return errors.New("recipe %s has no secret '%s'", i.recipe.Name, name)
+			return errors.Invalid("recipe %s has no secret '%s'", i.recipe.Name, name)
 		}
 	}
 
@@ -134,7 +134,7 @@ func (i *instance) resolveSecret(name string, kept map[string]secret.Secret, giv
 	// The value is a secret, so no error says what it is.
 	if isGiven {
 		if err := checkSecret(given); err != nil {
-			return secret.Secret{}, errors.Wrap(err, "invalid value for secret '%s'", name)
+			return secret.Secret{}, errors.MarkInvalid(errors.Wrap(err, "invalid value for secret '%s'", name))
 		}
 	}
 
@@ -143,10 +143,10 @@ func (i *instance) resolveSecret(name string, kept map[string]secret.Secret, giv
 	switch {
 	case isKept && isGiven && given != have.Value:
 		if i.recorded == nil {
-			return secret.Secret{}, errors.New("instance %s keeps secret '%s' from an install that was removed without --purge, and bale does not change a secret: install without a value for it", i.key, name)
+			return secret.Secret{}, errors.Invalid("instance %s keeps secret '%s' from an install that was removed without --purge, and bale does not change a secret: install without a value for it", i.key, name)
 		}
 
-		return secret.Secret{}, errors.New("instance %s has secret '%s' already, and bale does not change a secret: install without a value for it", i.key, name)
+		return secret.Secret{}, errors.Invalid("instance %s has secret '%s' already, and bale does not change a secret: install without a value for it", i.key, name)
 	case isKept:
 		if err := checkSecret(have.Value); err != nil {
 			return secret.Secret{}, errors.Wrap(err, "could not use secret '%s' that instance %s keeps", name, i.key)

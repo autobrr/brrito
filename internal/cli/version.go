@@ -34,7 +34,7 @@ func CommandVersion() *cobra.Command {
 			fmt.Fprint(cmd.OutOrStdout(), buildinfo.String())
 
 		default:
-			return errors.New("unsupported output '%s': must be text or json", output)
+			return errors.Invalid("unsupported output '%s': must be text or json", output)
 		}
 
 		return nil

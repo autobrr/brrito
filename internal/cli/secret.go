@@ -55,7 +55,7 @@ With the name of one secret it prints that value alone, for a script to read.`,
 
 		value, ok := secrets[name]
 		if !ok {
-			return errors.New("instance %s keeps no secret '%s'%s", key, name, keeps(secrets))
+			return errors.Invalid("instance %s keeps no secret '%s'%s", key, name, keeps(secrets))
 		}
 
 		if out.json {

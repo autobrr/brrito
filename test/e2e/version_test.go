@@ -22,7 +22,8 @@ func TestVersion(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(res.Stdout), &got))
 	assert.NotEmpty(t, got.Version)
 
+	// A flag bale refuses is bad input, which exits 2.
 	res, err = instance.Exec(t.Context(), "bale", "version", "--output=yaml")
 	assert.Error(t, err)
-	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, 2, res.ExitCode)
 }
