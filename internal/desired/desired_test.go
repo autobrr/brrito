@@ -5,6 +5,7 @@ import (
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,7 +80,6 @@ func TestParse_Errors(t *testing.T) {
 		{name: "set_array", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { port = [1] }\n", want: "set port must be a string"},
 		{name: "set_no_name", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { \"\" = 1 }\n", want: "invalid instance 1: a value is set with no name"},
 		{name: "no_recipe", data: "schema = 1\n[[instance]]\nowner = \"ze0s\"\n", want: "invalid bale.toml: invalid instance 1: no recipe"},
-		{name: "no_owner", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\n", want: "invalid instance 1: no owner"},
 		{name: "bad_owner", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"../root\"\n", want: "invalid instance owner '../root'"},
 		{name: "bad_name", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nname = \"Autobrr\"\n", want: "invalid instance name 'Autobrr'"},
 		{name: "sha256_alone", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nsha256 = \"abc\"\n", want: "a sha256 pins the build at a url, and no url was given"},
@@ -328,4 +328,150 @@ func TestFromState(t *testing.T) {
 	}, f.Instances)
 
 	require.NoError(t, f.Validate())
+}
+
+// An app that is installed once for the machine has an entry with no owner.
+func TestNoOwner(t *testing.T) {
+	f := &File{Instances: []Instance{{Recipe: "autobrr", Owner: "ze0s"}}}
+
+	entry, err := f.Ask(Instance{Recipe: "nginx"})
+	require.NoError(t, err)
+	assert.Equal(t, Instance{Recipe: "nginx"}, entry)
+	assert.Equal(t, state.Key{Name: "nginx"}, entry.Key())
+
+	// Asked for again, it is the same entry.
+	_, err = f.Ask(Instance{Recipe: "nginx", Name: "nginx"})
+	require.NoError(t, err)
+	require.Len(t, f.Instances, 2)
+
+	// Its name is taken for every owner, and it takes none that an owner has.
+	_, err = f.Ask(Instance{Recipe: "autobrr", Owner: "ze0s", Name: "nginx"})
+	require.EqualError(t, err, "instance name 'nginx' is taken by nginx")
+
+	_, err = f.Ask(Instance{Recipe: "autobrr"})
+	require.EqualError(t, err, "instance name 'autobrr' is taken by ze0s/autobrr")
+
+	data, err := f.Encode()
+	require.NoError(t, err)
+	assert.Equal(t, header+`schema = 1
+
+[[instance]]
+recipe = 'autobrr'
+owner = 'ze0s'
+
+[[instance]]
+recipe = 'nginx'
+`, string(data))
+
+	back, err := Parse("bale.toml", data)
+	require.NoError(t, err)
+	assert.Equal(t, f, back)
+
+	_, found := back.Find(state.Key{Name: "nginx"})
+	assert.True(t, found)
+
+	_, found = back.Find(state.Key{Owner: "ze0s", Name: "nginx"})
+	assert.False(t, found)
+
+	assert.True(t, back.Delete(state.Key{Name: "nginx"}))
+	assert.Equal(t, []Instance{{Recipe: "autobrr", Owner: "ze0s"}}, back.Instances)
+
+	// An owner written as empty is none.
+	back, err = Parse("bale.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"nginx\"\nowner = \"\"\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []Instance{{Recipe: "nginx"}}, back.Instances)
+
+	_, err = Parse("bale.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"nginx\"\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nname = \"nginx\"\n"))
+	require.ErrorContains(t, err, "two instances are named nginx")
+}
+
+func TestFromState_NoOwner(t *testing.T) {
+	f := FromState([]state.Instance{{Name: "nginx", Recipe: "nginx", Source: "package"}}, nil)
+
+	assert.Equal(t, []Instance{{Recipe: "nginx"}}, f.Instances)
+	require.NoError(t, f.Validate())
+}
+
+func TestFile_CheckRecipes(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"autobrr": {Name: "autobrr", Source: recipe.Source{Prebuilt: &recipe.Prebuilt{}}},
+		"nginx":   {Name: "nginx", Source: recipe.Source{Package: &recipe.Package{Name: "nginx"}}},
+	}
+
+	find := func(name string) (*recipe.Recipe, error) {
+		if r, ok := recipes[name]; ok {
+			return r, nil
+		}
+
+		return nil, errors.New("could not find recipe: %s", name)
+	}
+
+	tests := []struct {
+		name    string
+		entries []Instance
+		wantErr string
+		// prefix holds the error to start with wantErr.
+		prefix bool
+	}{
+		{name: "none"},
+		{name: "each_as_its_recipe_says", entries: []Instance{{Recipe: "autobrr", Owner: "ze0s"}, {Recipe: "nginx"}}},
+		{
+			// The engine refuses it alone, and applies the others.
+			name:    "recipe_bale_does_not_have",
+			entries: []Instance{{Recipe: "gone"}, {Recipe: "gone", Owner: "ze0s", Name: "gone2"}},
+		},
+		{
+			name:    "no_owner",
+			entries: []Instance{{Recipe: "nginx"}, {Recipe: "autobrr"}},
+			wantErr: "invalid instance 2: no owner",
+		},
+		{
+			name:    "owner_on_an_app_of_the_machine",
+			entries: []Instance{{Recipe: "nginx", Owner: "ze0s"}},
+			wantErr: "invalid instance 1: recipe nginx is installed once for the machine, and takes no owner",
+		},
+		{
+			name:    "name_on_an_app_of_the_machine",
+			entries: []Instance{{Recipe: "nginx", Name: "web"}},
+			wantErr: "invalid instance 1: recipe nginx is installed once for the machine, as nginx, and takes no other name",
+		},
+		{name: "its_own_name_on_an_app_of_the_machine", entries: []Instance{{Recipe: "nginx", Name: "nginx"}}},
+		{
+			name:    "version_on_an_app_of_the_machine",
+			entries: []Instance{{Recipe: "nginx", Version: "1.26.3"}},
+			wantErr: "invalid instance 1: recipe nginx installs the package nginx in the version this machine's release ships, and takes no version, url or sha256",
+		},
+		{
+			name:    "url_on_an_app_of_the_machine",
+			entries: []Instance{{Recipe: "nginx", URL: "https://example.com/nginx"}},
+			wantErr: "invalid instance 1: recipe nginx installs the package nginx",
+			prefix:  true,
+		},
+		{
+			name:    "sha256_on_an_app_of_the_machine",
+			entries: []Instance{{Recipe: "nginx", SHA256: "0000"}},
+			wantErr: "invalid instance 1: recipe nginx installs the package nginx",
+			prefix:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := (&File{Instances: tt.entries}).CheckRecipes(find)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			assert.True(t, errors.IsInvalid(err))
+
+			if tt.prefix {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
 }

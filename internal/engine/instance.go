@@ -22,8 +22,6 @@ import (
 )
 
 const (
-	sourcePrebuilt = "prebuilt"
-
 	// currentLink is the instance's pointer at the artifact it runs.
 	currentLink = "current"
 
@@ -43,7 +41,10 @@ const (
 // the recipe's defaults.
 type Request struct {
 	Recipe string
-	Owner  string
+	// Owner is the user the app runs as. An app that is installed once for
+	// the machine, such as one from a package, takes none, and no Name,
+	// Version, URL or SHA256 either.
+	Owner string
 	// Name defaults to the recipe's name. A second instance of an app needs
 	// one of its own.
 	Name string
@@ -71,8 +72,10 @@ type Request struct {
 // instance is a request resolved against the recipe, the machine and what
 // state holds of an earlier apply.
 type instance struct {
-	key      state.Key
-	recipe   *recipe.Recipe
+	key    state.Key
+	recipe *recipe.Recipe
+	// owner is the user the app runs as, and the zero user for an app that
+	// is installed once for the machine.
 	owner    host.User
 	version  string
 	variants map[string]string
@@ -103,8 +106,18 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		return nil, err //nolint:wrapcheck // The catalog's error names the recipe, and a wrap would say it twice.
 	}
 
-	if r.Source.Prebuilt == nil {
-		return nil, errors.New("recipe %s has no prebuilt source, the only kind supported", r.Name)
+	if r.Machine() {
+		return e.resolveMachine(r, req)
+	}
+
+	return e.resolveOwned(ctx, r, req)
+}
+
+// resolveOwned resolves a request for an app that runs as a user.
+func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request) (*instance, error) {
+	// bale never guesses who an app belongs to.
+	if req.Owner == "" {
+		return nil, errors.Invalid("recipe %s runs as a user, and no owner was given", r.Name)
 	}
 
 	key := state.Key{Owner: req.Owner, Name: cmp.Or(req.Name, r.Name)}
@@ -169,6 +182,52 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 		i.values[recipe.VarVariant(name)] = value
 	}
 
+	if err := e.resolveSecrets(i, req); err != nil {
+		return nil, err
+	}
+
+	return i, nil
+}
+
+// resolveMachine resolves a request for an app that is installed once for the
+// whole machine: one that comes as a package. It has one instance, named
+// after its recipe, and no owner. apt picks its version, so the request can
+// name none, and its recipe declares nothing a user could set.
+func (e *Engine) resolveMachine(r *recipe.Recipe, req Request) (*instance, error) {
+	switch {
+	case req.Owner != "":
+		return nil, errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
+	case req.Name != "" && req.Name != r.Name:
+		return nil, errors.Invalid("recipe %s is installed once for the machine, as %s, and takes no other name", r.Name, r.Name)
+	case req.Version != "" || req.URL != "" || req.SHA256 != "":
+		return nil, errors.Invalid("recipe %s installs the package %s in the version this machine's release ships, and takes no version, url or sha256", r.Name, r.Source.Package.Name)
+	}
+
+	key := state.Key{Name: r.Name}
+
+	if err := e.nameFree(key); err != nil {
+		return nil, err
+	}
+
+	recorded, err := e.recorded(key, r)
+	if err != nil {
+		return nil, err
+	}
+
+	// The recipe declares no input and no variant, so anything set is
+	// refused here by its name.
+	if _, _, err := splitSet(r, req.Set); err != nil {
+		return nil, err
+	}
+
+	i := &instance{
+		key:      key,
+		recipe:   r,
+		recorded: recorded,
+		values:   map[string]string{recipe.VarInstance: key.Name},
+	}
+
+	// It declares no secret either, and one that is given is refused.
 	if err := e.resolveSecrets(i, req); err != nil {
 		return nil, err
 	}
@@ -326,10 +385,23 @@ func (i *instance) configDir() string {
 	return filepath.Join(i.owner.Home, ".config", i.key.Name)
 }
 
-// unitName is the systemd unit an instance runs as. The prefix keeps bale's
-// units apart from the ones other installers left on the machine.
+// unitName is the systemd unit bale writes for an instance. The prefix keeps
+// bale's units apart from the ones other installers left on the machine.
 func unitName(key state.Key) string {
 	return "bale-" + key.Name + ".service"
+}
+
+// unit is the systemd unit the instance runs as: the one its package ships,
+// or the one bale writes. It is empty for an app with no service.
+func (i *instance) unit() string {
+	switch {
+	case i.recipe.Service == nil:
+		return ""
+	case i.recipe.Service.Unit != "":
+		return i.recipe.Service.Unit
+	default:
+		return unitName(i.key)
+	}
 }
 
 // resolveBuild picks what the instance runs: a custom build the request

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
@@ -17,28 +18,17 @@ const osRelease = "/etc/os-release"
 var rxpReleasePart = regexp.MustCompile(`^[a-z0-9._-]+$`)
 
 // packages builds the apt packages the instance needs, in the order the
-// recipe lists them.
+// recipe lists them. The package that is the app itself comes last, so that
+// what it needs beside it is there when its scripts start it.
 //
 // A package another instance records as installed by bale stays so here,
 // though it is installed by hand by now. The last instance that needs it
 // then hands it back, whichever installed it. handOver covers an instance
 // planned before another installed the package.
 func (e *Engine) packages(i *instance) ([]managed, error) {
-	if i.recipe.Apt == nil {
-		return nil, nil
-	}
-
-	names := i.recipe.Apt.Packages
-
-	if len(i.recipe.Apt.Release) > 0 {
-		release, err := e.release()
-		if err != nil {
-			return nil, err
-		}
-
-		if names, err = i.recipe.Apt.For(release); err != nil {
-			return nil, errors.Wrap(err, "could not use recipe %s", i.recipe.Name)
-		}
+	names, err := e.packageNames(i.recipe)
+	if err != nil || len(names) == 0 {
+		return nil, err
 	}
 
 	others, err := e.otherPackages(i.key)
@@ -62,6 +52,44 @@ func (e *Engine) packages(i *instance) ([]managed, error) {
 	}
 
 	return packages, nil
+}
+
+// packageNames lists the apt packages a recipe asks for on this machine.
+func (e *Engine) packageNames(r *recipe.Recipe) ([]string, error) {
+	names, err := e.besidePackages(r)
+	if err != nil {
+		return nil, err
+	}
+
+	if r.Source.Package != nil {
+		names = append(slices.Clone(names), r.Source.Package.Name)
+	}
+
+	return names, nil
+}
+
+// besidePackages lists the apt packages a recipe needs beside its app on
+// this machine's release.
+func (e *Engine) besidePackages(r *recipe.Recipe) ([]string, error) {
+	if r.Apt == nil {
+		return nil, nil
+	}
+
+	if len(r.Apt.Release) == 0 {
+		return r.Apt.Packages, nil
+	}
+
+	release, err := e.release()
+	if err != nil {
+		return nil, err
+	}
+
+	names, err := r.Apt.For(release)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not use recipe %s", r.Name)
+	}
+
+	return names, nil
 }
 
 // release names the machine's release as a recipe does: ID and VERSION_ID

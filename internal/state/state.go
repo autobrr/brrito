@@ -24,17 +24,24 @@ var (
 )
 
 // Key identifies an instance. No two instances share both an owner and a name.
+//
+// An app that is installed once for the whole machine, such as one from a
+// package, has no owner, and its instance an empty Owner.
 type Key struct {
 	Owner string `json:"owner"`
 	Name  string `json:"name"`
 }
 
 func (k Key) String() string {
+	if k.Owner == "" {
+		return k.Name
+	}
+
 	return k.Owner + "/" + k.Name
 }
 
 func (k Key) Validate() error {
-	if !rxpOwner.MatchString(k.Owner) {
+	if k.Owner != "" && !rxpOwner.MatchString(k.Owner) {
 		return errors.New("invalid instance owner '%s': must be a user name", k.Owner)
 	}
 

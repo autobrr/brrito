@@ -180,6 +180,10 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 		return errors.Wrap(err, "could not record instance: %s", key)
 	}
 
+	if err := e.claimUnit(ctx, plan, &instance, j); err != nil {
+		return err
+	}
+
 	for _, step := range plan.Steps {
 		if isHook(step) {
 			continue
@@ -379,6 +383,35 @@ func (e *Engine) drop(ctx context.Context, step Step, instance *state.Instance, 
 	return e.forget(instance, recorded)
 }
 
+// claimUnit puts the unit a package ships on record before any step runs.
+// The scripts of the package put the unit into the boot and start it, in the
+// package's step and not the unit's. With the unit in the journal as it was
+// before that, and in state, an apply that fails or is killed between the
+// two steps still leaves a unit that an undo or a remove stops.
+func (e *Engine) claimUnit(ctx context.Context, plan *Plan, instance *state.Instance, j *journal) error {
+	for _, step := range plan.Steps {
+		unit, ok := step.resource.(*resource.Unit)
+		if !ok || !unit.Packaged || (step.Action != ActionCreate && step.Action != ActionUpdate) {
+			continue
+		}
+
+		attrs, err := unit.Attrs()
+		if err != nil {
+			return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+		}
+
+		if err := keep(ctx, j, unit, attrs); err != nil {
+			return errors.Wrap(err, "could not apply instance: %s", instance.Key)
+		}
+
+		if err := e.record(instance, state.Resource{Kind: step.Kind, ID: step.ID, Attrs: attrs}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // keep writes what a resource is now into the journal, before a step
 // changes it.
 func keep(ctx context.Context, j *journal, r managed, attrs jsontext.Value) error {
@@ -493,7 +526,13 @@ func changed(steps []Step) bool {
 
 		// A hook changes the app's data and not what it runs on, whether it
 		// runs or state forgets it.
-		return !runs && step.Kind != resource.KindHook && step.Action != ActionNone && step.Action != ActionKeep
+		if runs || step.Kind == resource.KindHook || step.Action == ActionNone || step.Action == ActionKeep {
+			return false
+		}
+
+		// A package that is there and only gets another mark in apt's
+		// records is the same files as before.
+		return step.Kind != resource.KindPackage || step.Action != ActionUpdate
 	})
 }
 
@@ -517,7 +556,7 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 	ticker := time.NewTicker(e.healthInterval)
 	defer ticker.Stop()
 
-	watch := &healthWatch{key: key, unit: unitName(key), url: plan.Health}
+	watch := &healthWatch{key: key, unit: plan.unit, url: plan.Health}
 	last := "it was never asked"
 
 	for {

@@ -324,6 +324,42 @@ func TestRepo_Delete(t *testing.T) {
 	assert.ErrorContains(t, r.Delete(Key{Owner: "ze0s", Name: "../autobrr"}), "invalid instance name")
 }
 
+// An instance with no owner is kept in a directory no owner can have.
+func TestRepo_NoOwner(t *testing.T) {
+	f := host.NewFake()
+	r := NewRepo(f, testDir)
+
+	key := Key{Name: "nginx"}
+
+	assert.Equal(t, "/var/lib/bale/instances/@machine/nginx", r.InstanceDir(key))
+	assert.Equal(t, "/var/lib/bale/secrets/@machine/nginx.json", r.SecretsPath(key))
+
+	require.NoError(t, r.Store(&Instance{Key: key, Recipe: "nginx", Source: "package"}))
+
+	data, err := f.ReadFile("/var/lib/bale/instances/@machine/nginx/state.json")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"schema":1,"owner":"","name":"nginx","recipe":"nginx","source":"package","resources":[]}`, string(data))
+
+	got, err := r.FindByKey(key)
+	require.NoError(t, err)
+	assert.Equal(t, key, got.Key)
+
+	// A user of that name has an instance of their own.
+	_, err = r.FindByKey(Key{Owner: "nginx", Name: "nginx"})
+	require.ErrorIs(t, err, ErrNotFound)
+
+	keys, err := r.List()
+	require.NoError(t, err)
+	assert.Equal(t, []Key{key}, keys)
+
+	require.NoError(t, r.Delete(key))
+
+	// The last instance with no owner takes their directory with it.
+	names, err := f.ReadDir("/var/lib/bale/instances")
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
 func TestRepo_Delete_TakesWhatIsLeft(t *testing.T) {
 	f := host.NewFake()
 	r := NewRepo(f, testDir)
@@ -440,6 +476,10 @@ func TestRepo_List(t *testing.T) {
 		{Owner: "ze0s", Name: "qui"},
 		{Owner: "alice", Name: "sonarr"},
 		{Owner: "ze0s", Name: "autobrr"},
+		{Name: "nginx"},
+		// Its directory sorts ahead of the one for no owner.
+		{Owner: "0day", Name: "radarr"},
+		{Name: "caddy"},
 	} {
 		require.NoError(t, r.Store(&Instance{Key: key, Recipe: key.Name}))
 	}
@@ -456,6 +496,9 @@ func TestRepo_List(t *testing.T) {
 	keys, err = r.List()
 	require.NoError(t, err)
 	assert.Equal(t, []Key{
+		{Name: "caddy"},
+		{Name: "nginx"},
+		{Owner: "0day", Name: "radarr"},
 		{Owner: "alice", Name: "sonarr"},
 		{Owner: "ze0s", Name: "autobrr"},
 		{Owner: "ze0s", Name: "qui"},

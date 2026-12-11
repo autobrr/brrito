@@ -49,7 +49,7 @@ func (a *app) lockDesired(dryRun bool) (func(), error) {
 func (a *app) desiredFile(ctx context.Context, e engineService) (*desired.File, bool, error) {
 	f, err := a.desired.Read()
 	if err == nil {
-		return f, false, nil
+		return f, false, checkRecipes(e, f, a.desired.Path())
 	}
 
 	if !errors.Is(err, fs.ErrNotExist) {
@@ -74,6 +74,17 @@ func (a *app) desiredFile(ctx context.Context, e engineService) (*desired.File, 
 	}
 
 	return desired.FromState(instances, recipes), true, nil
+}
+
+// checkRecipes refuses a file with an entry its recipe cannot have, such as
+// one that lacks an owner, or names one for an app that is installed once for
+// the machine. path is what the error calls the file.
+func checkRecipes(e engineService, f *desired.File, path string) error {
+	if err := f.CheckRecipes(e.Recipe); err != nil {
+		return errors.Wrap(err, "invalid %s", path)
+	}
+
+	return nil
 }
 
 // request is what the engine gets for an entry. The file holds no secret, so

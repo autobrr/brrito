@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -182,7 +183,7 @@ func (p *printer) plan(plan *engine.Plan) error {
 	}
 
 	if !plan.Changes() {
-		p.line("%s %s is up to date", plan.Instance.Key, build(plan.Instance))
+		p.line("%s is up to date", label(plan.Instance))
 
 		return nil
 	}
@@ -199,7 +200,7 @@ func (p *printer) instancePlan(plan *engine.Plan) error {
 		return p.plan(plan)
 	}
 
-	p.line("%s %s", plan.Instance.Key, build(plan.Instance))
+	p.line("%s", label(plan.Instance))
 	p.steps(plan, "  ")
 
 	return nil
@@ -230,6 +231,16 @@ func build(instance state.Instance) string {
 	}
 
 	return instance.Version + " " + recipe.FormatVariants(instance.Variants)
+}
+
+// label names an instance and what it runs. An app from a package runs the
+// version apt installed, which bale does not record.
+func label(instance state.Instance) string {
+	if instance.Version == "" {
+		return instance.String()
+	}
+
+	return instance.String() + " " + build(instance)
 }
 
 // steps writes the steps of a plan that change something, each followed by
@@ -300,7 +311,10 @@ func (p *printer) status(status *engine.Status) error {
 
 	p.line("Instance: %s", status.Instance.Key)
 	p.line("Recipe:   %s", status.Instance.Recipe)
-	p.line("Version:  %s", status.Instance.Version)
+
+	if status.Instance.Version != "" {
+		p.line("Version:  %s", status.Instance.Version)
+	}
 
 	if status.Instance.URL != "" {
 		p.line("Build:    custom, from %s", status.Instance.URL)
@@ -358,11 +372,12 @@ func (p *printer) list(statuses []engine.Status) error {
 	fmt.Fprintln(table, "NAME\tOWNER\tRECIPE\tVERSION\tSTATE")
 
 	for _, status := range statuses {
+		// An app from a package has no owner, and no version bale records.
 		fmt.Fprintln(table, strings.Join([]string{
 			status.Instance.Name,
-			status.Instance.Owner,
+			cmp.Or(status.Instance.Owner, "-"),
 			status.Instance.Recipe,
-			build(status.Instance),
+			cmp.Or(build(status.Instance), "-"),
 			status.Active,
 		}, "\t"))
 	}
