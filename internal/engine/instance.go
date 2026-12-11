@@ -67,6 +67,10 @@ type Request struct {
 	// so is one the instance keeps, since the environment can be set for
 	// more than one app.
 	SecretEnv map[string]string
+	// Provided names capabilities to take as provided, whatever is
+	// installed. A dry run of several instances sets it for one whose
+	// provider is planned ahead of it, and so is not on the machine yet.
+	Provided []string
 }
 
 // instance is a request resolved against the recipe, the machine and what
@@ -131,6 +135,10 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 
 	recorded, err := e.recorded(key, r)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := e.checkRequires(r, key, recorded, req.Provided); err != nil {
 		return nil, err
 	}
 
@@ -211,6 +219,10 @@ func (e *Engine) resolveMachine(r *recipe.Recipe, req Request) (*instance, error
 
 	recorded, err := e.recorded(key, r)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := e.checkRequires(r, key, recorded, req.Provided); err != nil {
 		return nil, err
 	}
 

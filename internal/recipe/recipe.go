@@ -43,6 +43,7 @@ var (
 	// follows the rule for instance names.
 	rxpRecipeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	rxpInputName  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	rxpCapability = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	rxpEnvName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	rxpPerm       = regexp.MustCompile(`^0[0-7]{3}$`)
 	// A variant value goes into error messages and templates, such as an
@@ -60,11 +61,16 @@ const ownUnitPrefix = "bale-"
 // Recipe is one app as recipe.toml declares it, with its lock file and its
 // templates loaded.
 type Recipe struct {
-	Schema      int              `toml:"schema"`
-	Name        string           `toml:"name"`
-	Description string           `toml:"description"`
-	Homepage    string           `toml:"homepage"`
-	Inputs      map[string]Input `toml:"inputs"`
+	Schema      int    `toml:"schema"`
+	Name        string `toml:"name"`
+	Description string `toml:"description"`
+	Homepage    string `toml:"homepage"`
+	// Provides names what the app is to other apps, such as "proxy", and
+	// Requires what it cannot run without. They are names of capabilities and
+	// never of recipes, so that another app can stand in.
+	Provides []string         `toml:"provides"`
+	Requires []string         `toml:"requires"`
+	Inputs   map[string]Input `toml:"inputs"`
 	// Variants are build options the user chooses, such as the libtorrent
 	// line of a torrent client. Each value picks another artifact.
 	Variants map[string]Variant `toml:"variants"`
@@ -411,6 +417,7 @@ func (r *Recipe) validate() error {
 
 	checks := []func() error{
 		r.validateHomepage,
+		r.validateCapabilities,
 		r.validateInputs,
 		r.validateVariants,
 		r.validateSecrets,
@@ -430,6 +437,41 @@ func (r *Recipe) validate() error {
 	}
 
 	return nil
+}
+
+// validateCapabilities checks what the recipe provides and requires. An app
+// that needed what it provides itself would wait for itself.
+func (r *Recipe) validateCapabilities() error {
+	// In a fixed order, so a recipe with two mistakes fails on the same one
+	// each time.
+	for _, list := range []struct {
+		field string
+		names []string
+	}{{"provides", r.Provides}, {"requires", r.Requires}} {
+		for n, name := range list.names {
+			if !rxpCapability.MatchString(name) {
+				return errors.New("invalid %s '%s': must be a lowercase letter, then lowercase letters, digits and hyphens, at most 32 characters", list.field, name)
+			}
+
+			if slices.Contains(list.names[:n], name) {
+				return errors.New("%s names '%s' twice", list.field, name)
+			}
+		}
+	}
+
+	for _, name := range r.Requires {
+		if slices.Contains(r.Provides, name) {
+			return errors.New("requires '%s', which the recipe provides itself", name)
+		}
+	}
+
+	return nil
+}
+
+// Needs returns the capabilities an instance of the recipe comes after in an
+// apply, and goes before in a remove.
+func (r *Recipe) Needs() []string {
+	return r.Requires
 }
 
 func (r *Recipe) validateHomepage() error {

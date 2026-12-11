@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/autobrr/bale/internal/desired"
@@ -111,15 +113,22 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 		return err
 	}
 
+	// An entry that provides what another needs goes ahead of it. The file
+	// stays as it was written.
+	entries, err := desired.Ordered(f.Instances, e.Recipe)
+	if err != nil {
+		return errors.Wrap(err, "invalid %s", cmp.Or(config, a.desired.Path()))
+	}
+
 	statuses, err := e.List(ctx)
 	if err != nil {
 		return err
 	}
 
-	unlisted := unlisted(f, statuses)
+	unlisted := unlisted(e, f, statuses)
 
 	if dryRun {
-		return a.planAll(ctx, out, e, f, unlisted)
+		return a.planAll(ctx, out, e, entries, unlisted)
 	}
 
 	if write {
@@ -130,7 +139,7 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 
 	e.OnEvent(out.event)
 
-	failed := a.installAll(ctx, out, e, f)
+	failed := a.installAll(ctx, out, e, entries)
 	if len(failed) > 0 && len(unlisted) > 0 {
 		return errors.Join(append(failed, a.keptUnlisted(unlisted))...)
 	}
@@ -181,12 +190,12 @@ func (a *app) applied(ctx context.Context, e engineService, config string) (*des
 // The environment's secrets go to every entry. The engine takes one only for
 // a secret an instance has yet to make, so a value meant for another app
 // never fails one that is installed.
-func (a *app) installAll(ctx context.Context, out *printer, e engineService, f *desired.File) []error {
+func (a *app) installAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance) []error {
 	var failed []error
 
-	for n, entry := range f.Instances {
+	for n, entry := range entries {
 		if ctx.Err() != nil {
-			return append(failed, errors.Wrap(ctx.Err(), "applied none of %s", joinEntries(f.Instances[n:])))
+			return append(failed, errors.Wrap(ctx.Err(), "applied none of %s", joinEntries(entries[n:])))
 		}
 
 		plan, err := e.Install(ctx, request(entry, nil, secretEnv(a.environ)))
@@ -203,13 +212,20 @@ func (a *app) installAll(ctx context.Context, out *printer, e engineService, f *
 }
 
 // planAll prints what an apply would do. Each entry is planned against the
-// machine as it is, so two new entries can show the same free port, which
-// the apply gives to the first of them.
-func (a *app) planAll(ctx context.Context, out *printer, e engineService, f *desired.File, unlisted []state.Key) error {
+// machine as it is, but for what the entries ahead of it provide. Two new
+// entries can so show the same free port, which the apply gives to the
+// first of them.
+//
+// A remove the engine would refuse, for what another instance requires of
+// the one to go, is an error here as it is in the apply.
+func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unlisted []state.Key) error {
 	var failed []error
 
-	for _, entry := range f.Instances {
-		plan, err := e.Plan(ctx, request(entry, nil, secretEnv(a.environ)))
+	for n, entry := range entries {
+		req := request(entry, nil, secretEnv(a.environ))
+		req.Provided = providedBy(e, entries[:n], entry.Owner)
+
+		plan, err := e.Plan(ctx, req)
 		if err != nil {
 			failed = append(failed, err)
 
@@ -225,24 +241,73 @@ func (a *app) planAll(ctx context.Context, out *printer, e engineService, f *des
 		return errors.Join(append(failed, a.keptUnlisted(unlisted))...)
 	}
 
+	var gone []state.Key
+
 	for _, key := range unlisted {
+		if err := e.CheckRemove(key, gone); err != nil {
+			failed = append(failed, err)
+
+			continue
+		}
+
 		if err := out.remove(key); err != nil {
 			return err
 		}
+
+		gone = append(gone, key)
 	}
 
 	return errors.Join(failed...)
 }
 
+// providedBy names what the entries provide to an instance of owner. A dry
+// run plans an entry as if the ones ahead of it were applied, as far as what
+// they provide goes.
+func providedBy(e engineService, entries []desired.Instance, owner string) []string {
+	var provided []string
+
+	for _, entry := range entries {
+		if entry.Owner != "" && entry.Owner != owner {
+			continue
+		}
+
+		if r, err := e.Recipe(entry.Recipe); err == nil {
+			provided = append(provided, r.Provides...)
+		}
+	}
+
+	return provided
+}
+
 // unlisted returns the instances state has and the file does not list, in
-// the order of state.
-func unlisted(f *desired.File, statuses []engine.Status) []state.Key {
-	var keys []state.Key
+// the order a remove takes them: that of state, but for an instance that
+// needs what another provides, which goes before that one. Instances that
+// each need the other have no such order and keep that of state, and the
+// engine lets either of them go.
+func unlisted(e engineService, f *desired.File, statuses []engine.Status) []state.Key {
+	var instances []desired.Instance
 
 	for _, status := range statuses {
 		if _, listed := f.Find(status.Instance.Key); !listed {
-			keys = append(keys, status.Instance.Key)
+			key := status.Instance.Key
+
+			instances = append(instances, desired.Instance{Recipe: status.Instance.Recipe, Owner: key.Owner, Name: key.Name})
 		}
+	}
+
+	// An order to install them in, read from its end.
+	slices.Reverse(instances)
+
+	ordered, err := desired.Ordered(instances, e.Recipe)
+	if err != nil {
+		ordered = instances
+	}
+
+	slices.Reverse(ordered)
+
+	keys := make([]state.Key, 0, len(ordered))
+	for _, instance := range ordered {
+		keys = append(keys, instance.Key())
 	}
 
 	return keys
