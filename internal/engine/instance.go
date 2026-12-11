@@ -61,8 +61,9 @@ type Request struct {
 	// recipe does not declare is an error.
 	Secrets map[string]string
 	// SecretEnv holds the secrets the environment gives, by name, which
-	// Secrets wins over. One the recipe does not declare is left alone, since
-	// the environment can be set for more than one app.
+	// Secrets wins over. One the recipe does not declare is left alone, and
+	// so is one the instance keeps, since the environment can be set for
+	// more than one app.
 	SecretEnv map[string]string
 }
 
@@ -357,7 +358,17 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 
 	i.version = cmp.Or(i.version, customVersion)
 
-	if err := e.useCustom(i, req.URL, strings.ToLower(req.SHA256)); err != nil {
+	sha256 := strings.ToLower(req.SHA256)
+
+	// bale.toml names the build an instance runs on every apply. The same
+	// bytes cannot be another build, so other variants still need their own.
+	if i.recorded != nil && i.recorded.URL == req.URL && i.recorded.SHA256 == sha256 {
+		if err := i.sameVariants(); err != nil {
+			return err
+		}
+	}
+
+	if err := e.useCustom(i, req.URL, sha256); err != nil {
 		return err
 	}
 
@@ -371,13 +382,23 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 // keepCustom keeps the custom build the instance runs. The variants describe
 // that one download, so other variants need a build of their own.
 func (e *Engine) keepCustom(i *instance) error {
-	if !maps.Equal(i.variants, i.keptVariants()) {
-		return errors.New("instance %s runs a custom build: give the url of a build%s, or a version from the lock", i.key, withVariants(i.variants))
+	if err := i.sameVariants(); err != nil {
+		return err
 	}
 
 	i.version = i.recorded.Version
 
 	return e.useCustom(i, i.recorded.URL, i.recorded.SHA256)
+}
+
+// sameVariants refuses variants other than the ones of the custom build the
+// instance runs.
+func (i *instance) sameVariants() error {
+	if !maps.Equal(i.variants, i.keptVariants()) {
+		return errors.New("instance %s runs a custom build: give the url of a build%s, or a version from the lock", i.key, withVariants(i.variants))
+	}
+
+	return nil
 }
 
 // useCustom points the instance at a custom build. A new one has to be laid

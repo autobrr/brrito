@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"path/filepath"
 
+	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -11,9 +12,15 @@ const (
 	// Inputs can hold values other users should not read, as in state.
 	fileMode fs.FileMode = 0o600
 	dirMode  fs.FileMode = 0o755
+
+	// maxFileSize is the most a file may hold. One entry is a few lines, and
+	// a larger file is the wrong one.
+	maxFileSize = 1 << 20
 )
 
 type files interface {
+	Stat(name string) (host.FileInfo, error)
+	Lstat(name string) (host.FileInfo, error)
 	ReadFile(name string) ([]byte, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
@@ -62,13 +69,41 @@ func (r *Repo) Lock() (func() error, error) {
 
 // Read returns the file. An error matches fs.ErrNotExist when there is none
 // yet.
+//
+// bale applies the file as root, so it takes one that root alone can change.
+// It writes the file whole, which would put a file in place of a symlink at
+// the first change and leave the link's target behind.
 func (r *Repo) Read() (*File, error) {
+	info, err := r.files.Lstat(r.path)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read %s", r.path)
+	}
+
+	switch {
+	case info.IsSymlink():
+		return nil, errors.New("%s is a symlink, and bale writes the file itself: put the file there", r.path)
+	case info.UID != 0 || info.Mode.Perm()&0o022 != 0:
+		return nil, errors.New("%s can be changed by others than root, and bale applies it as root: make it root's, mode 600", r.path)
+	}
+
 	return r.ReadFrom(r.path)
 }
 
 // ReadFrom reads a file at another path, such as the one bale apply
 // --config names.
 func (r *Repo) ReadFrom(path string) (*File, error) {
+	info, err := r.files.Stat(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read %s", path)
+	}
+
+	switch {
+	case !info.Mode.IsRegular():
+		return nil, errors.New("%s is not a file", path)
+	case info.Size > maxFileSize:
+		return nil, errors.New("%s holds %d bytes, more than the %d a desired state may", path, info.Size, maxFileSize)
+	}
+
 	data, err := r.files.ReadFile(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not read %s", path)

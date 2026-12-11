@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 
@@ -81,7 +82,11 @@ func Parse(name string, data []byte) (*File, error) {
 		return nil, parseError(name, err)
 	}
 
-	if head.Schema != SchemaVersion {
+	switch head.Schema {
+	case SchemaVersion:
+	case 0:
+		return nil, errors.New("%s has no schema, and this bale reads schema = %d", name, SchemaVersion)
+	default:
 		return nil, errors.New("%s has schema %d, and this bale reads %d", name, head.Schema, SchemaVersion)
 	}
 
@@ -92,6 +97,10 @@ func Parse(name string, data []byte) (*File, error) {
 
 	if err := decoder.Decode(&raw); err != nil {
 		return nil, parseError(name, err)
+	}
+
+	if err := checkKeys(name, data); err != nil {
+		return nil, err
 	}
 
 	f := &File{Instances: make([]Instance, 0, len(raw.Instances))}
@@ -123,6 +132,51 @@ func Parse(name string, data []byte) (*File, error) {
 	}
 
 	return f, nil
+}
+
+// instanceKeys are the keys of an [[instance]] table.
+var instanceKeys = []string{"recipe", "owner", "name", "version", "url", "sha256", "set"}
+
+// checkKeys holds a file to its keys as bale writes them. The decoder takes a
+// key in any case, so it reads `Recipe` as `recipe`, and of the two in one
+// table the last wins without a word. It also takes [instance] for
+// [[instance]].
+func checkKeys(name string, data []byte) error {
+	var doc map[string]any
+	if err := toml.Unmarshal(data, &doc); err != nil {
+		return parseError(name, err)
+	}
+
+	for key := range doc {
+		if key != "schema" && key != "instance" {
+			return errors.New("could not parse %s: unknown key '%s', and keys are lower case", name, key)
+		}
+	}
+
+	raw, ok := doc["instance"]
+	if !ok {
+		return nil
+	}
+
+	entries, ok := raw.([]any)
+	if !ok {
+		return errors.New("could not parse %s: each instance is an [[instance]] table", name)
+	}
+
+	for n, entry := range entries {
+		table, ok := entry.(map[string]any)
+		if !ok {
+			return errors.New("could not parse %s: each instance is an [[instance]] table", name)
+		}
+
+		for key := range table {
+			if !slices.Contains(instanceKeys, key) {
+				return errors.New("could not parse %s: unknown key '%s' in instance %d, and keys are lower case", name, key, n+1)
+			}
+		}
+	}
+
+	return nil
 }
 
 func parseError(name string, err error) error {
@@ -308,6 +362,12 @@ func (f *File) Ask(asked Instance) (Instance, error) {
 			return Instance{}, err
 		}
 
+		// A name is used once on a machine, whoever owns the instance.
+		name := asked.Key().Name
+		if other := slices.IndexFunc(f.Instances, func(entry Instance) bool { return entry.Key().Name == name }); other >= 0 {
+			return Instance{}, errors.New("instance name '%s' is taken by %s", name, f.Instances[other].Key())
+		}
+
 		f.Instances = append(f.Instances, asked)
 
 		return asked, nil
@@ -357,11 +417,16 @@ func (f *File) Delete(key state.Key) bool {
 }
 
 // FromState writes the file a machine has had so far: each instance as state
-// records it, with its version, its custom build and every input and variant
-// it resolved. A machine that bale set up before it kept the file then loses
-// nothing at its first apply, and a new machine built from the file gets the
-// same ports.
-func FromState(instances []state.Instance) *File {
+// records it, with its version and its custom build. A machine that bale set
+// up before it kept the file then loses nothing at its first apply.
+//
+// An input or variant is set where it is not what its recipe makes of one
+// left out: a value the user gave, a port the engine took because the
+// default was in use, or a variant other than the default. A new machine
+// built from the file gets the same ports and builds, and a later recipe
+// that drops an input left at its default breaks no entry. recipes holds the
+// recipe of each instance, and an instance whose recipe is gone keeps all.
+func FromState(instances []state.Instance, recipes map[string]*recipe.Recipe) *File {
 	f := &File{Instances: make([]Instance, 0, len(instances))}
 
 	for _, instance := range instances {
@@ -377,14 +442,50 @@ func FromState(instances []state.Instance) *File {
 			entry.Name = instance.Name
 		}
 
-		if len(instance.Inputs)+len(instance.Variants) > 0 {
-			entry.Set = make(map[string]string, len(instance.Inputs)+len(instance.Variants))
-			maps.Copy(entry.Set, instance.Inputs)
-			maps.Copy(entry.Set, instance.Variants)
-		}
-
+		entry.Set = set(instance, recipes[instance.Recipe])
 		f.Instances = append(f.Instances, entry)
 	}
 
 	return f
+}
+
+// set is what of an instance's inputs and variants its entry sets: what
+// differs from the recipe's default, and what has none.
+func set(instance state.Instance, r *recipe.Recipe) map[string]string {
+	values := make(map[string]string, len(instance.Inputs)+len(instance.Variants))
+
+	for name, value := range instance.Inputs {
+		if r == nil {
+			values[name] = value
+
+			continue
+		}
+
+		input, ok := r.Inputs[name]
+		if !ok {
+			continue
+		}
+
+		if def, ok := input.DefaultString(); !ok || def != value {
+			values[name] = value
+		}
+	}
+
+	for name, value := range instance.Variants {
+		if r == nil {
+			values[name] = value
+
+			continue
+		}
+
+		if variant, ok := r.Variants[name]; ok && variant.Default != value {
+			values[name] = value
+		}
+	}
+
+	if len(values) == 0 {
+		return nil
+	}
+
+	return values
 }

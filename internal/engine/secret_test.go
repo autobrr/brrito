@@ -334,6 +334,12 @@ func TestInstall_Secrets_Kept(t *testing.T) {
 	_, err = e.Install(t.Context(), other)
 	require.EqualError(t, err, "instance ze0s/keeper keeps secret 'token' from an install that was removed without --purge, and bale does not change a secret: install without a value for it")
 
+	// The environment can be set for another app, and gives no secret the
+	// instance keeps. A dry run is enough to see the plan take it.
+	plan, err = e.Plan(t.Context(), Request{Recipe: "keeper", Owner: "ze0s", SecretEnv: map[string]string{"token": "second"}})
+	require.NoError(t, err)
+	assert.Equal(t, "none file "+keeperSecrets, summary(plan)[0])
+
 	// A reinstall finds them, and the config that stayed with them.
 	config := readFile(t, f, keeperConfig+"/keeper.conf")
 

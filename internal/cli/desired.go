@@ -6,6 +6,7 @@ import (
 
 	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 )
@@ -61,11 +62,18 @@ func (a *app) desiredFile(ctx context.Context, e engineService) (*desired.File, 
 	}
 
 	instances := make([]state.Instance, 0, len(statuses))
+	recipes := make(map[string]*recipe.Recipe, len(statuses))
+
 	for _, status := range statuses {
 		instances = append(instances, status.Instance)
+
+		// A recipe this bale no longer ships leaves the entry all it has.
+		if r, err := e.Recipe(status.Instance.Recipe); err == nil {
+			recipes[r.Name] = r
+		}
 	}
 
-	return desired.FromState(instances), true, nil
+	return desired.FromState(instances, recipes), true, nil
 }
 
 // request is what the engine gets for an entry. The file holds no secret, so

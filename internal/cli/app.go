@@ -10,6 +10,7 @@ import (
 	"github.com/autobrr/bale/internal/desired"
 	"github.com/autobrr/bale/internal/engine"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
@@ -41,6 +42,7 @@ type engineService interface {
 	Secrets(key state.Key) (map[string]string, error)
 
 	Find(name string) (state.Key, error)
+	Recipe(name string) (*recipe.Recipe, error)
 	List(ctx context.Context) ([]engine.Status, error)
 	Status(ctx context.Context, key state.Key) (*engine.Status, error)
 	Logs(ctx context.Context, key state.Key, lines int) (string, error)

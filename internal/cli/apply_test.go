@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"io"
 	"io/fs"
 	"slices"
 	"strings"
@@ -178,6 +180,17 @@ func TestRemove_Desired(t *testing.T) {
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
 	mustRun(t, a, "install", "demo", "--owner=ze0s", "--name=second")
 
+	// A remove that fails leaves the entry, so no later apply removes what
+	// is still there.
+	unlock, err := f.Lock(stateDir + "/lock")
+	require.NoError(t, err)
+
+	_, err = run(t, a, "remove", "demo", "--purge")
+	require.ErrorIs(t, err, host.ErrLocked)
+	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s"}, {Recipe: "demo", Owner: "ze0s", Name: "second"}}, readDesired(t, f))
+
+	require.NoError(t, unlock())
+
 	mustRun(t, a, "remove", "demo")
 	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s", Name: "second"}}, readDesired(t, f))
 }
@@ -294,6 +307,7 @@ func TestApply_Config(t *testing.T) {
 func TestApply_FirstFile(t *testing.T) {
 	a, f := newTestApp(t)
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
+	mustRun(t, a, "install", "demo", "--owner=ze0s", "--name=second")
 	mustRun(t, a, "install", "torrent", "--owner=ze0s", "--version=5.3.0", "--set=libtorrent=1.2")
 
 	// A machine that bale set up before it kept the file.
@@ -301,11 +315,16 @@ func TestApply_FirstFile(t *testing.T) {
 
 	assert.Equal(t, `wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo 2.0.0 is up to date
+wait up to 1m for http://127.0.0.1:7475/healthz
+ze0s/second 2.0.0 is up to date
 ze0s/torrent 5.3.0 libtorrent=1.2 is up to date
 `, mustRun(t, a, "apply"))
 
+	// What the recipe makes of a value left out stays out: the first port,
+	// and not the one taken past it.
 	assert.Equal(t, []desired.Instance{
-		{Recipe: "demo", Owner: "ze0s", Version: "2.0.0", Set: map[string]string{"port": "7474"}},
+		{Recipe: "demo", Owner: "ze0s", Version: "2.0.0"},
+		{Recipe: "demo", Owner: "ze0s", Name: "second", Version: "2.0.0", Set: map[string]string{"port": "7475"}},
 		{Recipe: "torrent", Owner: "ze0s", Version: "5.3.0", Set: map[string]string{"libtorrent": "1.2"}},
 	}, readDesired(t, f))
 }
@@ -364,5 +383,65 @@ name   = "keeper2"
 	assert.Equal(t, kept, mustRun(t, a, "secret", "keeper", "password"))
 	assert.Equal(t, "from-the-environment\n", mustRun(t, a, "secret", "keeper2", "password"))
 
+	// So does one that a remove without --purge left its secrets, when the
+	// file lists it again.
+	mustRun(t, a, "remove", "keeper")
+	mustRun(t, a, "install", "keeper", "--owner=ze0s")
+	assert.Equal(t, kept, mustRun(t, a, "secret", "keeper", "password"))
+
 	assert.Equal(t, state.Key{Owner: "ze0s", Name: "keeper2"}, desired.Instance{Recipe: "keeper", Owner: "ze0s", Name: "keeper2"}.Key())
+}
+
+// cancelAfterInstall cancels the command's context once the first install
+// ends, as a Ctrl-C during it does.
+type cancelAfterInstall struct {
+	engineService
+
+	cancel func()
+}
+
+func (c cancelAfterInstall) Install(ctx context.Context, req engine.Request) (*engine.Plan, error) {
+	defer c.cancel()
+
+	return c.engineService.Install(ctx, req)
+}
+
+// A canceled apply starts no other instance, and removes none.
+func TestApply_Canceled(t *testing.T) {
+	a, f := newTestApp(t)
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+
+	writeDesired(t, f, desiredPath, `
+schema = 1
+
+[[instance]]
+recipe = "demo"
+owner  = "ze0s"
+name   = "second"
+
+[[instance]]
+recipe = "keeper"
+owner  = "ze0s"
+`)
+
+	e, err := a.engine()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	a.engine = func() (engineService, error) { return cancelAfterInstall{engineService: e, cancel: cancel}, nil }
+
+	command := newRootCommand(a)
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"apply"})
+
+	err = command.ExecuteContext(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "applied none of ze0s/keeper: context canceled")
+	assert.ErrorContains(t, err, "removed none of ze0s/demo")
+
+	a.engine = func() (engineService, error) { return e, nil }
+	assert.Equal(t, []string{"demo", "second"}, listed(t, a))
 }

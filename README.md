@@ -89,14 +89,16 @@ version = "5.3.0"
 libtorrent = "1.2"
 ```
 
-`bale apply` makes the machine match the file. It installs each app the file lists as `bale install` would, then removes, keeping config and data, each app the file no longer lists. If an app fails, it is put back as it was, the others still run, and the removes wait for an apply where every app succeeds. So a typo in a name never removes an app. A second apply with nothing changed changes nothing. `--config` applies another file and keeps it as `/etc/bale/bale.toml`, which sets up a new machine in one command:
+`bale apply` makes the machine match the file. It installs each app the file lists as `bale install` would, then removes, keeping config and data, each app the file no longer lists. If an app fails, it is put back as it was, the others still run, and the removes wait for an apply where every app succeeds. So a typo in a name never removes an app, and an app that takes the port or the name of one the file drops needs a `bale remove` of that one first. A hook that fails on an app that was installed before leaves the rest of its change in place, and runs again at the next apply. A second apply with nothing changed changes nothing. `--config` applies another file and keeps it as `/etc/bale/bale.toml`, which sets up a new machine in one command:
 
 ```sh
 sudo bale apply --config /root/bale.toml --dry-run
 sudo bale apply --config /root/bale.toml
 ```
 
-The environment gives secrets, as `BALE_SECRET_<NAME>`, to the apps an apply installs for the first time, and each app that is already installed keeps its own.
+The environment gives secrets, as `BALE_SECRET_<NAME>`, that an app does not have yet. An app keeps the secrets it has, through a remove without `--purge` too.
+
+bale applies the file as root, so it reads one that only root can change, and refuses a symlink, since it writes the file whole. When bale writes the file for the first time, from what is installed, an input or variant goes in only where it is not the recipe's default.
 
 ## Building
 

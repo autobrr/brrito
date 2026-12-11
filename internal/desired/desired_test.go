@@ -3,6 +3,7 @@ package desired
 import (
 	"testing"
 
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -60,10 +61,20 @@ func TestParse_Errors(t *testing.T) {
 		data string
 		want string
 	}{
-		{name: "no_schema", data: "", want: "bale.toml has schema 0, and this bale reads 1"},
+		{name: "no_schema", data: "", want: "bale.toml has no schema, and this bale reads schema = 1"},
 		{name: "newer_schema", data: "schema = 2", want: "bale.toml has schema 2, and this bale reads 1"},
 		{name: "syntax", data: "schema = 1\n[[instance]\n", want: "could not parse bale.toml"},
 		{name: "unknown_key", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nport = 7474\n", want: "could not parse bale.toml: unknown key"},
+		{name: "upper_case_key", data: "schema = 1\n[[instance]]\nRecipe = \"autobrr\"\nowner = \"ze0s\"\n", want: "could not parse bale.toml: unknown key 'Recipe' in instance 1, and keys are lower case"},
+		{
+			// The decoder would read both as recipe, and keep the last.
+			name: "key_in_two_cases",
+			data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nRecipe = \"qui\"\nowner = \"ze0s\"\n",
+			want: "unknown key 'Recipe' in instance 1",
+		},
+		{name: "upper_case_set", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\n[instance.SET]\nport = 1\n", want: "unknown key 'SET' in instance 1"},
+		{name: "upper_case_top", data: "Schema = 1\n", want: "unknown key 'Schema', and keys are lower case"},
+		{name: "single_table", data: "schema = 1\n[instance]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\n", want: "could not parse bale.toml: each instance is an [[instance]] table"},
 		{name: "set_float", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { port = 74.74 }\n", want: "invalid instance 1 in bale.toml: set port must be a string, a whole number or a boolean"},
 		{name: "set_array", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { port = [1] }\n", want: "set port must be a string"},
 		{name: "set_no_name", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { \"\" = 1 }\n", want: "invalid instance 1: a value is set with no name"},
@@ -226,6 +237,10 @@ func TestFile_Ask_Errors(t *testing.T) {
 	_, err = f.Ask(Instance{Recipe: "autobrr", Owner: "../root"})
 	require.ErrorContains(t, err, "invalid instance owner")
 
+	// A name is used once on a machine, whoever owns the instance.
+	_, err = f.Ask(Instance{Recipe: "autobrr", Owner: "anna"})
+	require.EqualError(t, err, "instance name 'autobrr' is taken by ze0s/autobrr")
+
 	assert.Equal(t, []Instance{{Recipe: "autobrr", Owner: "ze0s"}}, f.Instances)
 }
 
@@ -256,33 +271,60 @@ func TestFile_Delete(t *testing.T) {
 }
 
 func TestFromState(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"autobrr": {Name: "autobrr", Inputs: map[string]recipe.Input{
+			"port": {Type: "port", Default: int64(7474)},
+			"host": {Type: "string", Default: "127.0.0.1"},
+		}},
+		"qbittorrent": {
+			Name: "qbittorrent",
+			Inputs: map[string]recipe.Input{
+				"port":  {Type: "port", Default: int64(8080)},
+				"token": {Type: "string"},
+			},
+			Variants: map[string]recipe.Variant{"libtorrent": {Values: []string{"1.2", "2.1"}, Default: "2.1"}},
+		},
+	}
+
 	f := FromState([]state.Instance{
 		{
+			// All at the defaults, and an input the recipe dropped since.
 			Owner: "ze0s", Name: "autobrr",
 			Recipe: "autobrr", Version: "1.50.0",
-			Inputs: map[string]string{"port": "7474", "host": "127.0.0.1"},
+			Inputs: map[string]string{"port": "7474", "host": "127.0.0.1", "dropped": "x"},
 		},
 		{
+			// A port taken past the default, an input without one, and
+			// a variant other than the default.
 			Owner: "ze0s", Name: "qbittorrent2",
 			Recipe: "qbittorrent", Version: "own",
-			Inputs:   map[string]string{"port": "8081"},
+			Inputs:   map[string]string{"port": "8081", "token": "abc"},
 			Variants: map[string]string{"libtorrent": "1.2"},
 			URL:      "/root/qbittorrent-nox", SHA256: "abc",
 		},
 		{
-			Owner: "ze0s", Name: "bare",
-			Recipe: "bare", Version: "1.0.0",
+			Owner: "ze0s", Name: "qbittorrent",
+			Recipe: "qbittorrent", Version: "5.3.1",
+			Inputs:   map[string]string{"port": "8080", "token": "def"},
+			Variants: map[string]string{"libtorrent": "2.1"},
 		},
-	})
+		{
+			// A recipe this bale no longer ships keeps all.
+			Owner: "ze0s", Name: "gone",
+			Recipe: "gone", Version: "1.0.0",
+			Inputs: map[string]string{"port": "9000"},
+		},
+	}, recipes)
 
 	assert.Equal(t, []Instance{
-		{Recipe: "autobrr", Owner: "ze0s", Version: "1.50.0", Set: map[string]string{"port": "7474", "host": "127.0.0.1"}},
+		{Recipe: "autobrr", Owner: "ze0s", Version: "1.50.0"},
 		{
 			Recipe: "qbittorrent", Owner: "ze0s", Name: "qbittorrent2", Version: "own",
 			URL: "/root/qbittorrent-nox", SHA256: "abc",
-			Set: map[string]string{"port": "8081", "libtorrent": "1.2"},
+			Set: map[string]string{"port": "8081", "token": "abc", "libtorrent": "1.2"},
 		},
-		{Recipe: "bare", Owner: "ze0s", Version: "1.0.0"},
+		{Recipe: "qbittorrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"token": "def"}},
+		{Recipe: "gone", Owner: "ze0s", Version: "1.0.0", Set: map[string]string{"port": "9000"}},
 	}, f.Instances)
 
 	require.NoError(t, f.Validate())
