@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/secret"
+	"github.com/autobrr/brrito/internal/secret"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +61,7 @@ func TestParse_Route(t *testing.T) {
 	assert.Empty(t, got.Requires)
 }
 
-// The app is told its base URL where bale writes on every apply: the
+// The app is told its base URL where brrito writes on every apply: the
 // service, a managed file and the health check.
 func TestParse_Route_BaseURL(t *testing.T) {
 	files := routed(t,
@@ -142,7 +142,7 @@ func TestParse_Route_Errors(t *testing.T) {
 			wantErr: "route port '1{{inputs.port}}' must be one port input",
 		},
 		{
-			// bale asks the app on its own port, where a stripped base
+			// brrito asks the app on its own port, where a stripped base
 			// URL never was part of the path.
 			name: "health_under_a_base_url_the_route_strips",
 			files: func(t *testing.T) map[string]string {
@@ -320,7 +320,7 @@ provides    = ["proxy"]
 
 [inputs.user]
 type    = "string"
-default = "bale"
+default = "brrito"
 
 [secrets.password]
 form = "bcrypt"
@@ -393,9 +393,9 @@ func TestParse_Proxy_Errors(t *testing.T) {
 		{name: "another_type", from: `type = "nginx"`, to: `type = "traefik"`, wantErr: "invalid proxy type 'traefik': must be nginx or caddy"},
 		{name: "the_type_of_a_download", from: `type = "nginx"`, to: `type = "caddy"`, wantErr: "proxy of type caddy needs a [user] and a service with reload and notify"},
 		{name: "no_type", from: `type = "nginx"`, to: "", wantErr: "invalid proxy type '': must be nginx or caddy"},
-		{name: "no_unit", from: "[service]\nunit = \"nginx.service\"\n", to: "", wantErr: "proxy needs source.package and the unit its package ships, which bale reloads"},
-		{name: "no_user", from: "[inputs.user]\ntype    = \"string\"\ndefault = \"bale\"\n", to: "", wantErr: "proxy needs a string input 'user', the user of the login in front of the routes"},
-		{name: "a_user_that_is_a_port", from: "type    = \"string\"\ndefault = \"bale\"", to: `type = "port"`, wantErr: "proxy needs a string input 'user'"},
+		{name: "no_unit", from: "[service]\nunit = \"nginx.service\"\n", to: "", wantErr: "proxy needs source.package and the unit its package ships, which brrito reloads"},
+		{name: "no_user", from: "[inputs.user]\ntype    = \"string\"\ndefault = \"brrito\"\n", to: "", wantErr: "proxy needs a string input 'user', the user of the login in front of the routes"},
+		{name: "a_user_that_is_a_port", from: "type    = \"string\"\ndefault = \"brrito\"", to: `type = "port"`, wantErr: "proxy needs a string input 'user'"},
 		{name: "no_password", from: "[secrets.password]\nform = \"bcrypt\"\n", to: "", wantErr: "proxy needs a secret 'password' of form bcrypt, the password of the login in front of the routes"},
 		{name: "a_plain_password", from: `form = "bcrypt"`, to: `form = "plain"`, wantErr: "proxy needs a secret 'password' of form bcrypt"},
 		{name: "a_variant", from: "[source]", to: "[variants.flavor]\nvalues = [\"core\", \"full\"]\ndefault = \"core\"\n\n[source]", wantErr: "source.package does not go with variants"},
@@ -446,7 +446,7 @@ func TestParse_Proxy_TLS(t *testing.T) {
 		{name: "no_server", from: "[inputs.acme_server]\ntype    = \"string\"\ndefault = \"https://acme.example.com/directory\"\n", to: "", wantErr: "proxy with an input 'domain' needs a string input 'acme_server'"},
 		{name: "no_redirect", from: "[inputs.https_redirect]\ntype    = \"string\"\ndefault = \"true\"\n", to: "", wantErr: "proxy with an input 'domain' needs a string input 'https_redirect'"},
 		{name: "a_domain_that_is_a_port", from: "[inputs.domain]\ntype    = \"string\"\ndefault = \"\"", to: "[inputs.domain]\ntype = \"port\"", wantErr: "proxy with an input 'domain' needs a string input 'domain'"},
-		{name: "a_server_without_a_default", from: `default = "https://acme.example.com/directory"`, to: `default = ""`, wantErr: "proxy input 'acme_server' needs a default, the certificate authority bale asks"},
+		{name: "a_server_without_a_default", from: `default = "https://acme.example.com/directory"`, to: `default = ""`, wantErr: "proxy input 'acme_server' needs a default, the certificate authority brrito asks"},
 		{name: "a_redirect_that_is_neither", from: `default = "true"`, to: `default = "yes"`, wantErr: "proxy input 'https_redirect' needs the default true or false"},
 	}
 	for _, tt := range tests {
@@ -462,7 +462,7 @@ func TestParse_Proxy_TLS(t *testing.T) {
 // Inputs and secrets stay refused for an app from a package that is no proxy.
 func TestParse_Package_NoProxy(t *testing.T) {
 	files := newPackageFS()
-	files["recipe.toml"] += "\n[inputs.user]\ntype = \"string\"\ndefault = \"bale\"\n"
+	files["recipe.toml"] += "\n[inputs.user]\ntype = \"string\"\ndefault = \"brrito\"\n"
 
 	_, err := Parse(toFS(files))
 	require.ErrorContains(t, err, "source.package does not go with inputs")

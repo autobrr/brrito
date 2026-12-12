@@ -12,7 +12,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -647,9 +647,9 @@ func TestConformance_Lock(t *testing.T) {
 
 func TestConformance_Run_UnknownUser(t *testing.T) {
 	conform(t, func(t *testing.T, h machine, _ string) {
-		_, err := h.Run(t.Context(), Command{Name: "true", User: "bale-test-no-such-user"})
+		_, err := h.Run(t.Context(), Command{Name: "true", User: "brrito-test-no-such-user"})
 		require.ErrorIs(t, err, ErrUserNotFound)
-		assert.EqualError(t, err, "could not run command true as user: bale-test-no-such-user: user not found")
+		assert.EqualError(t, err, "could not run command true as user: brrito-test-no-such-user: user not found")
 	})
 }
 

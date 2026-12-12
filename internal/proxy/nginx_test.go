@@ -9,7 +9,7 @@ import (
 )
 
 // The files of nginx, by what they hold. The golden texts below are what
-// bale has written since before nginx was one provider among others.
+// brrito has written since before nginx was one provider among others.
 func nginxRoute(r Route) (string, error) {
 	file, err := Nginx{}.Route(r)
 
@@ -32,40 +32,40 @@ func nginxLogins(user, hash string) (string, error) {
 func TestNginxPaths(t *testing.T) {
 	n := Nginx{}
 
-	assert.Equal(t, "/etc/nginx/conf.d/bale.conf", n.ServerPath())
-	assert.Equal(t, "/etc/nginx/conf.d/bale-tls.conf", n.TLSServer("chain", "key").Path)
-	assert.Equal(t, []string{"/etc/nginx/bale", "/etc/nginx/bale/routes"}, n.Dirs())
+	assert.Equal(t, "/etc/nginx/conf.d/brrito.conf", n.ServerPath())
+	assert.Equal(t, "/etc/nginx/conf.d/brrito-tls.conf", n.TLSServer("chain", "key").Path)
+	assert.Equal(t, []string{"/etc/nginx/brrito", "/etc/nginx/brrito/routes"}, n.Dirs())
 	assert.Equal(t, "www-data", n.User())
-	assert.Equal(t, "/usr/sbin/nginx -t -q", n.Check("/var/lib/bale/instances/@machine/nginx/current/bin").String())
+	assert.Equal(t, "/usr/sbin/nginx -t -q", n.Check("/var/lib/brrito/instances/@machine/nginx/current/bin").String())
 
 	link, parked := n.DefaultSite()
 	assert.Equal(t, "/etc/nginx/sites-enabled/default", link)
-	assert.Equal(t, "/etc/nginx/bale/default-site", parked)
+	assert.Equal(t, "/etc/nginx/brrito/default-site", parked)
 
 	logins, err := n.Logins("ze0s", testHash)
 	require.NoError(t, err)
-	assert.Equal(t, "/etc/nginx/bale/htpasswd", logins.Path)
+	assert.Equal(t, "/etc/nginx/brrito/htpasswd", logins.Path)
 
 	redirect, err := n.Redirect("box.example.com")
 	require.NoError(t, err)
-	assert.Equal(t, "/etc/nginx/bale/redirect/https.conf", redirect.Path)
+	assert.Equal(t, "/etc/nginx/brrito/redirect/https.conf", redirect.Path)
 
 	route, err := n.Route(Route{Instance: "autobrr", Port: "7474"})
 	require.NoError(t, err)
-	assert.Equal(t, "/etc/nginx/bale/routes/autobrr.conf", route.Path)
+	assert.Equal(t, "/etc/nginx/brrito/routes/autobrr.conf", route.Path)
 	assert.Equal(t, route.Path, n.RoutePath("autobrr"))
 }
 
 func TestNginxServer(t *testing.T) {
 	server, err := Nginx{}.Server(Site{})
 	require.NoError(t, err)
-	assert.Equal(t, "/etc/nginx/conf.d/bale.conf", server.Path)
+	assert.Equal(t, "/etc/nginx/conf.d/brrito.conf", server.Path)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 # An app that talks over a WebSocket asks for an upgrade, and the others get
 # a connection that closes.
-map $http_upgrade $bale_connection {
+map $http_upgrade $brrito_connection {
     default upgrade;
     ""      close;
 }
@@ -80,18 +80,18 @@ server {
     absolute_redirect off;
 
     # A certificate authority asks here for the proof that this machine
-    # answers for its name, and bale puts the answer there while it asks
+    # answers for its name, and brrito puts the answer there while it asks
     # for a certificate.
     location ^~ /.well-known/acme-challenge/ {
-        alias /var/lib/bale/acme-challenge/;
+        alias /var/lib/brrito/acme-challenge/;
         default_type text/plain;
     }
 
     # With a certificate, what sends every other request on to https. The
     # directory is there with a certificate alone.
-    include /etc/nginx/bale/redirect/*.conf;
+    include /etc/nginx/brrito/redirect/*.conf;
 
-    include /etc/nginx/bale/routes/*.conf;
+    include /etc/nginx/brrito/routes/*.conf;
 
     location / {
         return 404;
@@ -106,26 +106,26 @@ server {
 }
 
 func TestNginxTLSServer(t *testing.T) {
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
     server_name _;
 
-    ssl_certificate /var/lib/bale/certificates/box.example.com/fullchain.pem;
-    ssl_certificate_key /var/lib/bale/certificates/box.example.com/privkey.pem;
+    ssl_certificate /var/lib/brrito/certificates/box.example.com/fullchain.pem;
+    ssl_certificate_key /var/lib/brrito/certificates/box.example.com/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 
     absolute_redirect off;
 
-    include /etc/nginx/bale/routes/*.conf;
+    include /etc/nginx/brrito/routes/*.conf;
 
     location / {
         return 404;
     }
 }
-`, Nginx{}.TLSServer("/var/lib/bale/certificates/box.example.com/fullchain.pem", "/var/lib/bale/certificates/box.example.com/privkey.pem").Content)
+`, Nginx{}.TLSServer("/var/lib/brrito/certificates/box.example.com/fullchain.pem", "/var/lib/brrito/certificates/box.example.com/privkey.pem").Content)
 }
 
 func TestNginxRedirect(t *testing.T) {
@@ -133,7 +133,7 @@ func TestNginxRedirect(t *testing.T) {
 	require.NoError(t, err)
 
 	// The authority's question stays on port 80, where it asks it.
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 if ($uri !~ "^/\.well-known/acme-challenge/") {
     return 301 https://box.example.com$request_uri;
@@ -194,11 +194,11 @@ func TestNginxRoute(t *testing.T) {
 	got, err := nginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true})
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 location /autobrr/ {
-    auth_basic "bale";
-    auth_basic_user_file /etc/nginx/bale/htpasswd;
+    auth_basic "brrito";
+    auth_basic_user_file /etc/nginx/brrito/htpasswd;
 
     # The login is the proxy's, and the app has no use for it.
     proxy_set_header Authorization "";
@@ -216,7 +216,7 @@ location /autobrr/ {
     proxy_set_header X-Forwarded-Proto $scheme;
 
     proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection $bale_connection;
+    proxy_set_header Connection $brrito_connection;
 
     # An app that streams events or logs sends them as they come, over a
     # connection that can stay quiet for a long time.
@@ -240,7 +240,7 @@ location /autobrr/ {
 	assert.Equal(t, strings.Replace(got, "proxy_pass http://127.0.0.1:7474;", "proxy_pass http://127.0.0.1:7474/;", 1), stripped)
 	assert.NotEqual(t, got, stripped)
 
-	assert.Equal(t, "/etc/nginx/bale/routes/qbittorrent-racing.conf", Nginx{}.RoutePath("qbittorrent-racing"))
+	assert.Equal(t, "/etc/nginx/brrito/routes/qbittorrent-racing.conf", Nginx{}.RoutePath("qbittorrent-racing"))
 	assert.Equal(t, "/qbittorrent-racing", BaseURL("qbittorrent-racing"))
 }
 
@@ -269,11 +269,11 @@ func TestNginxRoute_SkipAuth(t *testing.T) {
 
     # A browser that holds the proxy's login sends it here too, and the app
     # has no use for it. Any other credentials are for the app.
-    set $bale_authorization $http_authorization;
+    set $brrito_authorization $http_authorization;
     if ($http_authorization ~* "^basic ") {
-        set $bale_authorization "";
+        set $brrito_authorization "";
     }
-    proxy_set_header Authorization $bale_authorization;
+    proxy_set_header Authorization $brrito_authorization;
 
     proxy_pass http://127.0.0.1:8989;
 ` + nginxForward)

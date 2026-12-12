@@ -1,4 +1,4 @@
-// Package host is the machine bale acts on. Local is the real one, and Fake is
+// Package host is the machine brrito acts on. Local is the real one, and Fake is
 // an in-memory stand-in with the same behavior for tests.
 //
 // Engine code reaches the machine through one of them and never through os,
@@ -14,7 +14,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // ErrUserNotFound reports a user name the host does not know.
@@ -63,15 +63,15 @@ type User struct {
 type Command struct {
 	Name string
 	Args []string
-	// Env holds extra variables as KEY=value, added to bale's own environment.
+	// Env holds extra variables as KEY=value, added to brrito's own environment.
 	// A command with a User gets Env alone.
 	Env []string
-	// Dir is the working directory. Empty means bale's own.
+	// Dir is the working directory. Empty means brrito's own.
 	Dir string
 	// User runs the command as this user, with its groups, in a process
 	// group of its own, which ends with the command and with ctx. A process
 	// that leaves the group, through setsid or a shell's job control, runs
-	// on. Empty means bale's own user.
+	// on. Empty means brrito's own user.
 	User string
 }
 

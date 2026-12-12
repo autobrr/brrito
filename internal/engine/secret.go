@@ -7,16 +7,16 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/secret"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/secret"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // SecretEnvPrefix starts the name of the environment variable that gives a
-// secret, as BALE_SECRET_WEBUI_PASSWORD gives webui_password.
-const SecretEnvPrefix = "BALE_SECRET_"
+// secret, as BRRITO_SECRET_WEBUI_PASSWORD gives webui_password.
+const SecretEnvPrefix = "BRRITO_SECRET_"
 
 // secretsPerm keeps the secrets file to root, who owns it.
 const secretsPerm resource.Perm = 0o600
@@ -35,7 +35,7 @@ func SecretEnv(name string) string {
 // and a new value would never reach the app.
 //
 // For the same reason a secret the recipe no longer declares, such as one it
-// renamed, stays with the instance. No template gets it, and bale secret
+// renamed, stays with the instance. No template gets it, and brrito secret
 // still prints it. The file is the one copy of a value whose hash a config
 // may still hold.
 func (e *Engine) resolveSecrets(i *instance, req Request) error {
@@ -143,10 +143,10 @@ func (i *instance) resolveSecret(name string, kept map[string]secret.Secret, giv
 	switch {
 	case isKept && isGiven && given != have.Value:
 		if i.recorded == nil {
-			return secret.Secret{}, errors.Invalid("instance %s keeps secret '%s' from an install that was removed without --purge, and bale does not change a secret: install without a value for it", i.key, name)
+			return secret.Secret{}, errors.Invalid("instance %s keeps secret '%s' from an install that was removed without --purge, and brrito does not change a secret: install without a value for it", i.key, name)
 		}
 
-		return secret.Secret{}, errors.Invalid("instance %s has secret '%s' already, and bale does not change a secret: install without a value for it", i.key, name)
+		return secret.Secret{}, errors.Invalid("instance %s has secret '%s' already, and brrito does not change a secret: install without a value for it", i.key, name)
 	case isKept:
 		if err := checkSecret(have.Value); err != nil {
 			return secret.Secret{}, errors.Wrap(err, "could not use secret '%s' that instance %s keeps", name, i.key)

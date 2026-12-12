@@ -5,15 +5,15 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestFake_Run(t *testing.T) {
-	enable := Command{Name: "systemctl", Args: []string{"enable", "bale-autobrr.service"}}
-	isActive := Command{Name: "systemctl", Args: []string{"is-active", "bale-autobrr.service"}}
+	enable := Command{Name: "systemctl", Args: []string{"enable", "brrito-autobrr.service"}}
+	isActive := Command{Name: "systemctl", Args: []string{"is-active", "brrito-autobrr.service"}}
 
 	f := NewFake()
 
@@ -38,7 +38,7 @@ func TestFake_Run(t *testing.T) {
 	assert.Equal(t, got, exitErr.Result)
 
 	_, err = f.Run(t.Context(), enable)
-	assert.ErrorContains(t, err, "unexpected command: systemctl enable bale-autobrr.service")
+	assert.ErrorContains(t, err, "unexpected command: systemctl enable brrito-autobrr.service")
 
 	assert.Equal(t, []Command{enable, isActive, enable}, f.Commands())
 }

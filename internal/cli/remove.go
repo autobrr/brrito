@@ -4,10 +4,10 @@ import (
 	"context"
 	"slices"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -21,11 +21,11 @@ func CommandRemove(a *app) *cobra.Command {
 The app's config and data stay on the machine, so that a later install picks
 them up again. With --purge they go too.
 
-The instance leaves bale.toml first. A remove that fails before its first
+The instance leaves brrito.toml first. A remove that fails before its first
 step puts the entry back. One that fails later leaves it out, and says how to
-finish: run the same bale remove again. Until then, bale apply removes the
+finish: run the same brrito remove again. Until then, brrito apply removes the
 rest, but keeps config and data whatever --purge asked.`,
-		Example: "  bale remove autobrr\n  bale remove autobrr --purge",
+		Example: "  brrito remove autobrr\n  brrito remove autobrr --purge",
 		Args:    cobra.ExactArgs(1),
 	}
 
@@ -115,11 +115,11 @@ func (a *app) remove(ctx context.Context, out *printer, name string, purge bool)
 
 // unfinished says how to finish a remove that failed after its first step.
 // An apply removes the rest too, but without --purge, and the instance is
-// gone for a bale remove after it.
+// gone for a brrito remove after it.
 func unfinished(key state.Key, name string, purge bool) string {
 	if purge {
-		return "the remove of " + key.String() + " did not finish: bale remove " + name + " --purge takes the rest, and a bale apply before it keeps the config and data"
+		return "the remove of " + key.String() + " did not finish: brrito remove " + name + " --purge takes the rest, and a brrito apply before it keeps the config and data"
 	}
 
-	return "the remove of " + key.String() + " did not finish: bale remove " + name + " or the next bale apply takes the rest"
+	return "the remove of " + key.String() + " did not finish: brrito remove " + name + " or the next brrito apply takes the rest"
 }

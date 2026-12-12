@@ -6,17 +6,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
 
-const applyLong = `Make the machine match /etc/bale/bale.toml.
+const applyLong = `Make the machine match /etc/brrito/brrito.toml.
 
-Each instance the file lists is installed as bale install installs it, in the
+Each instance the file lists is installed as brrito install installs it, in the
 order of the file. An instance the file does not list is removed, and its
 config and data stay. An apply with nothing to change changes nothing, so it
 can run again.
@@ -26,27 +26,27 @@ hook that fails on an instance that was installed before leaves the rest of
 its change in place, and runs again at the next apply. The removes wait for a
 run in which every instance applies, so that a typo in a name never takes an
 app away. So an instance that takes the port or the name of one the file
-drops needs a bale remove of that one first. Ctrl-C stops the apply before the
+drops needs a brrito remove of that one first. Ctrl-C stops the apply before the
 next instance, and before its removes.
 
-With no bale.toml yet, bale writes one from what is installed. --config checks
-another file, writes it as /etc/bale/bale.toml and applies it. A dry run plans
+With no brrito.toml yet, brrito writes one from what is installed. --config checks
+another file, writes it as /etc/brrito/brrito.toml and applies it. A dry run plans
 each instance against the machine as it is, so two new instances can show the
 same free port.
 
-The environment gives secrets, as BALE_SECRET_<NAME>, that an instance does
+The environment gives secrets, as BRRITO_SECRET_<NAME>, that an instance does
 not have yet. An instance keeps the secrets it has, through a remove without
 --purge too.
 
-bale apply exits 2 when every instance that failed was refused for what the
+brrito apply exits 2 when every instance that failed was refused for what the
 file asks, such as a version the recipe does not have, and 1 when any failed
 on the machine. The instances that applied stay applied either way.`
 
-const applyExample = `  bale apply
-  bale apply --dry-run
-  bale apply --config /root/bale.toml
+const applyExample = `  brrito apply
+  brrito apply --dry-run
+  brrito apply --config /root/brrito.toml
 
-  # /etc/bale/bale.toml
+  # /etc/brrito/brrito.toml
   schema = 1
 
   [[instance]]
@@ -67,7 +67,7 @@ const applyExample = `  bale apply
 func CommandApply(a *app) *cobra.Command {
 	var command = &cobra.Command{
 		Use:     "apply",
-		Short:   "Make the machine match bale.toml",
+		Short:   "Make the machine match brrito.toml",
 		Long:    applyLong,
 		Example: applyExample,
 		Args:    cobra.NoArgs,
@@ -79,7 +79,7 @@ func CommandApply(a *app) *cobra.Command {
 		output string
 	)
 
-	command.Flags().StringVar(&config, "config", "", "apply this file, which becomes /etc/bale/bale.toml")
+	command.Flags().StringVar(&config, "config", "", "apply this file, which becomes /etc/brrito/brrito.toml")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "print what would change and change nothing")
 	addOutputFlag(command, &output)
 
@@ -138,8 +138,8 @@ type applying struct {
 	done func(out *printer, plan *engine.Plan)
 }
 
-// applyFile makes the machine match a file. It is the part of bale apply that
-// comes after reading the file, which bale init runs with the file its
+// applyFile makes the machine match a file. It is the part of brrito apply that
+// comes after reading the file, which brrito init runs with the file its
 // answers made. The caller holds the lock on the file, but for a dry run.
 //
 // It returns the plan of each instance it applied, or with dryRun of each it
@@ -205,7 +205,7 @@ func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run 
 // shows the same error.
 //
 // What only the install finds, such as a unit that does not start, still
-// leaves the machine with no proxy until the next apply. bale does not put
+// leaves the machine with no proxy until the next apply. brrito does not put
 // the old one back, since the two take the same ports.
 func (a *app) planIncoming(ctx context.Context, e engineService, entries []desired.Instance, swapped []state.Key) error {
 	if len(swapped) == 0 {

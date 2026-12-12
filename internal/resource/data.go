@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindData = "data"
@@ -24,7 +24,7 @@ const (
 
 	// restoreSuffix names the file a copy is put back through, next to the
 	// one it replaces.
-	restoreSuffix = ".bale-restore"
+	restoreSuffix = ".brrito-restore"
 )
 
 type dataFiles interface {

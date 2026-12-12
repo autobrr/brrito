@@ -7,11 +7,11 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,13 +134,13 @@ func TestInstall_Machine(t *testing.T) {
 			assert.Equal(t, []string{"create package nginx", "create unit " + webUnit}, summary(plan))
 			assert.Equal(t, webHealth, plan.Health)
 
-			// The wait is on the package's unit. On the unit bale would have
+			// The wait is on the package's unit. On the unit brrito would have
 			// written, which is not there, it gives up at once.
 			assert.Contains(t, *events, "healthy "+webHealth)
 
 			assert.Equal(t, map[string]string{"nginx": "manual", "nginx-common": "auto"}, marks(t, f, "nginx", "nginx-common"))
 			assert.Equal(t, host.UnitState{Exists: true, Enabled: true, Active: host.UnitActive}, unitOn(t, f, webUnit))
-			// Started once, by the package or by bale, and not started over.
+			// Started once, by the package or by brrito, and not started over.
 			assert.Equal(t, 1, f.Unit(webUnit).Starts)
 
 			got, err := repo.FindByKey(webKey)
@@ -151,12 +151,12 @@ func TestInstall_Machine(t *testing.T) {
 				Recipe: "web",
 				Source: "package",
 				Resources: []state.Resource{
-					{Kind: resource.KindPackage, ID: "nginx", Attrs: []byte(`{"installed_by_bale":true}`)},
+					{Kind: resource.KindPackage, ID: "nginx", Attrs: []byte(`{"installed_by_brrito":true}`)},
 					{Kind: resource.KindUnit, ID: webUnit, Attrs: []byte(`{"packaged":true}`)},
 				},
 			}, got)
 
-			// Nothing of an owner's app is there: no unit file of bale's, no
+			// Nothing of an owner's app is there: no unit file of brrito's, no
 			// link to an artifact, and no store.
 			assert.Equal(t, map[string]string{"/etc/systemd/system": "dir 0755 0:0"}, picture(t, f, "/etc/systemd/system", testStoreDir))
 			assert.Equal(t, []string{"state.json"}, mustReadDir(t, f, testStateDir+"/instances/@machine/web"))
@@ -236,7 +236,7 @@ func TestPlan_Machine_Refuses(t *testing.T) {
 			wantErr: "recipe web has no secret 'password'",
 		},
 		{
-			// bale never guesses who an app belongs to.
+			// brrito never guesses who an app belongs to.
 			name:    "app_of_a_user_without_an_owner",
 			req:     Request{Recipe: "demo"},
 			wantErr: "recipe demo runs as a user, and no owner was given",
@@ -329,12 +329,12 @@ func TestInstall_Machine_PackageWasThere(t *testing.T) {
 			wantRemoved: "manual",
 		},
 		{
-			// bale takes the package over, and its new mark is no reason to
+			// brrito takes the package over, and its new mark is no reason to
 			// start the app over.
 			name:        "for_anothers_sake_and_running",
 			auto:        true,
 			wantSummary: []string{"update package nginx", "none unit " + webUnit},
-			wantAttrs:   `{"installed_by_bale":true}`,
+			wantAttrs:   `{"installed_by_brrito":true}`,
 			wantStarts:  1,
 			wantRemoved: "auto",
 		},
@@ -389,7 +389,7 @@ func TestRemove_Machine(t *testing.T) {
 				"step_done keep package nginx",
 			}, *events)
 
-			// bale never removes a package. The app is stopped and out of
+			// brrito never removes a package. The app is stopped and out of
 			// the boot, and apt autoremove takes the package.
 			assert.Equal(t, host.UnitState{Exists: true, Active: host.UnitInactive}, unitOn(t, f, webUnit))
 			assert.Equal(t, map[string]string{"nginx": "auto", "nginx-common": "auto"}, marks(t, f, "nginx", "nginx-common"))
@@ -407,7 +407,7 @@ func TestRemove_Machine(t *testing.T) {
 	}
 }
 
-// An install that fails leaves the machine as close to how it was as bale
+// An install that fails leaves the machine as close to how it was as brrito
 // can, which never removes a package.
 func TestInstall_Machine_RolledBack(t *testing.T) {
 	tests := []struct {
@@ -534,7 +534,7 @@ func TestInstall_Machine_FailsAfterThePackage(t *testing.T) {
 	}
 }
 
-// A bale that is killed once apt installed the package leaves a unit that
+// A brrito that is killed once apt installed the package leaves a unit that
 // runs and that its own step never reached. State and the journal know of
 // it all the same.
 func TestInstall_Machine_Killed(t *testing.T) {
@@ -638,7 +638,7 @@ func TestDoctorAndRepair_Machine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, host.UnitState{Exists: true, Enabled: true, Active: host.UnitActive}, unitOn(t, f, webUnit))
 
-	// An admin removed the package, and bale installs it again.
+	// An admin removed the package, and brrito installs it again.
 	f.RemovePackage("nginx")
 
 	plan, err = e.Repair(t.Context(), webKey)

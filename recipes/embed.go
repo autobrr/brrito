@@ -1,6 +1,6 @@
-// Package recipes holds the recipes bale ships with, one directory per app.
+// Package recipes holds the recipes brrito ships with, one directory per app.
 // Each directory has a recipe.toml and the templates the recipe names. An app
-// bale downloads has a versions.lock too, and one that comes as a package of
+// brrito downloads has a versions.lock too, and one that comes as a package of
 // the distro has none.
 package recipes
 

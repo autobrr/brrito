@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindHook = "hook"
@@ -68,7 +68,7 @@ const maxHookOutput = 2048
 // What a hook changes is in the app's own data, so the machine has nothing to
 // diff, undo or delete. State records that the hook ran, which is all that
 // Diff goes by. A hook runs again when state lost the record: after a kill
-// of bale while the script runs or before state records it, and after a
+// of brrito while the script runs or before state records it, and after a
 // remove that keeps the app's data. So a script checks what the app has, and
 // leaves what it finds there alone.
 type Hook struct {

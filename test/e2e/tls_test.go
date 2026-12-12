@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/incus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	tlsDomain = "bale.test"
-	tlsDir    = "/var/lib/bale/certificates/" + tlsDomain
+	tlsDomain = "brrito.test"
+	tlsDir    = "/var/lib/brrito/certificates/" + tlsDomain
 	tlsChain  = tlsDir + "/fullchain.pem"
 	tlsKey    = tlsDir + "/privkey.pem"
 
@@ -55,7 +55,7 @@ echo "$sum  pebble.tar.gz" | sha256sum --check --quiet
 tar --extract --gzip --file pebble.tar.gz --strip-components 3 --no-same-owner
 chmod 755 pebble
 
-openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=bale e2e" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=brrito e2e" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout key.pem -out req.pem -subj "/CN=localhost" 2>/dev/null
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' >ext
 openssl x509 -req -in req.pem -CA ca.pem -CAkey ca.key -CAcreateserial -out cert.pem -days 2 -extfile ext 2>/dev/null
@@ -65,7 +65,7 @@ cat >config.json <<'JSON'
 JSON
 
 mkdir -p /usr/local/share/ca-certificates
-cp ca.pem /usr/local/share/ca-certificates/bale-e2e.crt
+cp ca.pem /usr/local/share/ca-certificates/brrito-e2e.crt
 update-ca-certificates >/dev/null 2>&1
 
 echo "127.0.0.1 ` + tlsDomain + `" >>/etc/hosts
@@ -101,7 +101,7 @@ func tlsCode(t *testing.T, instance *incus.Instance, args string) string {
 // asks port 80, and returns the status code and the body. It trusts the
 // authority's root on top of the system's, since curl built on OpenSSL
 // keeps its CA path beside --cacert, and the code is 0 when the connection
-// or the certificate fails. A password from bale is letters and digits.
+// or the certificate fails. A password from brrito is letters and digits.
 func httpsGet(t *testing.T, instance *incus.Instance, path, user, password string) (int, string) {
 	t.Helper()
 
@@ -125,7 +125,7 @@ func httpsGet(t *testing.T, instance *incus.Instance, path, user, password strin
 }
 
 // tlsSettled waits for the status code, which nginx gives once it has read
-// a config that bale wrote: a reload returns before that.
+// a config that brrito wrote: a reload returns before that.
 func tlsSettled(t *testing.T, instance *incus.Instance, args, want string) {
 	t.Helper()
 
@@ -181,42 +181,42 @@ func TestTLS(t *testing.T) {
 
 	step(t, "first_install_fails", func(t *testing.T) {
 		// The authority cannot reach the name, so the install of nginx is
-		// undone. The account bale made with the authority is kept, and
+		// undone. The account brrito made with the authority is kept, and
 		// the next try makes no other.
 		for range 2 {
-			res, err := instance.Exec(t.Context(), "bale", "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
+			res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
 			require.Error(t, err, res.Stdout)
 			assert.Equal(t, 1, res.ExitCode)
 			assert.Contains(t, res.Stderr, "could not get a certificate for other.test")
 		}
 
-		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
-		assert.Equal(t, "600 700", sh(t, instance, "stat --format '%a' /var/lib/bale/acme/account.json /var/lib/bale/acme | xargs"))
+		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
+		assert.Equal(t, "600 700", sh(t, instance, "stat --format '%a' /var/lib/brrito/acme/account.json /var/lib/brrito/acme | xargs"))
 		assert.Equal(t, "1", sh(t, instance, "journalctl --sync; journalctl --unit pebble --no-pager --output cat | grep --count 'accounts in memory'"))
-		sh(t, instance, "test ! -e /var/lib/bale/certificates && test ! -e /etc/nginx/conf.d/bale.conf")
+		sh(t, instance, "test ! -e /var/lib/brrito/certificates && test ! -e /etc/nginx/conf.d/brrito.conf")
 	})
 
 	step(t, "http_alone", func(t *testing.T) {
-		bale(t, instance, "install", "autobrr", "--owner", owner)
-		bale(t, instance, "install", "nginx")
-		bale(t, instance, "apply")
+		brrito(t, instance, "install", "autobrr", "--owner", owner)
+		brrito(t, instance, "install", "nginx")
+		brrito(t, instance, "apply")
 
-		login = "--user bale:" + proxyPassword(t, instance) + " "
+		login = "--user brrito:" + proxyPassword(t, instance) + " "
 
 		tlsSettled(t, instance, login+"http://"+tlsDomain+liveness, "200")
 		assert.Equal(t, "000", tlsCode(t, instance, "--insecure https://"+tlsDomain+"/"), "nothing listens on port 443")
 		assert.Equal(t, "404", tlsCode(t, instance, "http://"+tlsDomain+"/.well-known/acme-challenge/none"))
-		sh(t, instance, "test ! -e /etc/systemd/system/bale-renew.timer")
+		sh(t, instance, "test ! -e /etc/systemd/system/brrito-renew.timer")
 
-		assert.Equal(t, "no certificate is due\n", bale(t, instance, "renew"))
+		assert.Equal(t, "no certificate is due\n", brrito(t, instance, "renew"))
 
-		dry := bale(t, instance, "install", "nginx", "--set", "domain="+tlsDomain, "--set", tlsAuthority, "--dry-run")
+		dry := brrito(t, instance, "install", "nginx", "--set", "domain="+tlsDomain, "--set", tlsAuthority, "--dry-run")
 		assert.Equal(t, strings.Join([]string{
 			"create certificate " + tlsDomain,
-			"create proxy_file /etc/nginx/conf.d/bale-tls.conf",
-			"create dir /etc/nginx/bale/redirect",
-			"create proxy_file /etc/nginx/bale/redirect/https.conf",
-			"create timer bale-renew.timer",
+			"create proxy_file /etc/nginx/conf.d/brrito-tls.conf",
+			"create dir /etc/nginx/brrito/redirect",
+			"create proxy_file /etc/nginx/brrito/redirect/https.conf",
+			"create timer brrito-renew.timer",
 			"",
 		}, "\n"), dry)
 	})
@@ -230,7 +230,7 @@ func TestTLS(t *testing.T) {
 			{set: "domain=*." + tlsDomain, wantErr: "invalid domain '*." + tlsDomain + "'"},
 			{set: "domain=localhost", wantErr: "invalid domain 'localhost'"},
 		} {
-			res, err := instance.Exec(t.Context(), "bale", "install", "nginx", "--set", tt.set, "--set", tlsAuthority)
+			res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", tt.set, "--set", tlsAuthority)
 			require.Error(t, err, "%s: %s", tt.set, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, tt.set)
 			assert.Contains(t, res.Stderr, tt.wantErr)
@@ -241,7 +241,7 @@ func TestTLS(t *testing.T) {
 		// The authority cannot reach the name, and gives nothing. The
 		// machine serves http as before, and nothing of the try is kept
 		// but the account with the authority.
-		res, err := instance.Exec(t.Context(), "bale", "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
+		res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "could not get a certificate for other.test")
@@ -249,13 +249,13 @@ func TestTLS(t *testing.T) {
 		tlsSettled(t, instance, login+"http://"+tlsDomain+liveness, "200")
 		assert.Empty(t, status(t, instance, "nginx").Inputs["domain"])
 		assert.NotContains(t, sh(t, instance, "cat "+desiredPath), "other.test")
-		assert.Empty(t, sh(t, instance, "find /var/lib/bale/certificates /var/lib/bale/acme-challenge -mindepth 1"))
-		sh(t, instance, "test -s /var/lib/bale/acme/account.json && test ! -e /etc/nginx/conf.d/bale-tls.conf")
-		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", bale(t, instance, "doctor"))
+		assert.Empty(t, sh(t, instance, "find /var/lib/brrito/certificates /var/lib/brrito/acme-challenge -mindepth 1"))
+		sh(t, instance, "test -s /var/lib/brrito/acme/account.json && test ! -e /etc/nginx/conf.d/brrito-tls.conf")
+		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", brrito(t, instance, "doctor"))
 	})
 
 	step(t, "domain", func(t *testing.T) {
-		out := bale(t, instance, "install", "nginx", "--set", "domain="+tlsDomain, "--set", tlsAuthority)
+		out := brrito(t, instance, "install", "nginx", "--set", "domain="+tlsDomain, "--set", tlsAuthority)
 		assert.Contains(t, out, "create certificate "+tlsDomain+"\n")
 
 		// The certificate is for the name and leads up to the authority's
@@ -278,23 +278,23 @@ func TestTLS(t *testing.T) {
 
 		// The key is root's alone, and the answer to the authority is gone.
 		assert.Equal(t, "600 root", sh(t, instance, "stat --format '%a %U' "+tlsKey))
-		assert.Equal(t, "700", sh(t, instance, "stat --format '%a' /var/lib/bale/certificates"))
-		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/acme-challenge"))
+		assert.Equal(t, "700", sh(t, instance, "stat --format '%a' /var/lib/brrito/certificates"))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/acme-challenge"))
 
 		// TLS 1.1 is off, whatever the nginx.conf of the release says. The
 		// client is told to allow it, or it would refuse on its own.
 		assert.Equal(t, "refused", sh(t, instance, "echo | openssl s_client -connect "+tlsDomain+":443 -tls1_1 -cipher DEFAULT@SECLEVEL=0 2>&1 | grep --quiet 'Cipher is (NONE)\\|alert\\|no protocols' && echo refused"))
 		assert.Equal(t, "taken", sh(t, instance, "echo | openssl s_client -connect "+tlsDomain+":443 -tls1_2 2>&1 | grep --quiet 'Protocol.*TLSv1.2' && echo taken"))
 
-		assert.Equal(t, "enabled active", sh(t, instance, "echo $(systemctl is-enabled bale-renew.timer) $(systemctl is-active bale-renew.timer)"))
-		assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/bale-renew.service"), "ExecStart="+balePath+" renew")
+		assert.Equal(t, "enabled active", sh(t, instance, "echo $(systemctl is-enabled brrito-renew.timer) $(systemctl is-active brrito-renew.timer)"))
+		assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/brrito-renew.service"), "ExecStart="+brritoPath+" renew")
 
 		assert.Equal(t, tlsDomain, status(t, instance, "nginx").Inputs["domain"])
 		assert.Contains(t, sh(t, instance, "cat "+desiredPath), "domain = '"+tlsDomain+"'")
 
-		assert.Equal(t, "no certificate is due\n", bale(t, instance, "renew"))
-		assert.Regexp(t, `(?m)^nginx is up to date$`, bale(t, instance, "apply"))
-		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", bale(t, instance, "doctor"))
+		assert.Equal(t, "no certificate is due\n", brrito(t, instance, "renew"))
+		assert.Regexp(t, `(?m)^nginx is up to date$`, brrito(t, instance, "apply"))
+		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", brrito(t, instance, "doctor"))
 	})
 
 	step(t, "renewed", func(t *testing.T) {
@@ -303,13 +303,13 @@ func TestTLS(t *testing.T) {
 
 		aged(t, instance)
 
-		res, err := instance.Exec(t.Context(), "bale", "doctor", "nginx")
+		res, err := instance.Exec(t.Context(), "brrito", "doctor", "nginx")
 		require.Error(t, err, res.Stdout)
 		assert.Contains(t, res.Stdout, "valid: until ")
 
 		// The timer's service is what renews it, as it is on the machine.
-		sh(t, instance, "systemctl start bale-renew.service")
-		assert.Contains(t, sh(t, instance, "journalctl --sync; journalctl --unit bale-renew.service --no-pager --output cat"), "the certificate of nginx is renewed")
+		sh(t, instance, "systemctl start brrito-renew.service")
+		assert.Contains(t, sh(t, instance, "journalctl --sync; journalctl --unit brrito-renew.service --no-pager --output cat"), "the certificate of nginx is renewed")
 
 		// nginx reads the next one without starting over.
 		after := before
@@ -326,8 +326,8 @@ func TestTLS(t *testing.T) {
 		assert.Equal(t, "200", tlsCode(t, instance, "--cacert "+tlsRoot+" "+login+"https://"+tlsDomain+liveness))
 		assert.Equal(t, started, sh(t, instance, "systemctl show --property ActiveEnterTimestampMonotonic --value "+nginxUnit))
 
-		assert.Equal(t, "no certificate is due\n", bale(t, instance, "renew"))
-		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", bale(t, instance, "doctor"))
+		assert.Equal(t, "no certificate is due\n", brrito(t, instance, "renew"))
+		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", brrito(t, instance, "doctor"))
 	})
 
 	step(t, "refused_config", func(t *testing.T) {
@@ -338,7 +338,7 @@ func TestTLS(t *testing.T) {
 
 		before := sh(t, instance, "cat "+tlsChain)
 
-		res, err := instance.Exec(t.Context(), "bale", "renew")
+		res, err := instance.Exec(t.Context(), "brrito", "renew")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "nginx refuses its config")
@@ -346,8 +346,8 @@ func TestTLS(t *testing.T) {
 		assert.Equal(t, before, sh(t, instance, "cat "+tlsChain))
 
 		sh(t, instance, "rm /etc/nginx/conf.d/broken.conf")
-		assert.Contains(t, bale(t, instance, "renew"), "the certificate of nginx is renewed\n")
-		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", bale(t, instance, "doctor"))
+		assert.Contains(t, brrito(t, instance, "renew"), "the certificate of nginx is renewed\n")
+		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", brrito(t, instance, "doctor"))
 	})
 
 	step(t, "certificate_gone", func(t *testing.T) {
@@ -356,22 +356,22 @@ func TestTLS(t *testing.T) {
 		// same, and the same for a key that goes with another certificate.
 		sh(t, instance, "mv "+tlsDir+" /root/gone")
 
-		res, err := instance.Exec(t.Context(), "bale", "doctor", "nginx")
+		res, err := instance.Exec(t.Context(), "brrito", "doctor", "nginx")
 		require.Error(t, err, res.Stdout)
 		assert.Contains(t, res.Stdout, "certificate "+tlsDomain+" is missing")
 
-		assert.Contains(t, bale(t, instance, "repair", "nginx"), "create certificate "+tlsDomain+"\n")
+		assert.Contains(t, brrito(t, instance, "repair", "nginx"), "create certificate "+tlsDomain+"\n")
 		tlsSettled(t, instance, "--cacert "+tlsRoot+" "+login+"https://"+tlsDomain+liveness, "200")
 
 		sh(t, instance, "cp /root/gone/privkey.pem "+tlsKey)
-		assert.Contains(t, bale(t, instance, "renew"), "the certificate of nginx is renewed\n")
-		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", bale(t, instance, "doctor"))
+		assert.Contains(t, brrito(t, instance, "renew"), "the certificate of nginx is renewed\n")
+		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", brrito(t, instance, "doctor"))
 		sh(t, instance, "nginx -t")
 	})
 
 	step(t, "redirect_off", func(t *testing.T) {
-		out := bale(t, instance, "install", "nginx", "--set", "https_redirect=false")
-		assert.Contains(t, out, "delete proxy_file /etc/nginx/bale/redirect/https.conf\n")
+		out := brrito(t, instance, "install", "nginx", "--set", "https_redirect=false")
+		assert.Contains(t, out, "delete proxy_file /etc/nginx/brrito/redirect/https.conf\n")
 
 		tlsSettled(t, instance, login+"http://"+tlsDomain+liveness, "200")
 		assert.Equal(t, "200", tlsCode(t, instance, "--cacert "+tlsRoot+" "+login+"https://"+tlsDomain+liveness))
@@ -379,47 +379,47 @@ func TestTLS(t *testing.T) {
 
 	step(t, "domain_off_and_on", func(t *testing.T) {
 		// Without the domain https goes, and the certificate stays.
-		bale(t, instance, "install", "nginx", "--set", "domain=", "--set", "https_redirect=true")
+		brrito(t, instance, "install", "nginx", "--set", "domain=", "--set", "https_redirect=true")
 
 		tlsSettled(t, instance, "--insecure https://"+tlsDomain+"/", "000")
 		assert.Equal(t, "200", tlsCode(t, instance, login+"http://"+tlsDomain+liveness))
-		sh(t, instance, "test -s "+tlsChain+" && test ! -e /etc/systemd/system/bale-renew.timer && test ! -e /etc/systemd/system/bale-renew.service")
-		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", bale(t, instance, "doctor"))
+		sh(t, instance, "test -s "+tlsChain+" && test ! -e /etc/systemd/system/brrito-renew.timer && test ! -e /etc/systemd/system/brrito-renew.service")
+		assert.Equal(t, "nginx: ok\n"+owner+"/autobrr: ok\n", brrito(t, instance, "doctor"))
 
 		// It has its time ahead of it, so the domain comes back with an
 		// authority that is down.
 		sh(t, instance, "systemctl stop pebble")
 
-		bale(t, instance, "install", "nginx", "--set", "domain="+tlsDomain, "--set", tlsAuthority)
+		brrito(t, instance, "install", "nginx", "--set", "domain="+tlsDomain, "--set", tlsAuthority)
 		tlsSettled(t, instance, "--cacert "+tlsRoot+" "+login+"https://"+tlsDomain+liveness, "200")
 		assert.Equal(t, "301", tlsCode(t, instance, "http://"+tlsDomain+liveness))
 	})
 
 	step(t, "authority_started_over", func(t *testing.T) {
-		// The authority no longer knows the account bale kept. bale makes
+		// The authority no longer knows the account brrito kept. brrito makes
 		// another with it, and gets the certificate.
 		sh(t, instance, "set -e\n"+tlsStart)
-		sh(t, instance, "mv "+tlsDir+" /root/gone2 && cp /var/lib/bale/acme/account.json /root/account")
+		sh(t, instance, "mv "+tlsDir+" /root/gone2 && cp /var/lib/brrito/acme/account.json /root/account")
 
-		assert.Contains(t, bale(t, instance, "repair", "nginx"), "create certificate "+tlsDomain+"\n")
+		assert.Contains(t, brrito(t, instance, "repair", "nginx"), "create certificate "+tlsDomain+"\n")
 		tlsSettled(t, instance, "--cacert "+tlsRoot+" "+login+"https://"+tlsDomain+liveness, "200")
-		sh(t, instance, "! cmp --silent /root/account /var/lib/bale/acme/account.json")
+		sh(t, instance, "! cmp --silent /root/account /var/lib/brrito/acme/account.json")
 	})
 
 	step(t, "removed", func(t *testing.T) {
 		// A remove keeps the certificate for the next install, and puts
 		// the app back on its own port.
-		assert.Contains(t, bale(t, instance, "remove", "nginx"), "nginx is removed\n")
+		assert.Contains(t, brrito(t, instance, "remove", "nginx"), "nginx is removed\n")
 		sh(t, instance, "test -s "+tlsChain+" && test -s "+tlsKey)
-		sh(t, instance, "test ! -e /etc/nginx/conf.d/bale-tls.conf && test ! -e /etc/systemd/system/bale-renew.timer && nginx -t")
+		sh(t, instance, "test ! -e /etc/nginx/conf.d/brrito-tls.conf && test ! -e /etc/systemd/system/brrito-renew.timer && nginx -t")
 		assertUp(t, instance, "autobrr")
 
 		// A purge takes it, from an install that was given no domain too.
-		bale(t, instance, "install", "nginx")
-		assert.Contains(t, bale(t, instance, "remove", "nginx", "--purge"), "nginx is removed\n")
+		brrito(t, instance, "install", "nginx")
+		assert.Contains(t, brrito(t, instance, "remove", "nginx", "--purge"), "nginx is removed\n")
 
-		assert.Empty(t, sh(t, instance, "ls -d /var/lib/bale/certificates /var/lib/bale/acme /var/lib/bale/acme-challenge /etc/nginx/bale 2>/dev/null; true"))
-		assert.Empty(t, sh(t, instance, "ls /etc/systemd/system /var/lib/systemd/timers 2>/dev/null | grep bale-renew; true"))
+		assert.Empty(t, sh(t, instance, "ls -d /var/lib/brrito/certificates /var/lib/brrito/acme /var/lib/brrito/acme-challenge /etc/nginx/brrito 2>/dev/null; true"))
+		assert.Empty(t, sh(t, instance, "ls /etc/systemd/system /var/lib/systemd/timers 2>/dev/null | grep brrito-renew; true"))
 		sh(t, instance, "nginx -t")
 	})
 }

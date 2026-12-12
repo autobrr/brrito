@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // installed is an instance on the machine with the recipe it came from and
@@ -57,14 +57,14 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 }
 
 // checkRequires refuses a new instance that requires what no instance on the
-// machine provides to its owner. bale installs no provider on its own:
-// bale.toml lists what the user asked for.
+// machine provides to its owner. brrito installs no provider on its own:
+// brrito.toml lists what the user asked for.
 //
 // An instance that is installed is not asked again. What it requires was
 // there at its install, and a remove of the provider is refused while it
 // stands. If the provider's recipe has left the catalog since, or the
 // instance's recipe has come to require more, refusing the instance would
-// only keep bale from reporting on it and repairing it.
+// only keep brrito from reporting on it and repairing it.
 //
 // provided names capabilities to take as provided all the same.
 func (e *Engine) checkRequires(r *recipe.Recipe, key state.Key, recorded *state.Instance, provided []string) error {
@@ -130,12 +130,12 @@ func (e *Engine) CheckRemove(key state.Key, gone []state.Key) error {
 // instance came from, and gone names instances that no longer count.
 //
 // An instance that itself requires what only the other provides is not held
-// back by it. Neither of the two could go first, and bale would keep both
+// back by it. Neither of the two could go first, and brrito would keep both
 // for good.
 func (e *Engine) checkRequired(key state.Key, recipeName string, gone []state.Key) error {
 	r, err := e.recipes.FindByName(recipeName)
 	if err != nil || len(r.Provides) == 0 {
-		// A recipe that left the catalog provides nothing bale knows of.
+		// A recipe that left the catalog provides nothing brrito knows of.
 		return nil //nolint:nilerr // See above.
 	}
 

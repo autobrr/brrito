@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,10 +19,10 @@ import (
 
 const (
 	testDomain          = "box.example.com"
-	testCertificateDir  = "/var/lib/bale/certificates/" + testDomain
+	testCertificateDir  = "/var/lib/brrito/certificates/" + testDomain
 	testChain           = testCertificateDir + "/fullchain.pem"
 	testKey             = testCertificateDir + "/privkey.pem"
-	testAccount         = "/var/lib/bale/acme/account.json"
+	testAccount         = "/var/lib/brrito/acme/account.json"
 	testAuthority       = "https://acme.example.com/directory"
 	testCertificateMail = "me@example.com"
 	testLifetime        = 90 * 24 * time.Hour
@@ -41,7 +41,7 @@ func newCertificate(t *testing.T) (*Certificate, *host.Fake, *acme.Fake, *time.T
 	t.Helper()
 
 	f := newProxyHost(t, true)
-	require.NoError(t, f.MkdirAll("/var/lib/bale/certificates", 0o700))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/certificates", 0o700))
 
 	now := testIssued
 	clock := func() time.Time { return now }
@@ -130,7 +130,7 @@ func TestCertificate(t *testing.T) {
 	assert.Equal(t, 1, f.Unit(testProxyUnit).Reloads, "what read it is gone from the config by then")
 
 	// One that state gave back can ask no authority.
-	require.ErrorContains(t, loaded.Apply(t.Context()), "could not get a certificate for box.example.com: this bale has no way to ask for one")
+	require.ErrorContains(t, loaded.Apply(t.Context()), "could not get a certificate for box.example.com: this brrito has no way to ask for one")
 }
 
 func TestCertificate_Due(t *testing.T) {
@@ -234,11 +234,11 @@ func TestCertificate_Diff_Unusable(t *testing.T) {
 func TestCertificate_Apply_RefusedConfig(t *testing.T) {
 	c, f, authority, _ := newCertificate(t)
 
-	require.NoError(t, f.MkdirAll("/etc/nginx/bale/routes", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/nginx/brrito/routes", 0o755))
 	require.NoError(t, f.WriteFile(testRoute, []byte("broken\n"), 0o644))
 
 	err := c.Apply(t.Context())
-	require.ErrorContains(t, err, "nginx refuses its config with what is there now, so bale asks for no certificate: nginx: [emerg]")
+	require.ErrorContains(t, err, "nginx refuses its config with what is there now, so brrito asks for no certificate: nginx: [emerg]")
 	assert.Empty(t, authority.Asked)
 	assertMissing(t, f, testCertificateDir)
 }
@@ -455,14 +455,14 @@ func TestCertificate_Apply_RefusedForItself(t *testing.T) {
 	// A config that is refused for something else ahead of it still stops
 	// the certificate that is due.
 	require.NoError(t, f.Remove(testChain))
-	require.NoError(t, f.MkdirAll("/etc/nginx/bale/routes", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/nginx/brrito/routes", 0o755))
 	require.NoError(t, f.WriteFile(testRoute, []byte("broken\n"), 0o644))
 
 	require.ErrorContains(t, c.Apply(t.Context()), "unknown directive")
 	assert.Len(t, authority.Asked, 3)
 }
 
-// A certificate bale got from one authority is no answer once it is told to
+// A certificate brrito got from one authority is no answer once it is told to
 // ask another, as after a try against an authority's staging.
 func TestCertificate_Diff_Authority(t *testing.T) {
 	c, f, authority, _ := newCertificate(t)

@@ -7,24 +7,24 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	caddyUnit     = "bale-caddy.service"
+	caddyUnit     = "brrito-caddy.service"
 	caddyUnitFile = "/etc/systemd/system/" + caddyUnit
 	caddyServer   = "/etc/caddy/Caddyfile"
-	caddyLogin    = "/etc/caddy/bale/login"
-	caddyRoutes   = "/etc/caddy/bale/routes"
+	caddyLogin    = "/etc/caddy/brrito/login"
+	caddyRoutes   = "/etc/caddy/brrito/routes"
 	caddyAppRoute = caddyRoutes + "/app.caddy"
 	caddyHome     = "/var/lib/caddy"
 	caddyLink     = testStateDir + "/instances/@machine/caddy/current"
@@ -36,7 +36,7 @@ var (
 	caddyRequest = Request{Recipe: "caddy"}
 )
 
-// caddyRecipe is a proxy bale downloads: Caddy, which runs as a user of
+// caddyRecipe is a proxy brrito downloads: Caddy, which runs as a user of
 // its own and gets its own certificate.
 const caddyRecipe = `
 schema      = 1
@@ -46,7 +46,7 @@ provides    = ["proxy"]
 
 [inputs.user]
 type    = "string"
-default = "bale"
+default = "brrito"
 ` + tlsInputs + `
 [secrets.password]
 form = "bcrypt"
@@ -73,7 +73,7 @@ type = "caddy"
 
 // newCaddyEngine returns the engine of newGateEngine with a second proxy
 // in its catalog: Caddy, as a download. The authority is there to show
-// that bale asks it nothing for Caddy.
+// that brrito asks it nothing for Caddy.
 //
 // Its Caddy refuses what the real one does: a route that says "7999" here,
 // which it logs as a line of JSON among the others.
@@ -100,7 +100,7 @@ func newCaddyEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo, *acme.Fake)
 	e.recipes = c
 
 	authority := &acme.Fake{}
-	e.SetCertificates(authority, "/usr/local/bin/bale")
+	e.SetCertificates(authority, "/usr/local/bin/brrito")
 
 	require.NoError(t, f.MkdirAll("/var/lib", 0o755))
 
@@ -157,7 +157,7 @@ func TestInstall_OwnUser(t *testing.T) {
 		"create dir " + caddyHome,
 		"create artifact " + caddyLink,
 		"create dir /etc/caddy",
-		"create dir /etc/caddy/bale",
+		"create dir /etc/caddy/brrito",
 		"create dir " + caddyRoutes,
 		"create proxy_file " + caddyLogin,
 		"create proxy_file " + caddyServer,
@@ -174,11 +174,11 @@ func TestInstall_OwnUser(t *testing.T) {
 	assert.Equal(t, want, summary(plan))
 	assert.Equal(t, []string{"password"}, plan.Secrets)
 
-	// bale made the user, with no place among the people of the machine.
+	// brrito made the user, with no place among the people of the machine.
 	// www-data has 33 and the first system user gets the highest free id.
 	made, err := f.LookupUser("caddy")
 	require.NoError(t, err)
-	assert.Equal(t, host.User{Name: "caddy", UID: 999, GID: 999, Home: caddyHome, Comment: "made by bale"}, made)
+	assert.Equal(t, host.User{Name: "caddy", UID: 999, GID: 999, Home: caddyHome, Comment: "made by brrito"}, made)
 
 	// Its home is its own, and the hash of the login is for root and for
 	// it, and no one else.
@@ -190,14 +190,14 @@ func TestInstall_OwnUser(t *testing.T) {
 	assert.Equal(t, fs.FileMode(0o640), perm)
 	assert.Equal(t, [2]int{0, 999}, owned)
 
-	assert.Regexp(t, `basic_auth bcrypt bale \{\n\tbale \$2a\$10\$[./A-Za-z0-9]{53}\n\}\n$`, read(t, f, caddyLogin))
-	assert.Contains(t, read(t, f, caddyServer), "import /etc/caddy/bale/routes/*.caddy")
-	assert.Contains(t, read(t, f, caddyServer), "\n:80 {\n\timport bale_routes\n}\n")
+	assert.Regexp(t, `basic_auth bcrypt brrito \{\n\tbrrito \$2a\$10\$[./A-Za-z0-9]{53}\n\}\n$`, read(t, f, caddyLogin))
+	assert.Contains(t, read(t, f, caddyServer), "import /etc/caddy/brrito/routes/*.caddy")
+	assert.Contains(t, read(t, f, caddyServer), "\n:80 {\n\timport brrito_routes\n}\n")
 	assert.NotContains(t, read(t, f, caddyServer), "acme_ca")
 
 	// It runs as its user, with the one capability its recipe gives it,
 	// and a start on a config it cannot load fails.
-	assert.Equal(t, `# Written by bale. A change made here is undone by the next apply.
+	assert.Equal(t, `# Written by brrito. A change made here is undone by the next apply.
 [Unit]
 Description=The proxy that gets its own certificates (caddy)
 After=network-online.target
@@ -209,7 +209,7 @@ User=caddy
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
-RuntimeDirectory=bale-caddy
+RuntimeDirectory=brrito-caddy
 RuntimeDirectoryMode=0750
 ExecStart=`+caddyLink+`/bin/caddy run --environ --config /etc/caddy/Caddyfile
 ExecReload=`+caddyLink+`/bin/caddy reload --config /etc/caddy/Caddyfile --force
@@ -244,7 +244,7 @@ WantedBy=multi-user.target
 		}
 	}
 
-	// Without a domain bale asks no authority, and Caddy none either.
+	// Without a domain brrito asks no authority, and Caddy none either.
 	assert.Empty(t, authority.Asked)
 
 	// A second apply finds nothing to do, and asks Caddy nothing.
@@ -255,7 +255,7 @@ WantedBy=multi-user.target
 	assert.Zero(t, f.Unit(caddyUnit).Reloads)
 }
 
-// An app of the machine that bale downloads takes a version as an owner's
+// An app of the machine that brrito downloads takes a version as an owner's
 // app does, and an upgrade moves it.
 func TestInstall_OwnUser_Version(t *testing.T) {
 	e, f, repo, _ := newCaddyEngine(t)
@@ -292,7 +292,7 @@ func TestInstall_OwnUser_Version(t *testing.T) {
 }
 
 // With a domain Caddy is told the name, the authority and the address, and
-// gets the certificate itself. bale asks no authority, keeps no certificate
+// gets the certificate itself. brrito asks no authority, keeps no certificate
 // and sets no timer to renew one.
 func TestInstall_OwnUser_Domain(t *testing.T) {
 	e, f, repo, authority := newCaddyEngine(t)
@@ -306,17 +306,17 @@ func TestInstall_OwnUser_Domain(t *testing.T) {
 	server := read(t, f, caddyServer)
 	assert.Contains(t, server, "\temail me@example.com\n")
 	assert.Contains(t, server, "\tacme_ca "+tlsAuthority+"\n\tauto_https disable_redirects\n")
-	assert.Contains(t, server, "\n"+tlsDomain+" {\n\timport bale_routes\n}\n\n:80 {\n\tredir https://"+tlsDomain+"{uri} 301\n}\n")
+	assert.Contains(t, server, "\n"+tlsDomain+" {\n\timport brrito_routes\n}\n\n:80 {\n\tredir https://"+tlsDomain+"{uri} 301\n}\n")
 
 	for _, step := range plan.Steps {
 		assert.NotContains(t, []string{resource.KindCertificate, resource.KindTimer}, step.Kind, step.ID)
-		assert.NotContains(t, step.ID, "acme", "no place for bale's own account or the authority's question")
+		assert.NotContains(t, step.ID, "acme", "no place for brrito's own account or the authority's question")
 	}
 
 	assert.Empty(t, authority.Asked)
-	missing(t, f, "/var/lib/bale/acme-challenge", certificatesDir, "/etc/systemd/system/"+renewTimer)
+	missing(t, f, "/var/lib/brrito/acme-challenge", certificatesDir, "/etc/systemd/system/"+renewTimer)
 
-	// There is nothing of Caddy's for bale to renew.
+	// There is nothing of Caddy's for brrito to renew.
 	plans, err := e.Renew(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, plans)
@@ -329,7 +329,7 @@ func TestInstall_OwnUser_Domain(t *testing.T) {
 	plan, err = e.Install(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"update proxy_file " + caddyServer}, changes(plan))
-	assert.Contains(t, read(t, f, caddyServer), "\n:80 {\n\timport bale_routes\n}\n")
+	assert.Contains(t, read(t, f, caddyServer), "\n:80 {\n\timport brrito_routes\n}\n")
 	assert.Equal(t, 1, caddyChecks(f))
 	assert.Equal(t, 1, f.Unit(caddyUnit).Reloads)
 	assert.Equal(t, 1, f.Unit(caddyUnit).Starts)
@@ -392,7 +392,7 @@ func TestInstall_OwnUser_Route(t *testing.T) {
 }
 
 // The command that checks a file state records comes from the proxy that
-// runs as the file's unit, which for Caddy is the unit bale writes.
+// runs as the file's unit, which for Caddy is the unit brrito writes.
 func TestProxyCheck_OwnUser(t *testing.T) {
 	e, _, _, _ := newCaddyEngine(t)
 
@@ -401,7 +401,7 @@ func TestProxyCheck_OwnUser(t *testing.T) {
 	assert.Equal(t, "broken", check.Refusal(`{"level":"error","msg":"broken"}`+"\n"))
 
 	assert.Equal(t, "/usr/sbin/nginx -t -q", e.proxyCheck(gateUnit).Command.String())
-	assert.Empty(t, e.proxyCheck("bale-app.service").Command.Name)
+	assert.Empty(t, e.proxyCheck("brrito-app.service").Command.Name)
 }
 
 // Both proxies take ports 80 and 443, so a machine has one. The second is
@@ -426,7 +426,7 @@ func TestInstall_SecondProxy(t *testing.T) {
 				func(req Request) (*Plan, error) { return e.Install(t.Context(), req) },
 			} {
 				_, err := call(tt.second)
-				require.EqualError(t, err, tt.key.Name+" is the proxy of this machine, and a machine has one: remove "+tt.key.Name+" before "+tt.second.Recipe+" is installed, and bale apply then routes the apps through "+tt.second.Recipe)
+				require.EqualError(t, err, tt.key.Name+" is the proxy of this machine, and a machine has one: remove "+tt.key.Name+" before "+tt.second.Recipe+" is installed, and brrito apply then routes the apps through "+tt.second.Recipe)
 				assert.True(t, errors.IsInvalid(err))
 			}
 
@@ -466,7 +466,7 @@ func TestPlan_SecondProxy(t *testing.T) {
 	second.Proxy = "gate"
 
 	_, err = e.Plan(t.Context(), second)
-	require.EqualError(t, err, "gate is the proxy of this machine, and a machine has one: remove gate before caddy is installed, and bale apply then routes the apps through caddy")
+	require.EqualError(t, err, "gate is the proxy of this machine, and a machine has one: remove gate before caddy is installed, and brrito apply then routes the apps through caddy")
 	assert.True(t, errors.IsInvalid(err))
 
 	// The proxy that is planned ahead is no second one to itself.
@@ -527,7 +527,7 @@ func TestRemove_OwnUser(t *testing.T) {
 		require.ErrorIs(t, err, state.ErrNotFound)
 
 		// The next install finds both, and a purge of it takes them: the
-		// user is still the one bale made.
+		// user is still the one brrito made.
 		plan, err := e.Install(t.Context(), caddyRequest)
 		require.NoError(t, err)
 		assert.Contains(t, summary(plan), "none user caddy")
@@ -588,7 +588,7 @@ func TestRemove_OwnUser(t *testing.T) {
 		missing(t, f, caddyHome)
 
 		_, err = f.LookupUser("caddy")
-		require.NoError(t, err, "bale removes only a user it made")
+		require.NoError(t, err, "brrito removes only a user it made")
 	})
 
 	t.Run("a_user_with_another_home", func(t *testing.T) {

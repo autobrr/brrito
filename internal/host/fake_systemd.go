@@ -8,7 +8,7 @@ import (
 	"path"
 	"slices"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // fakeUnitDir is the one place the fake systemd looks for unit files.

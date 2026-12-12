@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // The signal tests run the test binary again as a helper process. It sets up
-// notifyContext as bale does, and once that is canceled it stands in for an
+// notifyContext as brrito does, and once that is canceled it stands in for an
 // undo: it keeps writing to stdout until a write fails or a signal ends it.
-const notifyHelperEnv = "BALE_NOTIFY_HELPER"
+const notifyHelperEnv = "BRRITO_NOTIFY_HELPER"
 
 func TestNotifyContext_Helper(t *testing.T) {
 	if os.Getenv(notifyHelperEnv) == "" {
@@ -98,7 +98,7 @@ func (h *notifyHelper) signal(t *testing.T, sig os.Signal) {
 }
 
 // A closed SSH session sends a hangup. It has to cancel, so the apply undoes
-// what it changed, and not end bale in the middle of it.
+// what it changed, and not end brrito in the middle of it.
 func TestNotifyContext_Hangup(t *testing.T) {
 	h := startNotifyHelper(t)
 	go func() { _, _ = io.Copy(io.Discard, h.stdout) }()
@@ -110,7 +110,7 @@ func TestNotifyContext_Hangup(t *testing.T) {
 	_ = h.cmd.Wait()
 }
 
-// A second Ctrl-C ends bale at once, while the first one's undo runs.
+// A second Ctrl-C ends brrito at once, while the first one's undo runs.
 func TestNotifyContext_SecondSignal(t *testing.T) {
 	// A process keeps a signal ignored that it was started with ignored, as
 	// a background job of a script is.
@@ -135,7 +135,7 @@ func TestNotifyContext_SecondSignal(t *testing.T) {
 	assert.Equal(t, syscall.SIGINT, status.Signal())
 }
 
-// bale piped into head loses its stdout early. The writes after that fail,
+// brrito piped into head loses its stdout early. The writes after that fail,
 // and the undo goes on.
 func TestNotifyContext_ClosedStdout(t *testing.T) {
 	h := startNotifyHelper(t)

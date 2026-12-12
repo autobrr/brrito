@@ -5,9 +5,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,7 +147,7 @@ func TestJournal_Unreadable(t *testing.T) {
 		{
 			name:    "newer_schema",
 			content: `{"schema": 2, "before": null, "steps": []}`,
-			wantErr: "could not read journal " + demoJournal + ": it has schema 2, and this bale reads 1",
+			wantErr: "could not read journal " + demoJournal + ": it has schema 2, and this brrito reads 1",
 		},
 	}
 	for _, tt := range tests {

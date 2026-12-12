@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working on bale, a seedbox app installer for Debian and Ubuntu. bale installs, upgrades, repairs and removes apps from declarative recipes, natively under systemd or in containers. It is a successor to swizzin's `box`.
+Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working on brrito, a seedbox app installer for Debian and Ubuntu. brrito installs, upgrades, repairs and removes apps from declarative recipes, natively under systemd or in containers. It is a successor to swizzin's `box`.
 
 ## Agent setup
 
@@ -22,9 +22,9 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working on bale
 ## Code style
 
 - The Go version is the `go` line in `go.mod`. Targets are in the `Makefile`. Run `make precommit` before pushing: it formats, lints and tests.
-- Group imports as stdlib, bale's own packages, third-party. `make fmt` applies it.
+- Group imports as stdlib, brrito's own packages, third-party. `make fmt` applies it.
 - Create and wrap errors with `pkg/errors`, whose `New` and `Wrap` take printf arguments: `errors.Wrap(err, "could not read recipe: %s", name)`. Return errors with early returns. Panics belong in `main` only.
-- `cmd/bale/main.go` only calls `cli.Execute()`. Each command is a `Command<Noun>()` constructor in `internal/cli`.
+- `cmd/brrito/main.go` only calls `cli.Execute()`. Each command is a `Command<Noun>()` constructor in `internal/cli`.
 - Log through the injected `zerolog.Logger`, with values in typed fields and a constant message.
 - A function that takes a `context.Context` takes it first and respects cancellation.
 - Engine code reaches the machine through `internal/host` and never through `os`, `os/exec` or `os/user`. Tests then run it against `host.Fake`, which a conformance suite holds to the behavior of `host.Local`.

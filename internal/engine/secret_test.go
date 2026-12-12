@@ -7,17 +7,17 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/secret"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/secret"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	keeperUnit    = "bale-keeper.service"
+	keeperUnit    = "brrito-keeper.service"
 	keeperConfig  = testHome + "/.config/keeper"
 	keeperSecrets = testStateDir + "/secrets/ze0s/keeper.json"
 )
@@ -322,7 +322,7 @@ func TestInstall_Secrets_Kept(t *testing.T) {
 	other := Request{Recipe: "keeper", Owner: "ze0s", Secrets: map[string]string{"token": "second"}}
 
 	_, err = e.Install(t.Context(), other)
-	require.EqualError(t, err, "instance ze0s/keeper has secret 'token' already, and bale does not change a secret: install without a value for it")
+	require.EqualError(t, err, "instance ze0s/keeper has secret 'token' already, and brrito does not change a secret: install without a value for it")
 
 	events := listen(e)
 
@@ -332,7 +332,7 @@ func TestInstall_Secrets_Kept(t *testing.T) {
 	assert.Equal(t, secrets, readSecrets(t, f))
 
 	_, err = e.Install(t.Context(), other)
-	require.EqualError(t, err, "instance ze0s/keeper keeps secret 'token' from an install that was removed without --purge, and bale does not change a secret: install without a value for it")
+	require.EqualError(t, err, "instance ze0s/keeper keeps secret 'token' from an install that was removed without --purge, and brrito does not change a secret: install without a value for it")
 
 	// The environment can be set for another app, and gives no secret the
 	// instance keeps. A dry run is enough to see the plan take it.
@@ -385,7 +385,7 @@ func TestInstall_Secrets_Length(t *testing.T) {
 }
 
 // A recipe that changes the length of a secret leaves the value an instance
-// keeps, since bale does not change a secret.
+// keeps, since brrito does not change a secret.
 func TestInstall_Secrets_LengthChanged(t *testing.T) {
 	e, f, _ := newKeeperEngine(t)
 
@@ -474,7 +474,7 @@ func TestInstall_Secrets_KilledBeforeWrite(t *testing.T) {
 	}
 }
 
-// killedBefore is a machine on which bale dies right before it writes one
+// killedBefore is a machine on which brrito dies right before it writes one
 // file.
 type killedBefore struct {
 	*host.Fake
@@ -671,16 +671,16 @@ func TestSecrets(t *testing.T) {
 	_, err = e.Secrets(keeperKey)
 	require.ErrorIs(t, err, state.ErrNotFound)
 
-	// A file bale cannot read says so, and not what it holds.
+	// A file brrito cannot read says so, and not what it holds.
 	const path = testStateDir + "/secrets/ze0s/demo.json"
 
 	require.NoError(t, f.MkdirAll(testStateDir+"/secrets/ze0s", 0o755))
 
 	for content, want := range map[string]string{
 		`{"schema": 1, "secrets": {"x": {"value": "hunter2"`:                   "not a JSON object with a schema",
-		`{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": 7}}}`:     "the file is not as bale writes it",
+		`{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": 7}}}`:     "the file is not as brrito writes it",
 		`{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": "md5"}}}`: "could not read secret 'x': unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt",
-		`{"schema": 2, "secrets": {"x": {"value": "hunter2"}}}`:                "could not read secrets: schema 2 is newer than this bale, which reads up to 1",
+		`{"schema": 2, "secrets": {"x": {"value": "hunter2"}}}`:                "could not read secrets: schema 2 is newer than this brrito, which reads up to 1",
 		`{"secrets": {"x": {"value": "hunter2"}}}`:                             "could not read secrets: no schema version",
 	} {
 		require.NoError(t, f.WriteFile(path, []byte(content), 0o600))

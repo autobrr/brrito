@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -168,7 +168,7 @@ func (e *Engine) apply(ctx context.Context, plan *Plan) error {
 // commit ends an apply that stands, or one that is fully undone: it drops
 // the journal, and then the copy of the data files the apply kept.
 //
-// The journal goes first. A bale that is killed in between leaves a copy
+// The journal goes first. A brrito that is killed in between leaves a copy
 // that no journal names, which the next apply that changes the version
 // writes over and a remove takes. The other way round, a journal would name
 // a copy that is gone, and an undo that follows it could not finish.
@@ -554,7 +554,7 @@ func (e *Engine) step(ctx context.Context, step Step, instance *state.Instance, 
 	recorded := state.Resource{Kind: step.Kind, ID: step.ID, Attrs: attrs}
 
 	// A resource that needs nothing is recorded all the same. It may have
-	// been there before bale, and a remove has to know of it.
+	// been there before brrito, and a remove has to know of it.
 	if step.Action == ActionNone {
 		return e.record(instance, recorded)
 	}
@@ -619,7 +619,7 @@ func (e *Engine) hook(ctx context.Context, step Step, instance *state.Instance) 
 
 // put creates or updates the resource of a step.
 func (e *Engine) put(ctx context.Context, step Step, instance *state.Instance, recorded state.Resource) error {
-	// State lists a resource before it exists. A bale that is killed between
+	// State lists a resource before it exists. A brrito that is killed between
 	// the two leaves nothing on the machine that state does not know of.
 	if err := e.record(instance, recorded); err != nil {
 		return err
@@ -938,8 +938,8 @@ func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, str
 	status, err := e.host.HTTPStatus(ctx, watch.url)
 	if err == nil && status >= 200 && status < 300 {
 		switch {
-		// A systemd that named no runs would get the one check bale made
-		// before. Every systemd bale supports names them.
+		// A systemd that named no runs would get the one check brrito made
+		// before. Every systemd brrito supports names them.
 		case unit.InvocationID == before:
 			return true, "", nil
 		case before != "":
@@ -975,7 +975,7 @@ func (e *Engine) rollback(ctx context.Context, j *journal, key state.Key) error 
 		return err
 	}
 
-	// State goes back before the journal goes. A bale that is killed in
+	// State goes back before the journal goes. A brrito that is killed in
 	// between leaves state as it was and the journal for the next apply,
 	// which then carries on from there. In the other order state would keep
 	// what the failed apply asked for, and a repair would ask for it again.

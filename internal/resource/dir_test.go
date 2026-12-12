@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,7 +92,7 @@ func TestDir_Symlink(t *testing.T) {
 }
 
 // A symlink that takes the path out of what the owner has stops every call
-// that would act through it. bale runs as root, and the place it leads to is
+// that would act through it. brrito runs as root, and the place it leads to is
 // not the owner's to hand over.
 func TestDir_LinkLeadsOut(t *testing.T) {
 	f := newHost(t)
@@ -226,36 +226,36 @@ func TestDir_Restore_Created(t *testing.T) {
 // undo takes it only while it is empty.
 func TestDir_Restore_Lasting(t *testing.T) {
 	f := newHost(t)
-	d := NewLastingDir(f, "/var/lib/bale/acme", 0o700, Owner{})
+	d := NewLastingDir(f, "/var/lib/brrito/acme", 0o700, Owner{})
 
 	snapshot, err := d.Snapshot(t.Context())
 	require.NoError(t, err)
 
 	require.NoError(t, d.Apply(t.Context()))
 	require.NoError(t, d.Restore(t.Context(), snapshot))
-	assertMissing(t, f, "/var/lib/bale/acme")
-	assertMissing(t, f, "/var/lib/bale")
+	assertMissing(t, f, "/var/lib/brrito/acme")
+	assertMissing(t, f, "/var/lib/brrito")
 
 	require.NoError(t, d.Apply(t.Context()))
-	require.NoError(t, f.WriteFile("/var/lib/bale/acme/account.json", []byte("{}\n"), 0o600))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/acme/account.json", []byte("{}\n"), 0o600))
 	require.NoError(t, d.Restore(t.Context(), snapshot))
-	assert.Equal(t, "{}\n", readFile(t, f, "/var/lib/bale/acme/account.json"))
+	assert.Equal(t, "{}\n", readFile(t, f, "/var/lib/brrito/acme/account.json"))
 
 	// State says so, for the undo of an apply that was cut off.
 	attrs, err := d.Attrs()
 	require.NoError(t, err)
 	assert.Contains(t, string(attrs), `"lasting":true`)
 
-	loaded, err := LoadDir(f, "/var/lib/bale/acme", attrs)
+	loaded, err := LoadDir(f, "/var/lib/brrito/acme", attrs)
 	require.NoError(t, err)
 	require.NoError(t, loaded.Restore(t.Context(), snapshot))
-	assert.Equal(t, "{}\n", readFile(t, f, "/var/lib/bale/acme/account.json"))
+	assert.Equal(t, "{}\n", readFile(t, f, "/var/lib/brrito/acme/account.json"))
 
 	// A purge still takes all of it.
 	require.NoError(t, loaded.Delete(t.Context(), true))
-	assertMissing(t, f, "/var/lib/bale/acme")
+	assertMissing(t, f, "/var/lib/brrito/acme")
 
-	plain, err := NewDir(f, "/var/lib/bale/acme", 0o700, Owner{}).Attrs()
+	plain, err := NewDir(f, "/var/lib/brrito/acme", 0o700, Owner{}).Attrs()
 	require.NoError(t, err)
 	assert.NotContains(t, string(plain), "lasting")
 }
@@ -324,7 +324,7 @@ func TestDir_State(t *testing.T) {
 
 	attrs, err := d.Attrs()
 	require.NoError(t, err)
-	// State files hold this, so the shape is a contract with every later bale.
+	// State files hold this, so the shape is a contract with every later brrito.
 	assert.JSONEq(t, `{"perm":"0700","owner":{"uid":1000,"gid":1000}}`, string(attrs))
 
 	loaded, err := LoadDir(f, d.ID(), attrs)

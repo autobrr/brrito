@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/brrito/internal/incus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +17,7 @@ import (
 // freshConfig is all a new machine is given of what it is to become: the
 // six apps and the proxy in front of them, with a name to serve them under.
 //
-// The proxy comes last, as in the example of bale apply's own help. bale has
+// The proxy comes last, as in the example of brrito apply's own help. brrito has
 // to put it ahead of the apps it serves, or none of them gets its route.
 func freshConfig(proxy string) string {
 	return `schema = 1
@@ -53,11 +53,11 @@ set    = { domain = "` + tlsDomain + `", acme_server = "https://localhost:14000/
 `
 }
 
-// unattended runs bale as a provisioning tool does, and returns what it
-// printed. bale gets a session of its own, which has no terminal to ask
+// unattended runs brrito as a provisioning tool does, and returns what it
+// printed. brrito gets a session of its own, which has no terminal to ask
 // anything on, nothing to read, and the bare environment of a systemd
 // service: a PATH, and no HOME or TERM. cloud-init runs its commands so. The
-// script fails before bale runs if a terminal can be reached all the same.
+// script fails before brrito runs if a terminal can be reached all the same.
 func unattended(t *testing.T, instance *incus.Instance, args ...string) string {
 	t.Helper()
 
@@ -69,8 +69,8 @@ if [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || (: </dev/tty) 2>/dev/null; then
 	exit 97
 fi
 
-exec bale "$@"
-' bale `+strings.Join(args, " ")+` </dev/null
+exec brrito "$@"
+' brrito `+strings.Join(args, " ")+` </dev/null
 `)
 	require.NoError(t, err, "stdout: %s", res.Stdout)
 
@@ -84,7 +84,7 @@ func mainPIDs(t *testing.T, instance *incus.Instance, units ...string) string {
 	return sh(t, instance, "for unit in "+strings.Join(units, " ")+"; do systemctl show --property MainPID --value $unit; done | xargs")
 }
 
-// TestFreshMachine sets a new machine up from a bale.toml alone, in one
+// TestFreshMachine sets a new machine up from a brrito.toml alone, in one
 // apply with no terminal: nginx, a certificate for its domain, and all six
 // apps, each behind the login of nginx on its route. The same apply again
 // changes nothing.
@@ -109,7 +109,7 @@ func freshMachine(t *testing.T, p proxied) {
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
 	sh(t, instance, tlsSetup)
-	sh(t, instance, "cat >/root/bale.toml <<'EOF'\n"+freshConfig(p.name)+"EOF")
+	sh(t, instance, "cat >/root/brrito.toml <<'EOF'\n"+freshConfig(p.name)+"EOF")
 
 	// An app that comes as a release is named with its version.
 	installed := regexp.MustCompile(`(?m)^` + p.name + `( \S+)? is installed$`)
@@ -117,26 +117,26 @@ func freshMachine(t *testing.T, p proxied) {
 
 	apps := []string{"qbittorrent", "sonarr", "radarr", "prowlarr", "qui", "autobrr"}
 
-	// The unit of each instance, and what bale doctor says of one that is
+	// The unit of each instance, and what brrito doctor says of one that is
 	// as its recipe has it.
 	units := append(make([]string, 0, len(apps)+1), p.unit)
 	sound := append(make([]string, 0, len(apps)+1), p.name+": ok")
 
 	for _, name := range apps {
-		units = append(units, "bale-"+name+".service")
+		units = append(units, "brrito-"+name+".service")
 		sound = append(sound, owner+"/"+name+": ok")
 	}
 
 	var password string
 
 	step(t, "apply", func(t *testing.T) {
-		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
+		out := unattended(t, instance, "apply", "--config", "/root/brrito.toml")
 
 		// The proxy goes first, so each app gets its route with its
 		// install, and nothing is left for a second apply.
 		first := installed.FindStringIndex(out)
 		require.NotNil(t, first, out)
-		assert.NotContains(t, out, "bale apply routes")
+		assert.NotContains(t, out, "brrito apply routes")
 
 		for _, name := range apps {
 			assert.Regexp(t, `(?m)^`+owner+`/`+name+` \S.* is installed$`, out)
@@ -145,7 +145,7 @@ func freshMachine(t *testing.T, p proxied) {
 		}
 
 		var list []instanceStatus
-		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "list", "--output=json")), &list))
+		require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "list", "--output=json")), &list))
 		assert.Len(t, list, len(apps)+1)
 
 		p.assertRuns(t, instance)
@@ -161,12 +161,12 @@ func freshMachine(t *testing.T, p proxied) {
 		// every request on to the same path over https.
 		for _, name := range apps {
 			page := "/" + name + routePages[name]
-			out := sh(t, instance, "curl --silent --output /dev/null --user 'bale:"+password+"' --write-out '%{http_code} %{redirect_url}' 'http://127.0.0.1"+page+"'; true")
+			out := sh(t, instance, "curl --silent --output /dev/null --user 'brrito:"+password+"' --write-out '%{http_code} %{redirect_url}' 'http://127.0.0.1"+page+"'; true")
 			assert.Equal(t, "301 https://"+tlsDomain+page, out, "%s on port 80", name)
 		}
 
 		// Nothing but the routes is served under the name.
-		code, _ := httpsGet(t, instance, "/", "bale", password)
+		code, _ := httpsGet(t, instance, "/", "brrito", password)
 		assert.Equal(t, 404, code)
 	})
 
@@ -176,7 +176,7 @@ func freshMachine(t *testing.T, p proxied) {
 		// autobrr is told where it is served, and writes its links there.
 		assert.Contains(t, sh(t, instance, "cat "+autobrrUnitFile), `Environment="AUTOBRR__BASE_URL=/autobrr/"`)
 
-		_, page := httpsGet(t, instance, "/autobrr/", "bale", password)
+		_, page := httpsGet(t, instance, "/autobrr/", "brrito", password)
 		assert.Contains(t, page, `/autobrr\/`)
 	})
 
@@ -189,14 +189,14 @@ func freshMachine(t *testing.T, p proxied) {
 		require.NotContains(t, strings.Fields(before), "0", "a unit has no main process")
 
 		// Nothing is planned.
-		dry := strings.Split(strings.TrimSpace(bale(t, instance, "apply", "--config", "/root/bale.toml", "--dry-run")), "\n")
+		dry := strings.Split(strings.TrimSpace(brrito(t, instance, "apply", "--config", "/root/brrito.toml", "--dry-run")), "\n")
 		assert.Len(t, dry, len(units))
 
 		for _, line := range dry {
 			assert.Regexp(t, ` is up to date$`, line)
 		}
 
-		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
+		out := unattended(t, instance, "apply", "--config", "/root/brrito.toml")
 
 		assert.Regexp(t, upToDate, out)
 
@@ -209,15 +209,15 @@ func freshMachine(t *testing.T, p proxied) {
 		// that it answers, that nothing changed, which secrets it has, and
 		// where it is served.
 		for line := range strings.Lines(out) {
-			assert.Regexp(t, `^(wait up to \S+ for http://127\.0\.0\.1:\d+/\S*|\S.* is up to date|bale secret [a-z]+ prints its [a-z_ ]+|[a-z]+ is served at /[a-z]+/)\n$`, line)
+			assert.Regexp(t, `^(wait up to \S+ for http://127\.0\.0\.1:\d+/\S*|\S.* is up to date|brrito secret [a-z]+ prints its [a-z_ ]+|[a-z]+ is served at /[a-z]+/)\n$`, line)
 		}
 
 		// No app was started over, and neither was the proxy.
 		assert.Equal(t, before, mainPIDs(t, instance, units...))
 
-		code, _ := httpsGet(t, instance, "/autobrr"+routePages["autobrr"], "bale", password)
+		code, _ := httpsGet(t, instance, "/autobrr"+routePages["autobrr"], "brrito", password)
 		assert.Equal(t, 200, code)
 
-		assert.ElementsMatch(t, sound, strings.Split(strings.TrimSpace(bale(t, instance, "doctor")), "\n"))
+		assert.ElementsMatch(t, sound, strings.Split(strings.TrimSpace(brrito(t, instance, "doctor")), "\n"))
 	})
 }

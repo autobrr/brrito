@@ -1,4 +1,4 @@
-// Package catalog is the set of recipes bale can install.
+// Package catalog is the set of recipes brrito can install.
 package catalog
 
 import (
@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // ErrNotFound reports a recipe name the catalog does not have.

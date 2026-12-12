@@ -3,22 +3,22 @@ package resource
 import (
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testTimer            = "bale-renew.timer"
-	testTimerPath        = "/etc/systemd/system/bale-renew.timer"
-	testTimerService     = "bale-renew.service"
-	testTimerServicePath = "/etc/systemd/system/bale-renew.service"
-	testTimerStamp       = "/var/lib/systemd/timers/stamp-bale-renew.timer"
+	testTimer            = "brrito-renew.timer"
+	testTimerPath        = "/etc/systemd/system/brrito-renew.timer"
+	testTimerService     = "brrito-renew.service"
+	testTimerServicePath = "/etc/systemd/system/brrito-renew.service"
+	testTimerStamp       = "/var/lib/systemd/timers/stamp-brrito-renew.timer"
 
 	testTimerUnit      = "[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
-	testTimerServiceV1 = "[Service]\nType=oneshot\nExecStart=/usr/local/bin/bale renew\n"
-	testTimerServiceV2 = "[Service]\nType=oneshot\nExecStart=/usr/bin/bale renew\n"
+	testTimerServiceV1 = "[Service]\nType=oneshot\nExecStart=/usr/local/bin/brrito renew\n"
+	testTimerServiceV2 = "[Service]\nType=oneshot\nExecStart=/usr/bin/brrito renew\n"
 )
 
 var _ resource = (*Timer)(nil)

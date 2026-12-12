@@ -8,16 +8,16 @@ import (
 	"os"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/colorprofile"
 	"golang.org/x/sys/unix"
 )
 
-// accessibleEnv turns the forms of bale init into plain questions, one line
+// accessibleEnv turns the forms of brrito init into plain questions, one line
 // each, which a screen reader can follow and a test can answer.
-const accessibleEnv = "BALE_ACCESSIBLE"
+const accessibleEnv = "BRRITO_ACCESSIBLE"
 
 // noneAnswer is what clears a value in the plain questions, where an empty
 // line keeps the value there is.
@@ -81,7 +81,7 @@ type option struct {
 	value string
 }
 
-// prompter asks the questions of bale init. On a terminal it shows them as
+// prompter asks the questions of brrito init. On a terminal it shows them as
 // huh forms. In accessible mode it asks them a line at a time through huh's
 // accessible mode, which is also how the tests answer.
 type prompter struct {
@@ -146,7 +146,7 @@ func (p *prompter) run(ctx context.Context, questions []question) error {
 	}
 
 	// huh waits for a line with no way to stop it, so the wait goes on
-	// beside a canceled context, and ends with bale.
+	// beside a canceled context, and ends with brrito.
 	done := make(chan error, 1)
 
 	go func() {

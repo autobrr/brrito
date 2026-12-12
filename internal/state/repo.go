@@ -9,8 +9,8 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -41,7 +41,7 @@ type files interface {
 	Lock(name string) (func() error, error)
 }
 
-// Repo reads and writes instance state below one directory, /var/lib/bale on
+// Repo reads and writes instance state below one directory, /var/lib/brrito on
 // a real machine.
 type Repo struct {
 	files files
@@ -78,7 +78,7 @@ func (r *Repo) SecretsPath(key Key) string {
 }
 
 // Lock takes the one lock that keeps two applies from running at the same
-// time. It does not wait: while another bale holds the lock it fails at once.
+// time. It does not wait: while another brrito holds the lock it fails at once.
 func (r *Repo) Lock() (func() error, error) {
 	if err := r.files.MkdirAll(r.dir, dirMode); err != nil {
 		return nil, errors.Wrap(err, "could not create state directory")
@@ -108,7 +108,7 @@ func (r *Repo) FindByKey(key Key) (*Instance, error) {
 		return nil, errors.Wrap(err, "could not read state of instance: %s", key)
 	}
 
-	// The schema number is read on its own first. A newer bale may give the
+	// The schema number is read on its own first. A newer brrito may give the
 	// other fields another shape, and decoding them would then report its
 	// file as broken instead of as newer.
 	var header struct {
@@ -123,7 +123,7 @@ func (r *Repo) FindByKey(key Key) (*Instance, error) {
 	}
 
 	if header.Schema > SchemaVersion {
-		return nil, errors.New("could not read state of instance %s: schema %d is newer than this bale, which reads up to %d", key, header.Schema, SchemaVersion)
+		return nil, errors.New("could not read state of instance %s: schema %d is newer than this brrito, which reads up to %d", key, header.Schema, SchemaVersion)
 	}
 
 	var instance Instance
@@ -195,7 +195,7 @@ func (r *Repo) Delete(key Key) error {
 		return errors.Wrap(err, "could not delete state of instance: %s", key)
 	}
 
-	// A bale that was killed in the middle of a write left a temporary file
+	// A brrito that was killed in the middle of a write left a temporary file
 	// here, and nothing would remove it after this.
 	if err := r.files.RemoveAll(dir); err != nil {
 		return errors.Wrap(err, "could not delete directory of instance: %s", key)

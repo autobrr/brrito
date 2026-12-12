@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // highestSystemID is the first id useradd tries for a system user. It takes

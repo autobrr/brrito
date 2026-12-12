@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,16 +21,16 @@ import (
 const (
 	tlsDomain    = "box.example.com"
 	tlsAuthority = "https://acme.example.com/directory"
-	tlsChallenge = "/var/lib/bale/acme-challenge"
-	tlsAccounts  = "/var/lib/bale/acme"
+	tlsChallenge = "/var/lib/brrito/acme-challenge"
+	tlsAccounts  = "/var/lib/brrito/acme"
 	tlsDir       = certificatesDir + "/" + tlsDomain
 	tlsChain     = tlsDir + "/fullchain.pem"
 	tlsKey       = tlsDir + "/privkey.pem"
-	tlsServer    = "/etc/nginx/conf.d/bale-tls.conf"
-	tlsRedirects = "/etc/nginx/bale/redirect"
+	tlsServer    = "/etc/nginx/conf.d/brrito-tls.conf"
+	tlsRedirects = "/etc/nginx/brrito/redirect"
 	tlsRedirect  = tlsRedirects + "/https.conf"
-	tlsTimer     = "/etc/systemd/system/bale-renew.timer"
-	tlsService   = "/etc/systemd/system/bale-renew.service"
+	tlsTimer     = "/etc/systemd/system/brrito-renew.timer"
+	tlsService   = "/etc/systemd/system/brrito-renew.service"
 )
 
 // tlsInputs are what a proxy that can serve https has on top of its login.
@@ -79,7 +79,7 @@ func newTLSMachine(t *testing.T) (*Engine, *host.Fake, *state.Repo, *acme.Fake, 
 	e.recipes = gateCatalog(t, strings.Replace(gateRecipe, "[secrets.password]", tlsInputs+"\n[secrets.password]", 1))
 
 	authority := &acme.Fake{}
-	e.SetCertificates(authority, "/usr/local/bin/bale")
+	e.SetCertificates(authority, "/usr/local/bin/brrito")
 
 	machine := &tlsHost{}
 
@@ -183,10 +183,10 @@ func TestInstall_Proxy_Domain(t *testing.T) {
 		"create proxy_file " + tlsServer,
 		"create dir " + tlsRedirects,
 		"create proxy_file " + tlsRedirect,
-		"create timer bale-renew.timer",
+		"create timer brrito-renew.timer",
 	}, summary(plan)[7:])
 
-	// bale checks the authority against the machine's CA certificates, so
+	// brrito checks the authority against the machine's CA certificates, so
 	// their package is the instance's while it has a domain.
 	assert.Equal(t, []string{"none package ca-certificates", "create package nginx"}, summary(plan)[1:3])
 
@@ -201,12 +201,12 @@ func TestInstall_Proxy_Domain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fs.FileMode(0o600), info.Mode.Perm())
 
-	// The timer runs the bale that set it up.
-	assert.Contains(t, read(t, f, tlsService), "ExecStart=/usr/local/bin/bale renew\n")
+	// The timer runs the brrito that set it up.
+	assert.Contains(t, read(t, f, tlsService), "ExecStart=/usr/local/bin/brrito renew\n")
 	assert.Contains(t, read(t, f, tlsTimer), "Persistent=true\n")
-	assert.Equal(t, host.UnitActive, f.Unit("bale-renew.timer").Active)
-	assert.True(t, f.Unit("bale-renew.timer").Enabled)
-	assert.Zero(t, f.Unit("bale-renew.service").Starts)
+	assert.Equal(t, host.UnitActive, f.Unit("brrito-renew.timer").Active)
+	assert.True(t, f.Unit("brrito-renew.timer").Enabled)
+	assert.Zero(t, f.Unit("brrito-renew.service").Starts)
 
 	instance, err := repo.FindByKey(gateKey)
 	require.NoError(t, err)
@@ -276,14 +276,14 @@ func TestInstall_Proxy_Domain_AuthorityFails(t *testing.T) {
 
 	mustInstall(t, e, gateRequest)
 
-	before := picture(t, f, "/etc/nginx", "/var/lib/bale/certificates", "/etc/systemd/system")
+	before := picture(t, f, "/etc/nginx", "/var/lib/brrito/certificates", "/etc/systemd/system")
 
 	authority.Err = errors.New("the authority could not reach box.example.com")
 
 	_, err := e.Install(t.Context(), domainRequest(nil))
 	require.ErrorContains(t, err, "could not get a certificate for box.example.com: the authority could not reach box.example.com")
 
-	assert.Equal(t, before, picture(t, f, "/etc/nginx", "/var/lib/bale/certificates", "/etc/systemd/system"))
+	assert.Equal(t, before, picture(t, f, "/etc/nginx", "/var/lib/brrito/certificates", "/etc/systemd/system"))
 	assert.Equal(t, host.UnitActive, f.Unit(gateUnit).Active)
 
 	instance, err := repo.FindByKey(gateKey)
@@ -332,12 +332,12 @@ func TestInstall_Proxy_DomainRemoved(t *testing.T) {
 
 	// Port 80 stops sending its requests on before 443 goes.
 	assert.Equal(t, []string{
-		"delete timer bale-renew.timer",
+		"delete timer brrito-renew.timer",
 		"delete proxy_file " + tlsRedirect,
 		"keep dir " + tlsRedirects,
 		"delete proxy_file " + tlsServer,
 		"keep certificate " + tlsDomain,
-		// Without a domain bale asks no authority, and needs no
+		// Without a domain brrito asks no authority, and needs no
 		// certificates to check one against.
 		"keep package ca-certificates",
 	}, changes(plan))
@@ -357,7 +357,7 @@ func TestInstall_Proxy_DomainRemoved(t *testing.T) {
 	assert.Equal(t, []string{
 		"create proxy_file " + tlsServer,
 		"create proxy_file " + tlsRedirect,
-		"create timer bale-renew.timer",
+		"create timer brrito-renew.timer",
 	}, changes(plan))
 	assert.Len(t, authority.Asked, 1)
 	assert.Contains(t, recordedOf(t, repo, gateKey), "certificate "+tlsDomain)
@@ -387,7 +387,7 @@ func TestRemove_Proxy_Certificate(t *testing.T) {
 		mustInstall(t, e, gateRequest)
 		require.NoError(t, e.Remove(t.Context(), gateKey, true))
 
-		missing(t, f, certificatesDir, tlsAccounts, tlsChallenge, "/etc/nginx/bale")
+		missing(t, f, certificatesDir, tlsAccounts, tlsChallenge, "/etc/nginx/brrito")
 	})
 
 	t.Run("purged", func(t *testing.T) {
@@ -495,7 +495,7 @@ func TestInstall_Proxy_Domain_Resumed(t *testing.T) {
 	assert.NotEmpty(t, read(t, f, tlsChain))
 }
 
-// registering is an authority that has bale make an account with it before
+// registering is an authority that has brrito make an account with it before
 // it gives, or refuses, a certificate, as a real one does.
 type registering struct {
 	*acme.Fake
@@ -517,7 +517,7 @@ func (r *registering) Obtain(ctx context.Context, account, server, email, domain
 // account the authority has on its books by then is kept for the next try.
 func TestInstall_Proxy_Domain_FirstInstallFails(t *testing.T) {
 	e, f, repo, authority := newTLSEngine(t)
-	e.SetCertificates(&registering{Fake: authority, files: f}, "/usr/local/bin/bale")
+	e.SetCertificates(&registering{Fake: authority, files: f}, "/usr/local/bin/brrito")
 
 	authority.Err = errors.New("the authority could not reach box.example.com")
 
@@ -603,7 +603,7 @@ func TestRepair_Proxy_CertificateGone(t *testing.T) {
 	assert.Empty(t, changes(plan))
 }
 
-// A certificate from one authority is no answer once bale is told to ask
+// A certificate from one authority is no answer once brrito is told to ask
 // another, as after a try against an authority's staging.
 func TestInstall_Proxy_Domain_AuthorityChanged(t *testing.T) {
 	e, f, _, authority := newTLSEngine(t)
@@ -638,11 +638,11 @@ func TestRenew_CutOff(t *testing.T) {
 	assert.Len(t, authority.Asked, 1)
 }
 
-// The path of bale goes into the unit as one word, whatever is in it.
+// The path of brrito goes into the unit as one word, whatever is in it.
 func TestInstall_Proxy_Domain_RenewService(t *testing.T) {
 	e, f, _, authority := newTLSEngine(t)
-	e.SetCertificates(authority, "/opt/my tools/100%/bale")
+	e.SetCertificates(authority, "/opt/my tools/100%/brrito")
 
 	mustInstall(t, e, domainRequest(nil))
-	assert.Contains(t, read(t, f, tlsService), `ExecStart=/opt/my\stools/100%%/bale renew`+"\n")
+	assert.Contains(t, read(t, f, tlsService), `ExecStart=/opt/my\stools/100%%/brrito renew`+"\n")
 }

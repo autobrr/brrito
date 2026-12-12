@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

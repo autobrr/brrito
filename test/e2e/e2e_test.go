@@ -1,14 +1,14 @@
 //go:build e2e
 
-// Package e2e runs bale on real machines. Each test launches a throwaway Incus
+// Package e2e runs brrito on real machines. Each test launches a throwaway Incus
 // instance, pushes the binary under test into it and drives it there.
 //
 // `make e2e` fills in the environment the suite reads:
 //
-//	BALE_E2E_BINARY  path to the bale binary under test, required
-//	BALE_E2E_IMAGE   Incus image to launch, images:debian/13 when unset
-//	BALE_E2E_VM      1 launches a virtual machine in place of a system container
-//	BALE_E2E_KEEP    1 keeps the instance of a failed test for inspection
+//	BRRITO_E2E_BINARY  path to the brrito binary under test, required
+//	BRRITO_E2E_IMAGE   Incus image to launch, images:debian/13 when unset
+//	BRRITO_E2E_VM      1 launches a virtual machine in place of a system container
+//	BRRITO_E2E_KEEP    1 keeps the instance of a failed test for inspection
 package e2e
 
 import (
@@ -20,22 +20,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/brrito/internal/incus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	envBinary = "BALE_E2E_BINARY"
-	envImage  = "BALE_E2E_IMAGE"
-	envVM     = "BALE_E2E_VM"
-	envKeep   = "BALE_E2E_KEEP"
+	envBinary = "BRRITO_E2E_BINARY"
+	envImage  = "BRRITO_E2E_IMAGE"
+	envVM     = "BRRITO_E2E_VM"
+	envKeep   = "BRRITO_E2E_KEEP"
 
 	defaultImage = "images:debian/13"
 
 	// `make e2e-clean` finds leftover instances by this prefix.
-	instancePrefix = "bale-e2e-"
+	instancePrefix = "brrito-e2e-"
 
 	// Covers an image download and a VM boot on a CI runner without KVM to spare.
 	launchTimeout = 10 * time.Minute
@@ -45,7 +45,7 @@ const (
 	// Covers a package index and one small package from a slow mirror.
 	packageTimeout = 5 * time.Minute
 
-	balePath = "/usr/local/bin/bale"
+	brritoPath = "/usr/local/bin/brrito"
 
 	// caBundle holds every CA certificate the machine trusts, once the
 	// ca-certificates package is installed.
@@ -53,12 +53,12 @@ const (
 )
 
 // launch returns a booted instance with the binary under test installed as
-// bale. The instance is deleted when the test ends.
+// brrito. The instance is deleted when the test ends.
 func launch(t *testing.T) *incus.Instance {
 	t.Helper()
 
 	binary := os.Getenv(envBinary)
-	require.NotEmpty(t, binary, "%s must point at the bale binary under test", envBinary)
+	require.NotEmpty(t, binary, "%s must point at the brrito binary under test", envBinary)
 
 	ctx, cancel := context.WithTimeout(t.Context(), launchTimeout)
 	defer cancel()
@@ -85,7 +85,7 @@ func launch(t *testing.T) *incus.Instance {
 	})
 
 	require.NoError(t, instance.WaitReady(ctx))
-	require.NoError(t, instance.PushFile(ctx, binary, balePath, 0o755))
+	require.NoError(t, instance.PushFile(ctx, binary, brritoPath, 0o755))
 
 	return instance
 }

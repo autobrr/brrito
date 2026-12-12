@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
-// LockSchemaVersion is the versions.lock format this bale reads.
+// LockSchemaVersion is the versions.lock format this brrito reads.
 const LockSchemaVersion = 1
 
-// The architectures bale installs on, named as Go names them.
+// The architectures brrito installs on, named as Go names them.
 var architectures = []string{"amd64", "arm64"}
 
 var (
@@ -25,7 +25,7 @@ var (
 	rxpVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$`)
 )
 
-// Lock is a recipe's versions.lock: every version bale can install and where
+// Lock is a recipe's versions.lock: every version brrito can install and where
 // each artifact comes from. Install reads it and never asks upstream what
 // exists, which keeps an install reproducible and off rate-limited APIs.
 type Lock struct {

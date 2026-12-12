@@ -4,37 +4,37 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 )
 
-// Nginx is nginx as Debian and Ubuntu package it. bale gets its certificate
+// Nginx is nginx as Debian and Ubuntu package it. brrito gets its certificate
 // for it, and has it serve https from a server of its own.
 type Nginx struct{}
 
-// Where bale's part of nginx's config is. nginx.conf reads conf.d/*.conf
-// inside http on both distros, and the rest is bale's own directory, which
+// Where brrito's part of nginx's config is. nginx.conf reads conf.d/*.conf
+// inside http on both distros, and the rest is brrito's own directory, which
 // the package and the admin leave alone.
 const (
 	// nginxServerPath holds the server that takes every request on port 80
 	// and reads the routes.
-	nginxServerPath = "/etc/nginx/conf.d/bale.conf"
+	nginxServerPath = "/etc/nginx/conf.d/brrito.conf"
 	// nginxLoginsPath holds the login in front of the routes.
 	nginxLoginsPath = nginxDir + "/htpasswd"
 	// nginxDefaultSite is the link of the site the package turns on, which
-	// claims the same requests as bale's server.
+	// claims the same requests as brrito's server.
 	nginxDefaultSite = "/etc/nginx/sites-enabled/default"
-	// nginxParkedSite is where bale keeps that link while the site is off.
+	// nginxParkedSite is where brrito keeps that link while the site is off.
 	nginxParkedSite = nginxDir + "/default-site"
 	// nginxUser is the user nginx's workers run as, who reads the logins.
 	nginxUser = "www-data"
 
-	// nginxDir holds what is bale's alone, and nginxRoutesDir the routes.
-	nginxDir       = "/etc/nginx/bale"
+	// nginxDir holds what is brrito's alone, and nginxRoutesDir the routes.
+	nginxDir       = "/etc/nginx/brrito"
 	nginxRoutesDir = nginxDir + "/routes"
 
 	// nginxTLSServerPath holds the server that takes every request on port
 	// 443, once the machine has a certificate.
-	nginxTLSServerPath = "/etc/nginx/conf.d/bale-tls.conf"
+	nginxTLSServerPath = "/etc/nginx/conf.d/brrito-tls.conf"
 	// nginxRedirectDir holds what the server on port 80 reads ahead of its
 	// routes, and nginxRedirectPath what sends its requests on to https.
 	nginxRedirectDir  = nginxDir + "/redirect"
@@ -43,7 +43,7 @@ const (
 
 // Check has nginx read its whole config and say what is wrong with it, and
 // nothing when it is fine. The path is where Debian and Ubuntu put nginx:
-// bale may run with a PATH that leaves /usr/sbin out.
+// brrito may run with a PATH that leaves /usr/sbin out.
 func (Nginx) Check(_ string) host.Command {
 	return host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}
 }
@@ -64,14 +64,14 @@ func (Nginx) User() string {
 	return nginxUser
 }
 
-// Dirs are the directories that hold bale's part of the config, in the
+// Dirs are the directories that hold brrito's part of the config, in the
 // order they are made.
 func (Nginx) Dirs() []string {
 	return []string{nginxDir, nginxRoutesDir}
 }
 
-// DefaultSite is the link of the site the package turns on, which bale's
-// server takes the place of, and where bale keeps the link meanwhile.
+// DefaultSite is the link of the site the package turns on, which brrito's
+// server takes the place of, and where brrito keeps the link meanwhile.
 func (Nginx) DefaultSite() (link, parked string) {
 	return nginxDefaultSite, nginxParkedSite
 }
@@ -81,19 +81,19 @@ func (Nginx) RoutePath(instance string) string {
 	return nginxRoutesDir + "/" + instance + ".conf"
 }
 
-const nginxHeader = "# Written by bale, which writes it again on every apply. A change made here is lost.\n"
+const nginxHeader = "# Written by brrito, which writes it again on every apply. A change made here is lost.\n"
 
 // Server returns the server that takes every request on port 80 that no
 // other server names, and reads the routes into it. A request for no route
 // gets a 404.
 //
 // It is the same for every site: with a domain, a server of its own takes
-// port 443, once bale has the certificate it serves with.
+// port 443, once brrito has the certificate it serves with.
 func (Nginx) Server(_ Site) (File, error) {
 	return File{Path: nginxServerPath, Content: nginxHeader + `
 # An app that talks over a WebSocket asks for an upgrade, and the others get
 # a connection that closes.
-map $http_upgrade $bale_connection {
+map $http_upgrade $brrito_connection {
     default upgrade;
     ""      close;
 }
@@ -108,7 +108,7 @@ server {
     absolute_redirect off;
 
     # A certificate authority asks here for the proof that this machine
-    # answers for its name, and bale puts the answer there while it asks
+    # answers for its name, and brrito puts the answer there while it asks
     # for a certificate.
     location ^~ ` + challengePath + ` {
         alias ` + ChallengeDir + `/;
@@ -177,7 +177,7 @@ if ($uri !~ "^` + regexp.QuoteMeta(challengePath) + `") {
 }
 
 // The login in front of a route. The app never gets it.
-const nginxLogin = `    auth_basic "bale";
+const nginxLogin = `    auth_basic "brrito";
     auth_basic_user_file ` + nginxLoginsPath + `;
 
     # The login is the proxy's, and the app has no use for it.
@@ -189,11 +189,11 @@ const nginxLogin = `    auth_basic "bale";
 // reads an if with nothing but a set in it before it picks what to send.
 const nginxNoLogin = `    # A browser that holds the proxy's login sends it here too, and the app
     # has no use for it. Any other credentials are for the app.
-    set $bale_authorization $http_authorization;
+    set $brrito_authorization $http_authorization;
     if ($http_authorization ~* "^basic ") {
-        set $bale_authorization "";
+        set $brrito_authorization "";
     }
-    proxy_set_header Authorization $bale_authorization;
+    proxy_set_header Authorization $brrito_authorization;
 
 `
 
@@ -210,7 +210,7 @@ const nginxForward = `    proxy_http_version 1.1;
     proxy_set_header X-Forwarded-Proto $scheme;
 
     proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection $bale_connection;
+    proxy_set_header Connection $brrito_connection;
 
     # An app that streams events or logs sends them as they come, over a
     # connection that can stay quiet for a long time.

@@ -6,13 +6,13 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const testDir = "/var/lib/bale"
+const testDir = "/var/lib/brrito"
 
 var testKey = Key{Owner: "ze0s", Name: "autobrr"}
 
@@ -80,7 +80,7 @@ func TestRepo_Store(t *testing.T) {
 	require.NoError(t, r.Store(instance))
 	assert.Equal(t, SchemaVersion, instance.Schema)
 
-	// The file format is a contract with every later bale, so it is pinned here.
+	// The file format is a contract with every later brrito, so it is pinned here.
 	const want = `{
   "schema": 1,
   "owner": "ze0s",
@@ -109,17 +109,17 @@ func TestRepo_Store(t *testing.T) {
 }
 `
 
-	data, err := f.ReadFile("/var/lib/bale/instances/ze0s/autobrr/state.json")
+	data, err := f.ReadFile("/var/lib/brrito/instances/ze0s/autobrr/state.json")
 	require.NoError(t, err)
 	//nolint:testifylint // The exact bytes are the point: key order and indentation are pinned too.
 	assert.Equal(t, want, string(data))
 
-	info, err := f.Stat("/var/lib/bale/instances/ze0s/autobrr/state.json")
+	info, err := f.Stat("/var/lib/brrito/instances/ze0s/autobrr/state.json")
 	require.NoError(t, err)
 	assert.Equal(t, fs.FileMode(0o600), info.Mode)
 
 	// The unit runs through the instance directory as the owner.
-	for _, dir := range []string{"/var/lib/bale", "/var/lib/bale/instances", "/var/lib/bale/instances/ze0s", "/var/lib/bale/instances/ze0s/autobrr"} {
+	for _, dir := range []string{"/var/lib/brrito", "/var/lib/brrito/instances", "/var/lib/brrito/instances/ze0s", "/var/lib/brrito/instances/ze0s/autobrr"} {
 		info, err := f.Stat(dir)
 		require.NoError(t, err)
 		assert.Equal(t, fs.FileMode(0o755), info.Mode.Perm(), dir)
@@ -202,7 +202,7 @@ func TestRepo_FindByKey_Attrs(t *testing.T) {
 }
 
 func TestRepo_FindByKey_Errors(t *testing.T) {
-	const path = "/var/lib/bale/instances/ze0s/autobrr/state.json"
+	const path = "/var/lib/brrito/instances/ze0s/autobrr/state.json"
 
 	tests := []struct {
 		name    string
@@ -238,15 +238,15 @@ func TestRepo_FindByKey_Errors(t *testing.T) {
 			name:    "newer_schema",
 			key:     testKey,
 			content: `{"schema":2,"owner":"ze0s","name":"autobrr"}`,
-			wantErr: "schema 2 is newer than this bale, which reads up to 1",
+			wantErr: "schema 2 is newer than this brrito, which reads up to 1",
 		},
 		{
-			// A newer bale gave a field another shape. That is still a
+			// A newer brrito gave a field another shape. That is still a
 			// newer file, not a broken one.
 			name:    "newer_schema_other_shape",
 			key:     testKey,
 			content: `{"schema":2,"owner":"ze0s","name":"autobrr","inputs":{"port":7474}}`,
-			wantErr: "schema 2 is newer than this bale, which reads up to 1",
+			wantErr: "schema 2 is newer than this brrito, which reads up to 1",
 		},
 		{
 			name:    "other_instance",
@@ -261,7 +261,7 @@ func TestRepo_FindByKey_Errors(t *testing.T) {
 			r := NewRepo(f, testDir)
 
 			if tt.content != "" {
-				require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/autobrr", 0o755))
+				require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/autobrr", 0o755))
 				require.NoError(t, f.WriteFile(path, []byte(tt.content), 0o600))
 			}
 
@@ -276,14 +276,14 @@ func TestRepo_FindByKey_Errors(t *testing.T) {
 	}
 }
 
-// A field this bale does not know must not stop it from reading a file that
+// A field this brrito does not know must not stop it from reading a file that
 // claims the same schema version.
 func TestRepo_FindByKey_UnknownField(t *testing.T) {
 	f := host.NewFake()
 	r := NewRepo(f, testDir)
 
-	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/autobrr", 0o755))
-	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/autobrr/state.json", []byte(`{"schema":1,"owner":"ze0s","name":"autobrr","later":true}`), 0o600))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/autobrr", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/autobrr/state.json", []byte(`{"schema":1,"owner":"ze0s","name":"autobrr","later":true}`), 0o600))
 
 	got, err := r.FindByKey(testKey)
 	require.NoError(t, err)
@@ -297,7 +297,7 @@ func TestRepo_FindByKey_Unreadable(t *testing.T) {
 	r := NewRepo(f, testDir)
 
 	// A directory where the state file belongs fails the read.
-	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/autobrr/state.json", 0o755))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/autobrr/state.json", 0o755))
 
 	got, err := r.FindByKey(testKey)
 	assert.Nil(t, got)
@@ -316,7 +316,7 @@ func TestRepo_Delete(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 
 	// The owner's last instance takes the owner's directory with it.
-	names, err := f.ReadDir("/var/lib/bale/instances")
+	names, err := f.ReadDir("/var/lib/brrito/instances")
 	require.NoError(t, err)
 	assert.Empty(t, names)
 
@@ -331,12 +331,12 @@ func TestRepo_NoOwner(t *testing.T) {
 
 	key := Key{Name: "nginx"}
 
-	assert.Equal(t, "/var/lib/bale/instances/@machine/nginx", r.InstanceDir(key))
-	assert.Equal(t, "/var/lib/bale/secrets/@machine/nginx.json", r.SecretsPath(key))
+	assert.Equal(t, "/var/lib/brrito/instances/@machine/nginx", r.InstanceDir(key))
+	assert.Equal(t, "/var/lib/brrito/secrets/@machine/nginx.json", r.SecretsPath(key))
 
 	require.NoError(t, r.Store(&Instance{Key: key, Recipe: "nginx", Source: "package"}))
 
-	data, err := f.ReadFile("/var/lib/bale/instances/@machine/nginx/state.json")
+	data, err := f.ReadFile("/var/lib/brrito/instances/@machine/nginx/state.json")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"schema":1,"owner":"","name":"nginx","recipe":"nginx","source":"package","resources":[]}`, string(data))
 
@@ -355,7 +355,7 @@ func TestRepo_NoOwner(t *testing.T) {
 	require.NoError(t, r.Delete(key))
 
 	// The last instance with no owner takes their directory with it.
-	names, err := f.ReadDir("/var/lib/bale/instances")
+	names, err := f.ReadDir("/var/lib/brrito/instances")
 	require.NoError(t, err)
 	assert.Empty(t, names)
 }
@@ -370,19 +370,19 @@ func TestRepo_Delete_TakesWhatIsLeft(t *testing.T) {
 	require.NoError(t, r.Store(newTestInstance()))
 	require.NoError(t, r.Store(other))
 
-	// What a bale leaves when it is killed while it writes the state file.
-	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/autobrr/.state.json.tmp-1", nil, 0o600))
+	// What a brrito leaves when it is killed while it writes the state file.
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/autobrr/.state.json.tmp-1", nil, 0o600))
 
 	require.NoError(t, r.Delete(testKey))
 
 	// The owner still has an instance, so the owner's directory stays.
-	names, err := f.ReadDir("/var/lib/bale/instances/ze0s")
+	names, err := f.ReadDir("/var/lib/brrito/instances/ze0s")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"qui"}, names)
 
 	require.NoError(t, r.Delete(other.Key))
 
-	names, err = f.ReadDir("/var/lib/bale/instances")
+	names, err = f.ReadDir("/var/lib/brrito/instances")
 	require.NoError(t, err)
 	assert.Empty(t, names)
 }
@@ -397,26 +397,26 @@ func TestRepo_Delete_Secrets(t *testing.T) {
 	other := newTestInstance()
 	other.Name = "qui"
 
-	assert.Equal(t, "/var/lib/bale/secrets/ze0s/autobrr.json", r.SecretsPath(testKey))
-	assert.Equal(t, "/var/lib/bale/secrets/ze0s/qui.json", r.SecretsPath(other.Key))
+	assert.Equal(t, "/var/lib/brrito/secrets/ze0s/autobrr.json", r.SecretsPath(testKey))
+	assert.Equal(t, "/var/lib/brrito/secrets/ze0s/qui.json", r.SecretsPath(other.Key))
 
 	require.NoError(t, r.Store(newTestInstance()))
 	require.NoError(t, r.Store(other))
-	require.NoError(t, f.MkdirAll("/var/lib/bale/secrets/ze0s", 0o755))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/secrets/ze0s", 0o755))
 	require.NoError(t, f.WriteFile(r.SecretsPath(other.Key), []byte("{}"), 0o600))
 
 	// An instance that kept its secrets leaves them, and its owner's
 	// directory with them.
 	require.NoError(t, r.Delete(other.Key))
 
-	names, err := f.ReadDir("/var/lib/bale/secrets/ze0s")
+	names, err := f.ReadDir("/var/lib/brrito/secrets/ze0s")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"qui.json"}, names)
 
 	require.NoError(t, f.Remove(r.SecretsPath(other.Key)))
 	require.NoError(t, r.Delete(testKey))
 
-	names, err = f.ReadDir("/var/lib/bale/secrets")
+	names, err = f.ReadDir("/var/lib/brrito/secrets")
 	require.NoError(t, err)
 	assert.Empty(t, names)
 }
@@ -429,22 +429,22 @@ func TestRepo_Delete_Faults(t *testing.T) {
 	}{
 		{
 			name:    "state_file",
-			path:    "/var/lib/bale/instances/ze0s/autobrr/state.json",
+			path:    "/var/lib/brrito/instances/ze0s/autobrr/state.json",
 			wantErr: "could not delete state of instance: ze0s/autobrr",
 		},
 		{
 			name:    "instance_directory",
-			path:    "/var/lib/bale/instances/ze0s/autobrr",
+			path:    "/var/lib/brrito/instances/ze0s/autobrr",
 			wantErr: "could not delete directory of instance: ze0s/autobrr",
 		},
 		{
 			name:    "owner_directory",
-			path:    "/var/lib/bale/instances/ze0s",
+			path:    "/var/lib/brrito/instances/ze0s",
 			wantErr: "could not delete directory of owner: ze0s",
 		},
 		{
 			name:    "secrets_directory",
-			path:    "/var/lib/bale/secrets/ze0s",
+			path:    "/var/lib/brrito/secrets/ze0s",
 			wantErr: "could not delete secrets directory of owner: ze0s",
 		},
 	}
@@ -487,11 +487,11 @@ func TestRepo_List(t *testing.T) {
 	// None of these is an instance: a directory without a state file, a file
 	// where an owner or an instance would be, and a directory that holds a
 	// state file under a name no key has.
-	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/half-removed", 0o755))
-	require.NoError(t, f.WriteFile("/var/lib/bale/instances/README", nil, 0o600))
-	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/notes", nil, 0o600))
-	require.NoError(t, f.MkdirAll("/var/lib/bale/instances/ze0s/autobrr.bak", 0o755))
-	require.NoError(t, f.WriteFile("/var/lib/bale/instances/ze0s/autobrr.bak/state.json", []byte(`{"schema":1,"owner":"ze0s","name":"autobrr"}`), 0o600))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/half-removed", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/README", nil, 0o600))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/notes", nil, 0o600))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/autobrr.bak", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/autobrr.bak/state.json", []byte(`{"schema":1,"owner":"ze0s","name":"autobrr"}`), 0o600))
 
 	keys, err = r.List()
 	require.NoError(t, err)
@@ -510,7 +510,7 @@ func TestRepo_List(t *testing.T) {
 // that is not there.
 func TestRepo_List_Faults(t *testing.T) {
 	const (
-		instances = "/var/lib/bale/instances"
+		instances = "/var/lib/brrito/instances"
 		owner     = instances + "/ze0s"
 		statePath = owner + "/autobrr/state.json"
 	)

@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/autobrr/bale/internal/cli"
+	"github.com/autobrr/brrito/internal/cli"
 )
 
 func main() {

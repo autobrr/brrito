@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -67,7 +67,7 @@ func (e *refusedError) Error() string {
 }
 
 // isRefused reports whether an error is the proxy refusing its config, and
-// not bale failing to ask it.
+// not brrito failing to ask it.
 func isRefused(err error) bool {
 	_, ok := errors.AsType[*refusedError](err)
 
@@ -81,7 +81,7 @@ func isRefused(err error) bool {
 // A machine can have the unit and no proxy: `apt remove nginx` leaves the
 // unit, which is nginx-common's, until an autoremove. Nothing reads the
 // config then, and there is nothing to test. A resource from state whose
-// proxy this bale does not know has no command, and nothing to test with.
+// proxy this brrito does not know has no command, and nothing to test with.
 func checkConfig(ctx context.Context, server proxyServer, check ProxyCheck, what string) error {
 	if check.Command.Name == "" {
 		return nil
@@ -109,9 +109,9 @@ func checkConfig(ctx context.Context, server proxyServer, check ProxyCheck, what
 // A machine whose proxy is gone has nothing that reads the config, and a
 // unit that does not run reads it when it starts.
 //
-// A proxy this bale does not know has no command to test its config with,
+// A proxy this brrito does not know has no command to test its config with,
 // so the reload is the first to read it. One that fails is then the config
-// refused, by the unit, which is the one name bale has for that proxy.
+// refused, by the unit, which is the one name brrito has for that proxy.
 func settle(ctx context.Context, server proxyServer, check ProxyCheck, unit, what string) error {
 	state, err := server.UnitState(ctx, unit)
 	if err != nil {
@@ -146,10 +146,10 @@ func settle(ctx context.Context, server proxyServer, check ProxyCheck, unit, wha
 	return nil
 }
 
-// ProxyFile is a file of a proxy's config that bale writes whole: the
-// server that holds the routes, a route, or the logins. What bale writes is
+// ProxyFile is a file of a proxy's config that brrito writes whole: the
+// server that holds the routes, a route, or the logins. What brrito writes is
 // tested by the proxy before the proxy is told to read it, and taken back
-// when the proxy refuses it, so bale never leaves a config that does not
+// when the proxy refuses it, so brrito never leaves a config that does not
 // load.
 type ProxyFile struct {
 	// Unit is the unit the proxy runs as.
@@ -259,7 +259,7 @@ func (p *ProxyFile) Apply(ctx context.Context) error {
 	return nil
 }
 
-// Stays is always false: the file is bale's, written whole on every apply.
+// Stays is always false: the file is brrito's, written whole on every apply.
 func (p *ProxyFile) Stays(_ bool) bool {
 	return false
 }
@@ -267,7 +267,7 @@ func (p *ProxyFile) Stays(_ bool) bool {
 // Delete removes the file and has the proxy drop what it said.
 //
 // A config the proxy refuses without the file was broken before, by a file
-// that is not bale's: taking one of bale's away breaks nothing. The file
+// that is not brrito's: taking one of brrito's away breaks nothing. The file
 // goes all the same, or the instance could never be removed, and the proxy
 // serves what it has in memory until its config loads again.
 func (p *ProxyFile) Delete(ctx context.Context, purge bool) error {
@@ -301,19 +301,19 @@ func (p *ProxyFile) Restore(ctx context.Context, snapshot jsontext.Value) error 
 	return settle(ctx, p.server, p.check, p.Unit, "the "+p.File.Path+" from before")
 }
 
-// DisabledSite is a site the package of nginx turns on that bale turns off:
+// DisabledSite is a site the package of nginx turns on that brrito turns off:
 // the link in sites-enabled. The package's default site claims every request
-// no other server takes, as bale's own server does, and nginx takes one such
+// no other server takes, as brrito's own server does, and nginx takes one such
 // server.
 //
-// bale moves the link out of sites-enabled and keeps it, and a remove moves
-// it back. The link itself is the record of where it pointed, so a bale that
+// brrito moves the link out of sites-enabled and keeps it, and a remove moves
+// it back. The link itself is the record of where it pointed, so a brrito that
 // is killed halfway loses nothing.
 type DisabledSite struct {
 	Path string `json:"-"`
 	// Unit is the unit nginx runs as.
 	Unit string `json:"unit"`
-	// Parked is where bale keeps the link while the site is off.
+	// Parked is where brrito keeps the link while the site is off.
 	Parked string `json:"parked"`
 
 	// check has nginx read its whole config, as ProxyFile's does.
@@ -368,7 +368,7 @@ func (d *DisabledSite) Attrs() (jsontext.Value, error) {
 }
 
 // on reports whether the site's link is in sites-enabled. A file in its
-// place is the admin's own site, which bale does not move.
+// place is the admin's own site, which brrito does not move.
 func (d *DisabledSite) on() (bool, error) {
 	info, err := d.files.Lstat(d.Path)
 	if err != nil {
@@ -380,7 +380,7 @@ func (d *DisabledSite) on() (bool, error) {
 	}
 
 	if !info.IsSymlink() {
-		return false, errors.New("could not turn off site %s: it is no link, as the package makes it, so it is yours. Move it out of the way, since bale's server takes its place", d.Path)
+		return false, errors.New("could not turn off site %s: it is no link, as the package makes it, so it is yours. Move it out of the way, since brrito's server takes its place", d.Path)
 	}
 
 	return true, nil
@@ -443,7 +443,7 @@ func (d *DisabledSite) Apply(ctx context.Context) error {
 	return nil
 }
 
-// park moves the link to where bale keeps it, over one it kept before, and
+// park moves the link to where brrito keeps it, over one it kept before, and
 // has nginx drop the site.
 func (d *DisabledSite) park(ctx context.Context) error {
 	if err := d.files.Rename(d.Path, d.Parked); err != nil {
@@ -458,8 +458,8 @@ func (d *DisabledSite) Stays(_ bool) bool {
 	return false
 }
 
-// Delete puts back the link bale moved away, so that nginx serves what it
-// did before bale. A site that was off before bale stays off, and so does
+// Delete puts back the link brrito moved away, so that nginx serves what it
+// did before brrito. A site that was off before brrito stays off, and so does
 // one whose place something else has taken since.
 //
 // nginx may refuse its config with the site back on, as when the site's own
@@ -483,7 +483,7 @@ func (d *DisabledSite) Delete(ctx context.Context, _ bool) error {
 	}
 
 	// With its place taken, or sites-enabled gone with the rest of nginx,
-	// there is nowhere to put the link, and nothing bale kept it for.
+	// there is nowhere to put the link, and nothing brrito kept it for.
 	if taken || !room {
 		return d.drop(d.Parked)
 	}
@@ -521,7 +521,7 @@ func (d *DisabledSite) unpark(ctx context.Context) error {
 	return settle(ctx, d.server, d.check, d.Unit, d.Path)
 }
 
-// drop removes a link bale has no more use for.
+// drop removes a link brrito has no more use for.
 func (d *DisabledSite) drop(name string) error {
 	if err := d.files.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Wrap(err, "could not remove link of site: %s", name)

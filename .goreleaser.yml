@@ -5,19 +5,19 @@ before:
     - go mod tidy
 
 builds:
-  - id: bale
-    main: ./cmd/bale
-    binary: bale
+  - id: brrito
+    main: ./cmd/brrito
+    binary: brrito
     env:
       - CGO_ENABLED=0
     flags:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/autobrr/bale/internal/buildinfo.Version={{ .Version }}
-      - -X github.com/autobrr/bale/internal/buildinfo.Commit={{ .Commit }}
-      - -X github.com/autobrr/bale/internal/buildinfo.Date={{ .Date }}
-    # bale manages Debian and Ubuntu hosts, so Linux is the only target.
+      - -X github.com/autobrr/brrito/internal/buildinfo.Version={{ .Version }}
+      - -X github.com/autobrr/brrito/internal/buildinfo.Commit={{ .Commit }}
+      - -X github.com/autobrr/brrito/internal/buildinfo.Date={{ .Date }}
+    # brrito manages Debian and Ubuntu hosts, so Linux is the only target.
     goos:
       - linux
     goarch:
@@ -25,8 +25,8 @@ builds:
       - arm64
 
 archives:
-  - id: bale-archive
-    ids: [bale]
+  - id: brrito-archive
+    ids: [brrito]
     name_template: >-
       {{ .ProjectName }}_
       {{- .Version }}_
@@ -56,4 +56,4 @@ changelog:
 
 release:
   footer: |
-    **Full Changelog**: https://github.com/autobrr/bale/compare/{{ .PreviousTag }}...{{ .Tag }}
+    **Full Changelog**: https://github.com/autobrr/brrito/compare/{{ .PreviousTag }}...{{ .Tag }}

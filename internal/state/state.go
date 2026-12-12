@@ -1,4 +1,4 @@
-// Package state keeps what bale knows about each instance on disk: the
+// Package state keeps what brrito knows about each instance on disk: the
 // choices it was installed with and every resource the engine created for it.
 package state
 
@@ -6,11 +6,11 @@ import (
 	"encoding/json/jsontext"
 	"regexp"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
-// SchemaVersion is the state file format this bale writes. A file with a
-// higher one came from a newer bale and is refused, not guessed at.
+// SchemaVersion is the state file format this brrito writes. A file with a
+// higher one came from a newer brrito and is refused, not guessed at.
 const SchemaVersion = 1
 
 // ErrNotFound reports an instance with no recorded state.

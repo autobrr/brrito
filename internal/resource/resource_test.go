@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,7 +41,7 @@ var (
 )
 
 // newHost returns a machine with the owner's home on it, as a real one has
-// before bale installs anything for them.
+// before brrito installs anything for them.
 func newHost(t *testing.T) *host.Fake {
 	t.Helper()
 

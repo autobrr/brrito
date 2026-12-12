@@ -4,8 +4,8 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // NewPackagedUnit is the unit a package ships, by its full name, such as
@@ -74,7 +74,7 @@ func (u *Unit) applyPackaged(ctx context.Context) error {
 	return nil
 }
 
-// deletePackaged stops the unit and takes it out of the boot. bale never
+// deletePackaged stops the unit and takes it out of the boot. brrito never
 // removes a package, so without this the app would run on after its remove.
 // A unit whose package is gone went with it.
 func (u *Unit) deletePackaged(ctx context.Context) error {
@@ -113,7 +113,7 @@ func (u *Unit) quiet(ctx context.Context, state host.UnitState, msg string) erro
 // not, running or not.
 //
 // A unit that was not there, since its package was not installed, cannot go
-// away again, as bale never removes a package. It is left stopped and out of
+// away again, as brrito never removes a package. It is left stopped and out of
 // the boot, which is as close to gone as the package's own remove makes it
 // short of deleting its files.
 func (u *Unit) restorePackaged(ctx context.Context, snapshot unitSnapshot) error {
@@ -123,7 +123,7 @@ func (u *Unit) restorePackaged(ctx context.Context, snapshot unitSnapshot) error
 	}
 
 	if !state.Exists {
-		// Its package went away since the snapshot, and bale installs none
+		// Its package went away since the snapshot, and brrito installs none
 		// to put back a unit.
 		if snapshot.Enabled || snapshot.Active {
 			return errors.New("could not restore unit %s: systemd knows no such unit, so its package was removed", u.Name)

@@ -3,8 +3,8 @@ package cli
 import (
 	"fmt"
 
-	"github.com/autobrr/bale/internal/buildinfo"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/buildinfo"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -13,7 +13,7 @@ func CommandVersion() *cobra.Command {
 	var command = &cobra.Command{
 		Use:     "version",
 		Short:   "Print version info",
-		Example: "  bale version\n  bale version --output=json",
+		Example: "  brrito version\n  brrito version --output=json",
 		Args:    cobra.NoArgs,
 	}
 

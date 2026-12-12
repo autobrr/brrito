@@ -4,15 +4,15 @@ import (
 	"context"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testUnit     = "bale-autobrr.service"
+	testUnit     = "brrito-autobrr.service"
 	testUnitPath = "/etc/systemd/system/" + testUnit
 
 	testUnitV1 = "[Service]\nExecStart=/current/bin/autobrr --config=/home/ze0s/.config/autobrr\n"
@@ -156,7 +156,7 @@ func TestUnit_Apply_Drift(t *testing.T) {
 	}
 }
 
-// A bale that is killed between the write and the reload leaves the right
+// A brrito that is killed between the write and the reload leaves the right
 // file on disk, and a systemd that holds what the file said before.
 func TestUnit_Apply_KilledBeforeReload(t *testing.T) {
 	tests := []struct {
@@ -257,7 +257,7 @@ func TestUnit_Stop(t *testing.T) {
 
 	// Stopping what does not run is fine, and so is a unit that never was.
 	require.NoError(t, u.Stop(t.Context()))
-	require.NoError(t, NewUnit(f, f, "bale-other.service", []byte(testUnitV1)).Stop(t.Context()))
+	require.NoError(t, NewUnit(f, f, "brrito-other.service", []byte(testUnitV1)).Stop(t.Context()))
 }
 
 func TestUnit_Delete(t *testing.T) {
@@ -470,7 +470,7 @@ func TestUnit_State(t *testing.T) {
 
 	attrs, err := u.Attrs()
 	require.NoError(t, err)
-	// State files hold this, so the shape is a contract with every later bale.
+	// State files hold this, so the shape is a contract with every later brrito.
 	assert.JSONEq(t, `{"sha256":"`+u.SHA256+`"}`, string(attrs))
 
 	loaded, err := LoadUnit(f, f, u.ID(), attrs)

@@ -6,31 +6,31 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
 
-const usage = `bale
+const usage = `brrito
 
 Seedbox app installer for Debian and Ubuntu.
 
 Exit status:
   0  done
-  1  failed: on the machine, or bale could not finish
-  2  refused the input: a command, a flag, an argument, bale.toml, or a value
-     the recipe or the machine does not take, such as a port in use. bale
+  1  failed: on the machine, or brrito could not finish
+  2  refused the input: a command, a flag, an argument, brrito.toml, or a value
+     the recipe or the machine does not take, such as a port in use. brrito
      changes nothing for what it refuses.
 `
 
-// Exit statuses. A script that runs bale apply can tell a file or a flag it
+// Exit statuses. A script that runs brrito apply can tell a file or a flag it
 // has to fix from a failure on the machine, which a retry may get past.
 const (
 	exitFailed  = 1
 	exitInvalid = 2
 )
 
-// Execute runs bale and returns its exit status.
+// Execute runs brrito and returns its exit status.
 func Execute() int {
 	ctx, stop := notifyContext()
 	defer stop()
@@ -57,7 +57,7 @@ func execute(ctx context.Context, root *cobra.Command) error {
 	return err
 }
 
-// exitCode is 2 when all bale refused was its input, and 1 for any failure.
+// exitCode is 2 when all brrito refused was its input, and 1 for any failure.
 func exitCode(err error) int {
 	switch {
 	case err == nil:
@@ -71,10 +71,10 @@ func exitCode(err error) int {
 
 func newRootCommand(a *app) *cobra.Command {
 	var command = &cobra.Command{
-		Use:   "bale",
-		Short: "bale",
+		Use:   "brrito",
+		Short: "brrito",
 		Long:  usage,
-		// A failed run is not a usage mistake, and bale runs unattended where the
+		// A failed run is not a usage mistake, and brrito runs unattended where the
 		// usage text would bury the error.
 		SilenceUsage: true,
 	}
@@ -93,7 +93,7 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandSecret(a))
 	command.AddCommand(CommandVersion())
 
-	// Wrong flags are bad input, as a broken bale.toml is. execute marks
+	// Wrong flags are bad input, as a broken brrito.toml is. execute marks
 	// wrong arguments.
 	command.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return errors.MarkInvalid(err)
@@ -118,16 +118,16 @@ func markArgs(c *cobra.Command) {
 // notifyContext returns the context every command runs under. The first
 // interrupt, terminate or hangup cancels it, and an apply that is canceled
 // puts back what it changed, as a failed one does. A hangup is what a closed
-// SSH session sends, and by default it would end bale in the middle of an
+// SSH session sends, and by default it would end brrito in the middle of an
 // apply.
 //
 // After the first signal every signal acts as it does by default again, so
-// a second Ctrl-C ends bale at once, undo or not. The journal lets the next
+// a second Ctrl-C ends brrito at once, undo or not. The journal lets the next
 // apply of the instance pick up from there.
 //
 // SIGPIPE is caught and dropped. A write to stdout after its reader went
-// away, as with bale piped into head, then fails that one write, where by
-// default it would end bale too.
+// away, as with brrito piped into head, then fails that one write, where by
+// default it would end brrito too.
 func notifyContext() (context.Context, context.CancelFunc) {
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 

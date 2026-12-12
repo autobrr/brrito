@@ -4,8 +4,8 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -27,7 +27,7 @@ type files interface {
 	Lock(name string) (func() error, error)
 }
 
-// Repo reads and writes the file at one path, /etc/bale/bale.toml on a real
+// Repo reads and writes the file at one path, /etc/brrito/brrito.toml on a real
 // machine.
 type Repo struct {
 	files files
@@ -70,7 +70,7 @@ func (r *Repo) Lock() (func() error, error) {
 // Read returns the file. An error matches fs.ErrNotExist when there is none
 // yet.
 //
-// bale applies the file as root, so it takes one that root alone can change.
+// brrito applies the file as root, so it takes one that root alone can change.
 // It writes the file whole, which would put a file in place of a symlink at
 // the first change and leave the link's target behind.
 func (r *Repo) Read() (*File, error) {
@@ -81,15 +81,15 @@ func (r *Repo) Read() (*File, error) {
 
 	switch {
 	case info.IsSymlink():
-		return nil, errors.Invalid("%s is a symlink, and bale writes the file itself: put the file there", r.path)
+		return nil, errors.Invalid("%s is a symlink, and brrito writes the file itself: put the file there", r.path)
 	case info.UID != 0 || info.Mode.Perm()&0o022 != 0:
-		return nil, errors.Invalid("%s can be changed by others than root, and bale applies it as root: make it root's, mode 600", r.path)
+		return nil, errors.Invalid("%s can be changed by others than root, and brrito applies it as root: make it root's, mode 600", r.path)
 	}
 
 	return r.ReadFrom(r.path)
 }
 
-// ReadFrom reads a file at another path, such as the one bale apply
+// ReadFrom reads a file at another path, such as the one brrito apply
 // --config names.
 func (r *Repo) ReadFrom(path string) (*File, error) {
 	info, err := r.files.Stat(path)

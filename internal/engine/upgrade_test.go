@@ -13,12 +13,12 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -158,19 +158,19 @@ func TestPlan_Constraint(t *testing.T) {
 			name:    "upgrade_never_down_to_exact",
 			running: "5.1.2",
 			req:     Request{Upgrade: true, Version: "5.0.3"},
-			wantErr: "instance ze0s/lines runs 5.1.2, and its version 5.0.3 allows 5.0.3 at most: an upgrade moves no app to an older version, which bale install --version does",
+			wantErr: "instance ze0s/lines runs 5.1.2, and its version 5.0.3 allows 5.0.3 at most: an upgrade moves no app to an older version, which brrito install --version does",
 		},
 		{
 			name:    "upgrade_never_down_to_major_line",
 			running: "5.1.2",
 			req:     Request{Upgrade: true, Version: "4"},
-			wantErr: "instance ze0s/lines runs 5.1.2, and its version 4 allows 4.9.0 at most: an upgrade moves no app to an older version, which bale install --version does",
+			wantErr: "instance ze0s/lines runs 5.1.2, and its version 4 allows 4.9.0 at most: an upgrade moves no app to an older version, which brrito install --version does",
 		},
 		{
 			name:    "upgrade_never_down_to_minor_line",
 			running: "5.1.2",
 			req:     Request{Upgrade: true, Version: "5.0"},
-			wantErr: "instance ze0s/lines runs 5.1.2, and its version 5.0 allows 5.0.3 at most: an upgrade moves no app to an older version, which bale install --version does",
+			wantErr: "instance ze0s/lines runs 5.1.2, and its version 5.0 allows 5.0.3 at most: an upgrade moves no app to an older version, which brrito install --version does",
 		},
 		// A version that is more than numbers goes by its place in the lock.
 		{name: "upgrade_from_a_name", running: "5.0.3-rc1", req: Request{Upgrade: true, Version: "5.0"}, want: "5.0.3", wantHeld: "5.1.2"},
@@ -233,7 +233,7 @@ func TestPlan_Upgrade_NeverDown(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, version := range []string{"5.2.0", "6.0.0-beta"} {
-		// A newer bale installed it, and this one does not list it.
+		// A newer brrito installed it, and this one does not list it.
 		instance.Version = version
 		require.NoError(t, repo.Store(instance))
 
@@ -245,13 +245,13 @@ func TestPlan_Upgrade_NeverDown(t *testing.T) {
 	}
 }
 
-// A later bale has another lock, and the instance runs a version it no
+// A later brrito has another lock, and the instance runs a version it no
 // longer lists.
 func TestPlan_Upgrade_LockMoved(t *testing.T) {
 	tests := []struct {
 		name string
 		// first is the lock the instance was installed from, on its newest
-		// version, and later the lock of the bale that upgrades it.
+		// version, and later the lock of the brrito that upgrades it.
 		first    []string
 		later    []string
 		req      Request
@@ -405,7 +405,7 @@ func TestPlan_Upgrade_Custom(t *testing.T) {
 	require.EqualError(t, err, "the build at https://example.com/own/lines cannot be named latest, which stands for the newest version the recipe pins")
 	assert.True(t, errors.IsInvalid(err))
 
-	// A build that got the name from a bale to which it meant nothing keeps
+	// A build that got the name from a brrito to which it meant nothing keeps
 	// it, or no apply of its entry would pass.
 	instance, err := repo.FindByKey(state.Key{Owner: "ze0s", Name: "lines"})
 	require.NoError(t, err)
@@ -628,7 +628,7 @@ func TestUpgrade_RolledBack_RestoresData(t *testing.T) {
 	require.ErrorContains(t, err, "did not become healthy")
 
 	// The database is the old one, with its mode and owner, the journal the
-	// new version left next to it is gone, and so are the copy and bale's
+	// new version left next to it is gone, and so are the copy and brrito's
 	// journal.
 	assert.Equal(t, before, picture(t, f, testHome, testUnitDir, testStateDir))
 	assert.Equal(t, "file 0640 1000:1000 schema 1", before[demoDB])
@@ -711,7 +711,7 @@ func TestUpgrade_DataNotCopied(t *testing.T) {
 	}
 }
 
-// dyingLink is a machine on which bale dies right after it moved a link.
+// dyingLink is a machine on which brrito dies right after it moved a link.
 type dyingLink struct {
 	*host.Fake
 
@@ -826,7 +826,7 @@ func TestUpgrade_Killed(t *testing.T) {
 	})
 }
 
-// dyingSymlink is a machine on which bale dies as it makes a link under a
+// dyingSymlink is a machine on which brrito dies as it makes a link under a
 // directory.
 type dyingSymlink struct {
 	*host.Fake
@@ -995,7 +995,7 @@ func TestUpgrade_DataNotRestored(t *testing.T) {
 	e.healthTimeout = 20 * time.Millisecond
 
 	// The second of the two files has no room, after the first was staged.
-	failing := &failingHost{Fake: f, fail: true, path: demoWAL + ".bale-restore"}
+	failing := &failingHost{Fake: f, fail: true, path: demoWAL + ".brrito-restore"}
 	require.NoError(t, f.WriteFile(demoWAL, []byte("old pages"), 0o600))
 	require.NoError(t, f.Chown(demoWAL, 1000, 1000))
 
@@ -1020,7 +1020,7 @@ func TestUpgrade_DataNotRestored(t *testing.T) {
 		assert.Equal(t, want, string(data), name)
 	}
 
-	_, err = f.Stat(demoDB + ".bale-restore")
+	_, err = f.Stat(demoDB + ".brrito-restore")
 	require.ErrorIs(t, err, syscall.ENOENT)
 
 	// With room again, a repair that fails ends on the version before.
@@ -1069,7 +1069,7 @@ func TestUpgrade_DataNotRestored_NextStart(t *testing.T) {
 
 		e.healthTimeout = 20 * time.Millisecond
 
-		failing := &failingHost{Fake: f, fail: true, path: demoDB + ".bale-restore"}
+		failing := &failingHost{Fake: f, fail: true, path: demoDB + ".brrito-restore"}
 		e.host = failing
 
 		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Upgrade: true})

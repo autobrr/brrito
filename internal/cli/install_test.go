@@ -6,19 +6,19 @@ import (
 	"os"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const wantSteps = `create artifact /var/lib/bale/instances/ze0s/demo/current
+const wantSteps = `create artifact /var/lib/brrito/instances/ze0s/demo/current
 create dir /home/ze0s/.config/demo
 create file /home/ze0s/.config/demo/config.toml
 create file /home/ze0s/.config/demo/managed.conf
-create unit bale-demo.service
+create unit brrito-demo.service
 `
 
 func TestInstall(t *testing.T) {
@@ -65,11 +65,11 @@ func TestInstall_JSON(t *testing.T) {
 		"changes": true,
 		"steps": [
 			{"action": "none", "kind": "package", "id": "ca-certificates"},
-			{"action": "create", "kind": "artifact", "id": "/var/lib/bale/instances/ze0s/second/current"},
+			{"action": "create", "kind": "artifact", "id": "/var/lib/brrito/instances/ze0s/second/current"},
 			{"action": "create", "kind": "dir", "id": "/home/ze0s/.config/second"},
 			{"action": "create", "kind": "file", "id": "/home/ze0s/.config/second/config.toml"},
 			{"action": "create", "kind": "file", "id": "/home/ze0s/.config/second/managed.conf"},
-			{"action": "create", "kind": "unit", "id": "bale-second.service"}
+			{"action": "create", "kind": "unit", "id": "brrito-second.service"}
 		]
 	}`, mustRun(t, a, "install", "demo", "--owner=ze0s", "--name=second", "--dry-run", "--output=json"))
 
@@ -79,7 +79,7 @@ func TestInstall_JSON(t *testing.T) {
 	assert.Equal(t, []string{
 		`{"type":"step","owner":"ze0s","name":"demo","action":"update","kind":"file","id":"/home/ze0s/.config/demo/managed.conf"}`,
 		`{"type":"step_done","owner":"ze0s","name":"demo","action":"update","kind":"file","id":"/home/ze0s/.config/demo/managed.conf"}`,
-		`{"type":"restart","owner":"ze0s","name":"demo","kind":"unit","id":"bale-demo.service"}`,
+		`{"type":"restart","owner":"ze0s","name":"demo","kind":"unit","id":"brrito-demo.service"}`,
 		`{"type":"health_wait","owner":"ze0s","name":"demo","url":"http://127.0.0.1:8080/healthz"}`,
 		`{"type":"healthy","owner":"ze0s","name":"demo","url":"http://127.0.0.1:8080/healthz"}`,
 	}, lines(mustRun(t, a, "install", "demo", "--owner=ze0s", "--set", "port=8080", "-o", "json")))
@@ -94,7 +94,7 @@ func TestInstall_Owner(t *testing.T) {
 		wantErr  string
 	}{
 		{
-			// bale never guesses who an app belongs to.
+			// brrito never guesses who an app belongs to.
 			name:    "none",
 			args:    []string{"install", "demo", "--dry-run"},
 			wantErr: "no owner: name the user the app runs as with --owner",
@@ -187,7 +187,7 @@ func TestInstall_Fails(t *testing.T) {
 		"type": "rollback",
 		"owner": "ze0s",
 		"name": "demo",
-		"error": "could not apply instance: ze0s/demo: could not apply unit: bale-demo.service: could not start unit: bale-demo.service: unit failed to start"
+		"error": "could not apply instance: ze0s/demo: could not apply unit: brrito-demo.service: could not start unit: brrito-demo.service: unit failed to start"
 	}`, events[len(events)-1])
 }
 
@@ -249,7 +249,7 @@ func TestCommands_NoEngine(t *testing.T) {
 	// says so.
 	a := &app{
 		engine: func() (engineService, error) {
-			return nil, errors.New("bale has to run as root")
+			return nil, errors.New("brrito has to run as root")
 		},
 	}
 
@@ -265,7 +265,7 @@ func TestCommands_NoEngine(t *testing.T) {
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			out, err := run(t, a, args...)
-			require.EqualError(t, err, "bale has to run as root")
+			require.EqualError(t, err, "brrito has to run as root")
 			assert.Empty(t, out)
 		})
 	}
@@ -274,7 +274,7 @@ func TestCommands_NoEngine(t *testing.T) {
 	assert.Contains(t, mustRun(t, a, "version"), "Version:")
 }
 
-// bale refuses to build its engine for anyone but root, before it reads or
+// brrito refuses to build its engine for anyone but root, before it reads or
 // writes anything.
 func TestNewEngine_NotRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
@@ -282,7 +282,7 @@ func TestNewEngine_NotRoot(t *testing.T) {
 	}
 
 	e, err := newEngine()
-	require.EqualError(t, err, "bale manages system services and has to run as root, so run it with sudo")
+	require.EqualError(t, err, "brrito manages system services and has to run as root, so run it with sudo")
 	assert.Nil(t, e)
 }
 
@@ -334,7 +334,7 @@ func TestInstall_Custom(t *testing.T) {
 Recipe:   demo
 Version:  2.0.0-own
 Build:    custom, from /root/demo.tar.gz
-Unit:     bale-demo.service, active, enabled
+Unit:     brrito-demo.service, active, enabled
 Health:   healthy at http://127.0.0.1:7474/healthz
 Inputs:
   port = 7474
@@ -347,5 +347,5 @@ Inputs:
 	assert.Contains(t, mustRun(t, a, "install", "demo", "--owner=ze0s", "--dry-run", "-o", "json"), `"url":"/root/demo.tar.gz"`)
 
 	_, err := run(t, a, "install", "demo", "--owner=ze0s", "--url=/root/demo.tar.gz")
-	require.EqualError(t, err, "the build at /root/demo.tar.gz needs its sha256, which bale checks the download against")
+	require.EqualError(t, err, "the build at /root/demo.tar.gz needs its sha256, which brrito checks the download against")
 }

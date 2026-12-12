@@ -13,7 +13,7 @@ import (
 func TestVersion(t *testing.T) {
 	instance := launch(t)
 
-	res, err := instance.Exec(t.Context(), "bale", "version", "--output=json")
+	res, err := instance.Exec(t.Context(), "brrito", "version", "--output=json")
 	require.NoError(t, err)
 
 	var got struct {
@@ -22,8 +22,8 @@ func TestVersion(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(res.Stdout), &got))
 	assert.NotEmpty(t, got.Version)
 
-	// A flag bale refuses is bad input, which exits 2.
-	res, err = instance.Exec(t.Context(), "bale", "version", "--output=yaml")
+	// A flag brrito refuses is bad input, which exits 2.
+	res, err = instance.Exec(t.Context(), "brrito", "version", "--output=yaml")
 	assert.Error(t, err)
 	assert.Equal(t, 2, res.ExitCode)
 }

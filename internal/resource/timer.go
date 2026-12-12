@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindTimer = "timer"
@@ -15,14 +15,14 @@ const KindTimer = "timer"
 // timerStampDir is where systemd keeps when each persistent timer last ran.
 const timerStampDir = "/var/lib/systemd/timers"
 
-// Timer is something bale has systemd run on a schedule: a timer unit that
+// Timer is something brrito has systemd run on a schedule: a timer unit that
 // is enabled and running, and the service it starts, which runs when the
 // timer says and at no other time.
 //
 // It is one resource and not two, so that an instance still has one unit of
 // its own, the one its app runs as.
 type Timer struct {
-	// Name is the timer's full name, such as bale-renew.timer. Its service
+	// Name is the timer's full name, such as brrito-renew.timer. Its service
 	// has the same name with .service.
 	Name string `json:"-"`
 	// Service is the unit file of the service, and Unit the timer.

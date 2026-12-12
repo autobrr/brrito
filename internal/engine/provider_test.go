@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/proxy"
-	"github.com/autobrr/bale/internal/recipe"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
+	"github.com/autobrr/brrito/internal/recipe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,13 +30,13 @@ func TestProvider(t *testing.T) {
 	_, err = provider(app)
 	require.EqualError(t, err, "recipe app is no proxy")
 
-	// A recipe that parses names a kind bale knows, so this takes one made
+	// A recipe that parses names a kind brrito knows, so this takes one made
 	// by hand.
 	odd := *gate
 	odd.Proxy = &recipe.Proxy{Type: "traefik"}
 
 	_, err = provider(&odd)
-	require.EqualError(t, err, "recipe gate is a proxy of type 'traefik', which this bale does not know")
+	require.EqualError(t, err, "recipe gate is a proxy of type 'traefik', which this brrito does not know")
 }
 
 // State records a file of the proxy's with the unit the proxy runs as, and
@@ -47,11 +47,11 @@ func TestProxyCheck(t *testing.T) {
 	assert.Equal(t, "/usr/sbin/nginx -t -q", e.proxyCheck(gateUnit).Command.String())
 
 	// The unit of an app that is no proxy, and one no recipe names.
-	assert.Empty(t, e.proxyCheck("bale-app.service").Command.Name)
+	assert.Empty(t, e.proxyCheck("brrito-app.service").Command.Name)
 	assert.Empty(t, e.proxyCheck("apache2.service").Command.Name)
 }
 
-// A proxy runs as the unit its package ships, or as the one bale writes for
+// A proxy runs as the unit its package ships, or as the one brrito writes for
 // it, and a route is recorded with that unit either way.
 func TestServing(t *testing.T) {
 	e, _, _ := newGateEngine(t, true)
@@ -65,15 +65,15 @@ func TestServing(t *testing.T) {
 	assert.Equal(t, "/usr/sbin/nginx -t -q", packaged.check.Command.String())
 	assert.Equal(t, "nginx: [emerg] broken", packaged.check.Refusal("nginx: [emerg] broken\n"))
 
-	// A recipe that names no unit has bale write one.
+	// A recipe that names no unit has brrito write one.
 	written := *gate
 	written.Service = &recipe.Service{}
 
 	own, err := e.serving(&written)
 	require.NoError(t, err)
-	assert.Equal(t, "bale-gate.service", own.unit)
+	assert.Equal(t, "brrito-gate.service", own.unit)
 
-	// nginx's package turns on a site of its own, and bale gets its
+	// nginx's package turns on a site of its own, and brrito gets its
 	// certificate. Neither is asked of every kind of proxy.
 	_, ok := packaged.proxyProvider.(sited)
 	assert.True(t, ok)
@@ -132,7 +132,7 @@ func TestRemove_Proxy_TestsEachChange(t *testing.T) {
 }
 
 // The config is tested before the authority is asked. One that nginx
-// refuses would keep it from reading the certificate, so bale asks for
+// refuses would keep it from reading the certificate, so brrito asks for
 // none.
 func TestInstall_Proxy_Domain_ConfigRefused(t *testing.T) {
 	e, f, _, authority := newTLSEngine(t)
@@ -148,7 +148,7 @@ func TestInstall_Proxy_Domain_ConfigRefused(t *testing.T) {
 	})
 
 	_, err := e.Install(t.Context(), domainRequest(nil))
-	require.ErrorContains(t, err, "nginx refuses its config with what is there now, so bale asks for no certificate")
+	require.ErrorContains(t, err, "nginx refuses its config with what is there now, so brrito asks for no certificate")
 	assert.Empty(t, authority.Asked)
 	missing(t, f, tlsDir, tlsServer)
 }

@@ -16,11 +16,11 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
 )
 
 // machine is the host as the engine uses it. The engine hands it to every
@@ -109,8 +109,8 @@ type Engine struct {
 	recipes recipeFinder
 	state   stateRepo
 	store   artifactStore
-	// arch picks the artifact. bale runs on the machine it installs on, so
-	// it is the architecture bale itself was built for.
+	// arch picks the artifact. brrito runs on the machine it installs on, so
+	// it is the architecture brrito itself was built for.
 	arch string
 	// healthTimeout is how long an app gets to answer after its unit started
 	// when its recipe names no timeout, and healthInterval the time between
@@ -119,10 +119,10 @@ type Engine struct {
 	healthInterval time.Duration
 	listener       func(Event)
 	// issuer asks a certificate authority for a proxy's certificate, and
-	// bale is the path of the program the renewal timer runs. A proxy with
+	// brrito is the path of the program the renewal timer runs. A proxy with
 	// a domain needs both.
 	issuer certificateIssuer
-	bale   string
+	brrito string
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {

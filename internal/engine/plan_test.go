@@ -9,13 +9,13 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/recipes"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,12 +71,12 @@ func TestPlan_NewInstance(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"none package ca-certificates",
-		"create artifact /var/lib/bale/instances/ze0s/demo/current",
+		"create artifact /var/lib/brrito/instances/ze0s/demo/current",
 		"create dir /home/ze0s/.config/demo",
 		"create dir /home/ze0s/.config/demo/logs",
 		"create file /home/ze0s/.config/demo/config.toml",
 		"create file /home/ze0s/.config/demo/managed.conf",
-		"create unit bale-demo.service",
+		"create unit brrito-demo.service",
 	}, summary(plan))
 
 	assert.Equal(t, "http://127.0.0.1:7474/healthz", plan.Health)
@@ -125,7 +125,7 @@ func TestPlan_UnitText(t *testing.T) {
 	// The description holds a percent sign, which systemd would read as the
 	// start of a specifier if it were not doubled. The environment goes in
 	// name order, each variable quoted as one value.
-	assert.Equal(t, `# Written by bale. A change made here is undone by the next apply.
+	assert.Equal(t, `# Written by brrito. A change made here is undone by the next apply.
 [Unit]
 Description=A demo app, 100%% made up (demo)
 After=network-online.target
@@ -136,7 +136,7 @@ Type=exec
 User=ze0s
 Environment="DEMO_BANNER=say \"hi\" to C:\\demo, 100%% of the time"
 Environment="DEMO_HOST=127.0.0.1"
-ExecStart=/var/lib/bale/instances/ze0s/demo/current/bin/demo --config=/home/ze0s/.config/demo --port=7474
+ExecStart=/var/lib/brrito/instances/ze0s/demo/current/bin/demo --config=/home/ze0s/.config/demo --port=7474
 Restart=always
 RestartSec=5
 
@@ -145,7 +145,7 @@ WantedBy=multi-user.target
 `, text)
 }
 
-// An input is text from whoever runs bale, and it lands in a file systemd
+// An input is text from whoever runs brrito, and it lands in a file systemd
 // reads as root. Nothing in it may end its value or start a setting.
 func TestPlan_UnitText_InputStaysOneValue(t *testing.T) {
 	e, _, _ := newEngine(t)
@@ -172,7 +172,7 @@ func TestPlan_UnitText_InputStaysOneValue(t *testing.T) {
 Environment="DEMO_HOST=0.0.0.0\" EVIL=1 ExecStartPre=/bin/evil %%h \\"
 ExecStart=`)
 
-	// State from before bale refused line breaks could still hold one, and
+	// State from before brrito refused line breaks could still hold one, and
 	// the unit keeps it to one line.
 	i.values[recipe.VarInput("host")] = "0.0.0.0\nExecStartPre=/bin/evil"
 
@@ -192,7 +192,7 @@ func TestPlan_UnitText_NoEnvironment(t *testing.T) {
 
 	text, err := i.unitText()
 	require.NoError(t, err)
-	assert.Contains(t, text, "\nUser=ze0s\nExecStart=/var/lib/bale/")
+	assert.Contains(t, text, "\nUser=ze0s\nExecStart=/var/lib/brrito/")
 	assert.NotContains(t, text, "Environment")
 }
 
@@ -210,12 +210,12 @@ func TestPlan_SecondInstance(t *testing.T) {
 	// got ports of its own without being told any.
 	assert.Equal(t, []string{
 		"none package ca-certificates",
-		"create artifact /var/lib/bale/instances/ze0s/demo-racing/current",
+		"create artifact /var/lib/brrito/instances/ze0s/demo-racing/current",
 		"create dir /home/ze0s/.config/demo-racing",
 		"create dir /home/ze0s/.config/demo-racing/logs",
 		"create file /home/ze0s/.config/demo-racing/config.toml",
 		"create file /home/ze0s/.config/demo-racing/managed.conf",
-		"create unit bale-demo-racing.service",
+		"create unit brrito-demo-racing.service",
 	}, summary(plan))
 	assert.Equal(t, map[string]string{"host": "127.0.0.1", "port": "7475", "peer_port": "10001"}, plan.Instance.Inputs)
 	assert.Equal(t, "http://127.0.0.1:7475/healthz", plan.Health)
@@ -326,12 +326,12 @@ func TestPlan_Recorded(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"none package ca-certificates",
-		"create artifact /var/lib/bale/instances/ze0s/demo/current",
+		"create artifact /var/lib/brrito/instances/ze0s/demo/current",
 		"create dir /home/ze0s/.config/demo",
 		"create dir /home/ze0s/.config/demo/logs",
 		"create file /home/ze0s/.config/demo/config.toml",
 		"create file /home/ze0s/.config/demo/managed.conf",
-		"create unit bale-demo.service",
+		"create unit brrito-demo.service",
 		// What is no longer asked for goes last, the newest first.
 		"delete file /home/ze0s/.config/demo/older.conf",
 		"delete file /home/ze0s/.config/demo/old.conf",
@@ -400,7 +400,7 @@ func TestPlan_Errors(t *testing.T) {
 			wantErr: "input 'token' has no default and needs a value",
 		},
 		{
-			// bale writes as root, so an input must not pick the place.
+			// brrito writes as root, so an input must not pick the place.
 			name:    "path_out_of_config_dir",
 			request: Request{Recipe: "required", Owner: "ze0s", Set: map[string]string{"token": "../../../../etc/cron.d"}},
 			wantErr: "leads out of the config directory: /etc/cron.d/config.toml",
@@ -428,7 +428,7 @@ func TestPlan_Errors(t *testing.T) {
 				require.NoError(t, repo.Store(recorded))
 			},
 			request: demoRequest,
-			wantErr: "state holds a resource of kind 'route', which this bale does not know",
+			wantErr: "state holds a resource of kind 'route', which this brrito does not know",
 		},
 		{
 			name: "file_where_the_config_dir_goes",
@@ -440,7 +440,7 @@ func TestPlan_Errors(t *testing.T) {
 			wantErr: "could not plan instance: ze0s/demo: could not use /home/ze0s/.config/demo as a directory: a file is in the way",
 		},
 		{
-			// bale works as root, so it would write into the directory it
+			// brrito works as root, so it would write into the directory it
 			// runs in.
 			name: "owner_without_home",
 			prepare: func(t *testing.T, e *Engine, f *host.Fake, repo *state.Repo) {
@@ -531,15 +531,15 @@ func runningUnlisted() *state.Instance {
 	recorded.Version = "0.9.0"
 	recorded.Resources = []state.Resource{{
 		Kind: "artifact",
-		ID:   "/var/lib/bale/instances/ze0s/demo/current",
+		ID:   "/var/lib/brrito/instances/ze0s/demo/current",
 		Attrs: jsontext.Value(`{"app":"demo","version":"0.9.0","url":"https://example.com/demo_0.9.0.tar.gz",` +
-			`"sha256":"` + testSHA256 + `","bins":["demo","democtl"],"dir":"/opt/bale/store/demo/0.9.0"}`),
+			`"sha256":"` + testSHA256 + `","bins":["demo","democtl"],"dir":"/opt/brrito/store/demo/0.9.0"}`),
 	}}
 
 	return recorded
 }
 
-// A later bale may no longer list the version an instance runs. The
+// A later brrito may no longer list the version an instance runs. The
 // instance can still be changed, repaired and checked on it, from what state
 // keeps of where it came from.
 func TestPlan_VersionLeftTheLock(t *testing.T) {
@@ -755,7 +755,7 @@ func TestPlan_UnitText_ExecValues(t *testing.T) {
 	require.NoError(t, err)
 
 	// The program's path keeps its $, which systemd does not expand there.
-	assert.Contains(t, text, "\nExecStart=/var/lib/bale/instances/odd$/demo/current/bin/demo"+
+	assert.Contains(t, text, "\nExecStart=/var/lib/brrito/instances/odd$/demo/current/bin/demo"+
 		` --config=/home/odd\sdir/$$HOME\s100%%\s\"q\"\s\'a\'\x3bb\\c\x09/.config/demo --port=7474`+"\n")
 }
 
@@ -772,10 +772,10 @@ func TestPlan_UnitText_ExecTemplate(t *testing.T) {
 
 	text, err := i.unitText()
 	require.NoError(t, err)
-	assert.Contains(t, text, "\nExecStart=/var/lib/bale/instances/odd$/demo/current/bin/demo --log-format=100%%s 7474\n")
+	assert.Contains(t, text, "\nExecStart=/var/lib/brrito/instances/odd$/demo/current/bin/demo --log-format=100%%s 7474\n")
 }
 
-// TestPlan_ShippedRecipes plans a first install of every recipe bale ships,
+// TestPlan_ShippedRecipes plans a first install of every recipe brrito ships,
 // so a recipe the planner cannot handle fails here and not on a user's box.
 func TestPlan_ShippedRecipes(t *testing.T) {
 	shipped, err := catalog.NewCatalog(recipes.FS)

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -32,7 +32,7 @@ type journalFiles interface {
 // were before the apply touched them. An apply that fails walks it backwards
 // to put all of it back.
 //
-// It is on disk before the step it describes runs. A bale that is killed
+// It is on disk before the step it describes runs. A brrito that is killed
 // leaves it behind, and the next apply of the instance carries on with it,
 // so that even after a crash a rollback returns to the state before the
 // first attempt.
@@ -99,7 +99,7 @@ func readJournal(files journalFiles, path string, data []byte) (*journal, error)
 	}
 
 	if j.Schema != journalSchema {
-		return nil, errors.New("could not read journal %s: it has schema %d, and this bale reads %d", path, j.Schema, journalSchema)
+		return nil, errors.New("could not read journal %s: it has schema %d, and this brrito reads %d", path, j.Schema, journalSchema)
 	}
 
 	return j, nil

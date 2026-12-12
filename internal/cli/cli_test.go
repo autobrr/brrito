@@ -17,13 +17,13 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -31,9 +31,9 @@ import (
 const (
 	testHome    = "/home/ze0s"
 	testConfig  = testHome + "/.config/demo"
-	testUnit    = "bale-demo.service"
+	testUnit    = "brrito-demo.service"
 	testUnitDir = "/etc/systemd/system"
-	testLink    = "/var/lib/bale/instances/ze0s/demo/current"
+	testLink    = "/var/lib/brrito/instances/ze0s/demo/current"
 	testHealth  = "http://127.0.0.1:7474/healthz"
 	testWebUnit = "nginx.service"
 )
@@ -188,7 +188,7 @@ description = "The proxy in front of the apps"
 [inputs.user]
 type        = "string"
 description = "User of the login in front of the apps"
-default     = "bale"
+default     = "brrito"
 ask         = true
 
 [secrets.password]
@@ -236,7 +236,7 @@ default = "true"
 [secrets.password]`,
 ).Replace(testGateRecipe)
 
-// testCaddyRecipe is the other kind of proxy: one bale downloads, which
+// testCaddyRecipe is the other kind of proxy: one brrito downloads, which
 // runs as a user of its own and gets its own certificate. It takes what
 // the shield takes.
 var testCaddyRecipe = strings.NewReplacer(
@@ -342,13 +342,13 @@ func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
 
 		switch {
 		case strings.Contains(url, ":7475/"):
-			unit = "bale-second.service"
+			unit = "brrito-second.service"
 		case strings.Contains(url, ":80/"):
 			unit = testWebUnit
 		case strings.Contains(url, ":7490/"):
-			unit = "bale-site.service"
+			unit = "brrito-site.service"
 		case strings.Contains(url, ":7491/"):
-			unit = "bale-routed.service"
+			unit = "brrito-routed.service"
 		}
 
 		if f.Unit(unit).Active != host.UnitActive {
@@ -442,7 +442,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 	e.SetHealthInterval(time.Millisecond)
 
 	// The authority gives what it is asked for, and asks the machine nothing.
-	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/bale")
+	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/brrito")
 
 	// A test has no terminal, as a provisioning run has none.
 	return &app{
@@ -453,7 +453,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 	}, f
 }
 
-// run runs bale with the arguments and returns what it printed.
+// run runs brrito with the arguments and returns what it printed.
 func run(t *testing.T, a *app, args ...string) (string, error) {
 	t.Helper()
 

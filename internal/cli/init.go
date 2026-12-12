@@ -8,42 +8,42 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/proxy"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
 
 const initLong = `Set the machine up, or change what it has, by answering a few questions.
 
-bale init asks who the apps run as, which apps to have, which proxy to put
+brrito init asks who the apps run as, which apps to have, which proxy to put
 them behind, nginx, Caddy or none, with the user of its login, a domain and
 an email for the certificate, and which libtorrent line qBittorrent is built
-against. It shows the /etc/bale/bale.toml the answers make and what an apply
+against. It shows the /etc/brrito/brrito.toml the answers make and what an apply
 of it would change, and asks before it writes the file and applies it, as
-bale apply does.
+brrito apply does.
 
 On a machine that has apps the questions come filled in with what is there.
-bale init changes the owner's own apps, the ones that go by their recipe's
+brrito init changes the owner's own apps, the ones that go by their recipe's
 name, and the proxy. An app you uncheck is removed, and its config and data
 stay. Another proxy takes the place of the one that is there, with the
 login's user, the domain and the email that one had, and a password of its
 own. Every other entry of the file stays as it is: another owner's app, a second
-instance under a name of its own, a build from --url. What bale init does not
+instance under a name of its own, a build from --url. What brrito init does not
 ask for keeps the value the file has, or the recipe's default: the versions,
-the ports and every other input. Secrets are made as bale install makes them.
+the ports and every other input. Secrets are made as brrito install makes them.
 
-bale init does not move apps to another owner: remove them first, or edit the
+brrito init does not move apps to another owner: remove them first, or edit the
 file.
 
-bale init needs a terminal, and exits 2 without one. To set a machine up
-unattended, write the file and run bale apply --config: every answer has a key
-there. BALE_ACCESSIBLE=1 asks the questions as plain lines, one answer a line,
+brrito init needs a terminal, and exits 2 without one. To set a machine up
+unattended, write the file and run brrito apply --config: every answer has a key
+there. BRRITO_ACCESSIBLE=1 asks the questions as plain lines, one answer a line,
 which a screen reader can follow.`
 
 func CommandInit(a *app) *cobra.Command {
@@ -51,9 +51,9 @@ func CommandInit(a *app) *cobra.Command {
 		Use:   "init",
 		Short: "Set the machine up by answering a few questions",
 		Long:  initLong,
-		Example: `  bale init
-  bale init --dry-run
-  BALE_ACCESSIBLE=1 bale init`,
+		Example: `  brrito init
+  brrito init --dry-run
+  BRRITO_ACCESSIBLE=1 brrito init`,
 		Args: cobra.NoArgs,
 	}
 
@@ -74,7 +74,7 @@ func CommandInit(a *app) *cobra.Command {
 		}
 
 		if out.json {
-			return errors.Invalid("bale init asks its questions of a person and prints no JSON: write the file and run bale apply --config <file> --output json")
+			return errors.Invalid("brrito init asks its questions of a person and prints no JSON: write the file and run brrito apply --config <file> --output json")
 		}
 
 		return a.init(cmd.Context(), cmd.InOrStdin(), out, yes, dryRun)
@@ -84,10 +84,10 @@ func CommandInit(a *app) *cobra.Command {
 }
 
 // init asks its questions, shows the file they make and what an apply of it
-// would do, and on a yes applies it as bale apply does.
+// would do, and on a yes applies it as brrito apply does.
 func (a *app) init(ctx context.Context, in io.Reader, out *printer, yes, dryRun bool) error {
 	if !a.terminal(in, out.w) {
-		return errors.Invalid("bale init asks its questions on a terminal, and has none here: write the file and run bale apply --config <file>")
+		return errors.Invalid("brrito init asks its questions on a terminal, and has none here: write the file and run brrito apply --config <file>")
 	}
 
 	e, err := a.engine()
@@ -143,7 +143,7 @@ func (a *app) init(ctx context.Context, in io.Reader, out *printer, yes, dryRun 
 	return nil
 }
 
-// setup is one run of bale init: what the machine has, and what the answers
+// setup is one run of brrito init: what the machine has, and what the answers
 // make of it.
 type setup struct {
 	app    *app
@@ -151,7 +151,7 @@ type setup struct {
 	ask    *prompter
 	out    *printer
 
-	// base is bale.toml as the run found it, or as state makes it on a
+	// base is brrito.toml as the run found it, or as state makes it on a
 	// machine that has none, which made then says.
 	base *desired.File
 	made bool
@@ -171,7 +171,7 @@ type setup struct {
 }
 
 // newSetup reads what the machine has. It takes no lock: a person may take
-// as long as they like over the questions, and bale renew or a provisioning
+// as long as they like over the questions, and brrito renew or a provisioning
 // run has to get on in that time. The apply takes the lock, and refuses a
 // file that changed since.
 func (a *app) newSetup(ctx context.Context, e engineService, ask *prompter, out *printer) (*setup, error) {
@@ -223,7 +223,7 @@ func (s *setup) proxyRecipe() *recipe.Recipe {
 	return nil
 }
 
-// proxies returns the proxies a person can pick: every one bale ships, but
+// proxies returns the proxies a person can pick: every one brrito ships, but
 // one whose name an entry has that is not init's to change. One that comes
 // as a package goes first, and is what a new machine is offered: apt keeps
 // it patched with the rest of the machine.
@@ -293,7 +293,7 @@ func (s *setup) askOwner(ctx context.Context) error {
 
 	err := s.ask.ask(ctx, question{
 		title: "Which user should the apps run as?",
-		help:  "The user has to be there already: bale makes none.",
+		help:  "The user has to be there already: brrito makes none.",
 		text:  &s.owner,
 		check: s.checkOwner,
 	})
@@ -305,7 +305,7 @@ func (s *setup) askOwner(ctx context.Context) error {
 	// config and data left behind in the first owner's home. That is more
 	// than one answer should set off.
 	if len(owners) > 0 && !slices.Contains(owners, s.owner) {
-		return errors.Invalid("this machine has apps of %s, and bale init moves no app to another owner: remove them first with bale remove, or edit %s",
+		return errors.Invalid("this machine has apps of %s, and brrito init moves no app to another owner: remove them first with brrito remove, or edit %s",
 			strings.Join(owners, " and "), s.app.desired.Path())
 	}
 
@@ -328,7 +328,7 @@ func (s *setup) owners() []string {
 func (s *setup) checkOwner(name string) error {
 	user, err := s.app.machine.LookupUser(name)
 	if errors.Is(err, host.ErrUserNotFound) {
-		return errors.New("this machine has no user %s, and bale makes none: add it first, as with adduser", name)
+		return errors.New("this machine has no user %s, and brrito makes none: add it first, as with adduser", name)
 	}
 
 	if err != nil {
@@ -754,13 +754,13 @@ func (s *setup) named(name string) (desired.Instance, bool) {
 
 // owns reports whether an entry is init's to change: the instance key
 // names, of that recipe, on a build the recipe pins. A build from a url
-// takes --url and --sha256 to change, which bale install has.
+// takes --url and --sha256 to change, which brrito install has.
 func (s *setup) owns(entry desired.Instance, r *recipe.Recipe) bool {
 	return entry.Recipe == r.Name && entry.Key() == s.key(r) && entry.URL == ""
 }
 
 // list puts the recipe's instance into the file, or sets values on the
-// entry it has, as bale install does with its flags.
+// entry it has, as brrito install does with its flags.
 func (s *setup) list(r *recipe.Recipe, set map[string]string) error {
 	key := s.key(r)
 
@@ -857,7 +857,7 @@ func (s *setup) confirm(ctx context.Context, removes []state.Key) (bool, error) 
 }
 
 // apply takes the lock, makes sure the file is the one the questions began
-// with, and runs the apply bale apply runs. That writes the file ahead of
+// with, and runs the apply brrito apply runs. That writes the file ahead of
 // the installs, and leaves it there when one fails.
 func (s *setup) apply(ctx context.Context) ([]*engine.Plan, error) {
 	path := s.app.desired.Path()
@@ -875,7 +875,7 @@ func (s *setup) apply(ctx context.Context) ([]*engine.Plan, error) {
 	}
 
 	if !now.Equal(s.base) {
-		return nil, errors.New("%s changed while bale init asked its questions, so nothing was applied: run bale init again", path)
+		return nil, errors.New("%s changed while brrito init asked its questions, so nothing was applied: run brrito init again", path)
 	}
 
 	// The removes follow from state as well as from the file, and an apply
@@ -888,7 +888,7 @@ func (s *setup) apply(ctx context.Context) ([]*engine.Plan, error) {
 	}
 
 	if removes := unlisted(s.engine, s.file, statuses); !slices.Equal(removes, s.removes) {
-		return nil, errors.New("the instances on this machine changed while bale init asked its questions, so nothing was applied: run bale init again")
+		return nil, errors.New("the instances on this machine changed while brrito init asked its questions, so nothing was applied: run brrito init again")
 	}
 
 	// A file the answers leave as it was is not written, and keeps its
@@ -953,7 +953,7 @@ func (s *setup) summary(ctx context.Context, plans []*engine.Plan) {
 
 // proxyURL is where the proxy answers: https under its domain, or else http
 // at the machine's address. It is empty with no proxy, and on a machine
-// whose address bale cannot tell.
+// whose address brrito cannot tell.
 func (s *setup) proxyURL(ctx context.Context, front *engine.Plan) string {
 	if front == nil {
 		return ""

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // What a directory or a file gets when its recipe names no permission.
@@ -30,7 +30,7 @@ const (
 	ActionDelete Action = "delete"
 	// ActionKeep is a delete that leaves the resource on the machine. It
 	// holds what the user made, such as a config file that started as a
-	// seed, so bale forgets it and takes nothing away.
+	// seed, so brrito forgets it and takes nothing away.
 	ActionKeep Action = "keep"
 	// ActionRun runs a hook, which runs once the app answers.
 	ActionRun Action = "run"
@@ -74,7 +74,7 @@ type Plan struct {
 	// HeldFrom is the newest version the instance could run, when its
 	// version constraint keeps it on an older one.
 	HeldFrom string
-	// Secrets names the secrets the instance keeps, which `bale secret`
+	// Secrets names the secrets the instance keeps, which `brrito secret`
 	// prints. The plan holds no value of one.
 	Secrets []string
 	// Route is the path a proxy serves the app under, such as /autobrr/. It
@@ -352,7 +352,7 @@ func (e *Engine) cutOff(key state.Key) (bool, error) {
 
 // desired builds the resources the instance needs, in the order they have to
 // exist: its secrets, the apt packages the app needs, the user it runs as
-// when bale makes one, the program, then where it keeps its data, then its
+// when brrito makes one, the program, then where it keeps its data, then its
 // config, the unit that starts it, its route, and last its hooks, which run
 // once the app answers. An app that comes as a package has that package for
 // a program, and the package's unit.
@@ -449,7 +449,7 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 const userHomePerm resource.Perm = 0o750
 
 // user builds the user an app with no owner runs as, and its home, for a
-// recipe that has bale make one. The user comes first, and goes last: on a
+// recipe that has brrito make one. The user comes first, and goes last: on a
 // purge the home goes while its owner still has a name.
 //
 // The home is the user's, whose numbers no plan of a first install knows,
@@ -473,7 +473,7 @@ func (e *Engine) user(i *instance) []managed {
 }
 
 // service builds the unit the instance runs as: the one its package ships,
-// or one bale writes. A recipe without a service has none.
+// or one brrito writes. A recipe without a service has none.
 func (e *Engine) service(i *instance) ([]managed, error) {
 	switch {
 	case i.recipe.Service == nil:
@@ -548,7 +548,7 @@ func (e *Engine) file(i *instance, file recipe.File, owner resource.Owner, paths
 
 // path renders a path from the recipe and refuses one that leaves the
 // instance's config directory. A recipe's path starts there by the schema,
-// and an input with `..` in it could still lead out. bale writes as root, so
+// and an input with `..` in it could still lead out. brrito writes as root, so
 // that would let an input pick any place on the machine.
 //
 // It also refuses a path that another one of the recipe's already rendered
@@ -718,7 +718,7 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 	case resource.KindUser:
 		r, err = resource.LoadUser(e.host, e.host, recorded.ID, recorded.Attrs)
 	default:
-		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
+		return nil, errors.New("state holds a resource of kind '%s', which this brrito does not know", recorded.Kind)
 	}
 
 	if err != nil {

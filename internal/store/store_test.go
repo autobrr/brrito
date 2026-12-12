@@ -25,16 +25,16 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/autobrr/bale/internal/buildinfo"
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/buildinfo"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testDir   = "/opt/bale/store"
-	testCache = "/var/lib/bale/cache"
+	testDir   = "/opt/brrito/store"
+	testCache = "/var/lib/brrito/cache"
 	testURL   = "https://example.com/releases/autobrr_1.92.0_linux_x86_64.tar.gz"
 
 	testDownloads = testCache + "/downloads"
@@ -262,7 +262,7 @@ func TestArtifact_ID(t *testing.T) {
 	}
 
 	// State files and `current` links hold this name, so how it is derived
-	// is a contract with every later bale and is pinned here.
+	// is a contract with every later brrito and is pinned here.
 	assert.Equal(t, "1.92.0-9108f28d39fa", a.ID())
 
 	// The same bytes taken as the program itself are another directory.
@@ -359,7 +359,7 @@ func TestStore_Add(t *testing.T) {
 	require.Len(t, client.requests, 1)
 	assert.Equal(t, http.MethodGet, client.requests[0].Method)
 	assert.Equal(t, testURL, client.requests[0].URL.String())
-	assert.Equal(t, "bale/"+buildinfo.Version, client.requests[0].Header.Get("User-Agent"))
+	assert.Equal(t, "brrito/"+buildinfo.Version, client.requests[0].Header.Get("User-Agent"))
 }
 
 func TestStore_Add_Binary(t *testing.T) {
@@ -1094,7 +1094,7 @@ func TestStore_Add_UnsafeArchive(t *testing.T) {
 			// anywhere but below the store and the cache.
 			assert.Empty(t, names(t, f, testAppDir))
 			assert.Equal(t, []string{"opt", "var"}, names(t, f, "/"))
-			assert.Equal(t, []string{"store"}, names(t, f, "/opt/bale"))
+			assert.Equal(t, []string{"store"}, names(t, f, "/opt/brrito"))
 		})
 	}
 }

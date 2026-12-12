@@ -5,15 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/desired"
+	"github.com/autobrr/brrito/internal/desired"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testRoute      = "/etc/nginx/bale/routes/routed.conf"
-	testRoutedUnit = testUnitDir + "/bale-routed.service"
+	testRoute      = "/etc/nginx/brrito/routes/routed.conf"
+	testRoutedUnit = testUnitDir + "/brrito-routed.service"
 )
 
 // The app with a route is listed ahead of the proxy that serves it.
@@ -39,7 +39,7 @@ func TestApply_Route(t *testing.T) {
 	out = mustRun(t, a, "apply")
 	assert.IsIncreasing(t, order(t, out,
 		"gate is installed\n",
-		"bale secret gate prints its password\n",
+		"brrito secret gate prints its password\n",
 		"ze0s/routed 2.0.0 is installed\n",
 		"routed is served at /routed/\n",
 	))
@@ -60,9 +60,9 @@ func TestApply_Route(t *testing.T) {
 	out = mustRun(t, a, "apply")
 	assert.IsIncreasing(t, order(t, out,
 		"ze0s/routed 2.0.0 is up to date\n",
-		"update unit bale-routed.service\n",
+		"update unit brrito-routed.service\n",
 		"delete proxy_file "+testRoute+"\n",
-		"delete proxy_file /etc/nginx/conf.d/bale.conf\n",
+		"delete proxy_file /etc/nginx/conf.d/brrito.conf\n",
 		"gate is removed\n",
 	))
 	assert.NotContains(t, out, "is served at", "the route is about to go")
@@ -84,44 +84,44 @@ func TestInstall_Route_Hint(t *testing.T) {
 
 	// No app has a route, so there is nothing to say.
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
-	assert.NotContains(t, mustRun(t, a, "install", "gate"), "bale apply")
+	assert.NotContains(t, mustRun(t, a, "install", "gate"), "brrito apply")
 	assert.Equal(t, "delete unit gate.service\n", firstLine(mustRun(t, a, "remove", "gate")))
 
 	out := mustRun(t, a, "install", "routed", "--owner=ze0s")
 	assert.NotContains(t, out, "is served at")
 
 	out = mustRun(t, a, "install", "gate")
-	assert.Contains(t, out, "bale apply routes routed through gate\n")
+	assert.Contains(t, out, "brrito apply routes routed through gate\n")
 
 	_, err := f.Lstat(testRoute)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
 	// A proxy that was there says it once.
-	assert.NotContains(t, mustRun(t, a, "install", "gate", "--set", "user=ze0s"), "bale apply")
+	assert.NotContains(t, mustRun(t, a, "install", "gate", "--set", "user=ze0s"), "brrito apply")
 
 	// A repair that gives the proxy its server says it as well.
-	assert.NotContains(t, mustRun(t, a, "repair", "gate"), "bale apply")
-	require.NoError(t, f.Remove("/etc/nginx/conf.d/bale.conf"))
-	assert.Contains(t, mustRun(t, a, "repair", "gate"), "gate is repaired\nbale apply routes routed through gate\n")
+	assert.NotContains(t, mustRun(t, a, "repair", "gate"), "brrito apply")
+	require.NoError(t, f.Remove("/etc/nginx/conf.d/brrito.conf"))
+	assert.Contains(t, mustRun(t, a, "repair", "gate"), "gate is repaired\nbrrito apply routes routed through gate\n")
 
 	assert.Contains(t, mustRun(t, a, "apply"), "routed is served at /routed/\n")
-	assert.Contains(t, readFile(t, f, testRoute), "auth_basic \"bale\";")
+	assert.Contains(t, readFile(t, f, testRoute), "auth_basic \"brrito\";")
 
 	// An app installed while the proxy is there gets its route at once.
 	assert.Contains(t, mustRun(t, a, "install", "routed", "--owner=ze0s", "--name=second"), "second is served at /second/\n")
 
 	// The remove of an app says nothing of routes.
 	mustRun(t, a, "install", "routed", "--owner=ze0s", "--name=third")
-	assert.NotContains(t, mustRun(t, a, "remove", "third"), "bale apply")
+	assert.NotContains(t, mustRun(t, a, "remove", "third"), "brrito apply")
 
 	out = mustRun(t, a, "remove", "gate")
 	assert.IsIncreasing(t, order(t, out,
 		"delete proxy_file "+testRoute+"\n",
-		"delete proxy_file /etc/nginx/bale/routes/second.conf\n",
+		"delete proxy_file /etc/nginx/brrito/routes/second.conf\n",
 		"delete unit gate.service\n",
 		"gate is removed\n",
 	))
-	assert.NotContains(t, out, "bale apply")
+	assert.NotContains(t, out, "brrito apply")
 	assert.Contains(t, readFile(t, f, testRoutedUnit), "--base=/\n")
 
 	_, err = f.Lstat(testRoute)

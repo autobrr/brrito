@@ -6,16 +6,16 @@ import (
 	"encoding/json/v2"
 	"io/fs"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindUser = "user"
 
-// madeByBale is the comment of a user that bale made. It is how a purge
+// madeByBrrito is the comment of a user that brrito made. It is how a purge
 // tells such a user from one that was on the machine before, and it holds
 // through a remove that keeps the user, which state does not.
-const madeByBale = "made by bale"
+const madeByBrrito = "made by brrito"
 
 type users interface {
 	LookupUser(name string) (host.User, error)
@@ -31,7 +31,7 @@ type userFiles interface {
 // and no shell to log in with.
 //
 // A user of that name that is on the machine already is used as it is, as
-// long as its home is the one the app keeps its data in. bale removes only a
+// long as its home is the one the app keeps its data in. brrito removes only a
 // user it made, and only on a purge: what the app wrote stays after a
 // remove, and belongs to the user by number.
 type User struct {
@@ -101,7 +101,7 @@ func (u *User) Diff(_ context.Context) (Change, error) {
 		return Change{Action: ActionCreate}, nil
 	}
 
-	// The app finds its data through the home of the user it runs as. bale
+	// The app finds its data through the home of the user it runs as. brrito
 	// moves no user's home, which may be a person's.
 	if found.Home != u.Home {
 		return Change{}, errors.New("could not use user %s: its home is %s, and the app keeps its data in %s", u.Name, found.Home, u.Home)
@@ -124,14 +124,14 @@ func (u *User) Apply(ctx context.Context) error {
 		return nil
 	}
 
-	err = u.users.CreateSystemUser(ctx, u.Name, u.Home, madeByBale)
+	err = u.users.CreateSystemUser(ctx, u.Name, u.Home, madeByBrrito)
 
 	// A user that was removed leaves its group behind when others were put
 	// into it. The new user is not put into that group: whoever is in it
 	// would read what the app keeps for the user's group alone, such as
 	// the hash of a proxy's login.
 	if errors.Is(err, host.ErrGroupExists) {
-		return errors.New("could not create user %s: the machine has a group %s and no user of that name, and bale puts the user into no group that others may be in. See who is in it with `getent group %s`, remove it with `groupdel %s`, and install again", u.Name, u.Name, u.Name, u.Name)
+		return errors.New("could not create user %s: the machine has a group %s and no user of that name, and brrito puts the user into no group that others may be in. See who is in it with `getent group %s`, remove it with `groupdel %s`, and install again", u.Name, u.Name, u.Name, u.Name)
 	}
 
 	if err != nil {
@@ -142,7 +142,7 @@ func (u *User) Apply(ctx context.Context) error {
 }
 
 // Stays reports whether Delete leaves the user, which it does unless it is
-// a purge of a user that bale made. A user it cannot look up stays too, and
+// a purge of a user that brrito made. A user it cannot look up stays too, and
 // Delete says why.
 func (u *User) Stays(purge bool) bool {
 	if !purge {
@@ -151,10 +151,10 @@ func (u *User) Stays(purge bool) bool {
 
 	found, ok, err := u.find()
 
-	return err == nil && ok && found.Comment != madeByBale
+	return err == nil && ok && found.Comment != madeByBrrito
 }
 
-// Delete removes a user that bale made, on a purge. The unit that ran as
+// Delete removes a user that brrito made, on a purge. The unit that ran as
 // the user is gone by then, so nothing runs as it.
 func (u *User) Delete(ctx context.Context, purge bool) error {
 	if !purge {
@@ -166,7 +166,7 @@ func (u *User) Delete(ctx context.Context, purge bool) error {
 		return err
 	}
 
-	if !ok || found.Comment != madeByBale {
+	if !ok || found.Comment != madeByBrrito {
 		return nil
 	}
 
@@ -219,7 +219,7 @@ func (u *User) Restore(ctx context.Context, data jsontext.Value) error {
 		return err
 	}
 
-	if !ok || found.Comment != madeByBale {
+	if !ok || found.Comment != madeByBrrito {
 		return nil
 	}
 

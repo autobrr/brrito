@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // maxLinkHops is how many symlinks one path may go through, the limit Linux

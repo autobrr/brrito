@@ -3,7 +3,7 @@ package host
 import (
 	"context"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // ErrUserExists reports a user name the host already has.
@@ -14,7 +14,7 @@ var ErrUserExists = errors.Sentinel("user exists")
 var ErrGroupExists = errors.Sentinel("group exists")
 
 // The programs that make and remove a user, where Debian and Ubuntu put
-// them: bale may run with a PATH that leaves /usr/sbin out. Both are in the
+// them: brrito may run with a PATH that leaves /usr/sbin out. Both are in the
 // passwd package, which every install has.
 const (
 	useradd = "/usr/sbin/useradd"

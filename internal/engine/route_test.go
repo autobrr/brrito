@@ -9,11 +9,11 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,11 +23,11 @@ const (
 	gateUnit    = "nginx.service"
 	gateSite    = "/etc/nginx/sites-enabled/default"
 	gateDefault = "/etc/nginx/sites-available/default"
-	gateServer  = "/etc/nginx/conf.d/bale.conf"
-	gateLogins  = "/etc/nginx/bale/htpasswd"
-	gateRoutes  = "/etc/nginx/bale/routes"
+	gateServer  = "/etc/nginx/conf.d/brrito.conf"
+	gateLogins  = "/etc/nginx/brrito/htpasswd"
+	gateRoutes  = "/etc/nginx/brrito/routes"
 	appRoute    = gateRoutes + "/app.conf"
-	appUnit     = "/etc/systemd/system/bale-app.service"
+	appUnit     = "/etc/systemd/system/brrito-app.service"
 )
 
 var (
@@ -37,7 +37,7 @@ var (
 	appRequest  = Request{Recipe: "app", Owner: "ze0s"}
 )
 
-// gateRecipe is a proxy: nginx from its package, with the login bale puts
+// gateRecipe is a proxy: nginx from its package, with the login brrito puts
 // in front of the routes.
 const gateRecipe = `
 schema      = 1
@@ -47,7 +47,7 @@ provides    = ["proxy"]
 
 [inputs.user]
 type    = "string"
-default = "bale"
+default = "brrito"
 
 [secrets.password]
 form = "bcrypt"
@@ -142,7 +142,7 @@ func gateCatalog(t *testing.T, gate string) *catalog.Catalog {
 // has none. started says whether the package's scripts start nginx.
 //
 // Its nginx refuses what the real one does: two default servers, which is
-// bale's server next to the package's site, and a file that says "broken".
+// brrito's server next to the package's site, and a file that says "broken".
 func newGateEngine(t *testing.T, started bool) (*Engine, *host.Fake, *state.Repo) {
 	t.Helper()
 
@@ -213,7 +213,7 @@ func TestInstall_Proxy(t *testing.T) {
 			want := []string{
 				"create file " + testStateDir + "/secrets/@machine/gate.json",
 				"create package nginx",
-				"create dir /etc/nginx/bale",
+				"create dir /etc/nginx/brrito",
 				"create dir " + gateRoutes,
 				"create disabled_site " + gateSite,
 				"create proxy_file " + gateLogins,
@@ -227,8 +227,8 @@ func TestInstall_Proxy(t *testing.T) {
 			_, err = f.Lstat(gateSite)
 			require.ErrorIs(t, err, fs.ErrNotExist)
 
-			assert.Contains(t, read(t, f, gateServer), "include /etc/nginx/bale/routes/*.conf;")
-			assert.Regexp(t, `^bale:\$2a\$10\$[./A-Za-z0-9]{53}\n$`, read(t, f, gateLogins))
+			assert.Contains(t, read(t, f, gateServer), "include /etc/nginx/brrito/routes/*.conf;")
+			assert.Regexp(t, `^brrito:\$2a\$10\$[./A-Za-z0-9]{53}\n$`, read(t, f, gateLogins))
 
 			// The hash is for root and for nginx's workers, and no one else.
 			info, err := f.Stat(gateLogins)
@@ -249,9 +249,9 @@ func TestInstall_Proxy(t *testing.T) {
 
 			instance, err := repo.FindByKey(gateKey)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]string{"user": "bale"}, instance.Inputs)
+			assert.Equal(t, map[string]string{"user": "brrito"}, instance.Inputs)
 
-			// The password the user logs in with is the one bale secret
+			// The password the user logs in with is the one brrito secret
 			// prints, and nginx has its hash.
 			secrets, err := e.Secrets(gateKey)
 			require.NoError(t, err)
@@ -284,7 +284,7 @@ func TestInstall_Proxy_Login(t *testing.T) {
 	plan, err := e.Install(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "update proxy_file "+gateLogins, strings.Join(changes(plan), "\n"))
-	assert.Equal(t, "ze0s:"+strings.TrimPrefix(before, "bale:"), read(t, f, gateLogins))
+	assert.Equal(t, "ze0s:"+strings.TrimPrefix(before, "brrito:"), read(t, f, gateLogins))
 	assert.Equal(t, 1, f.Unit(gateUnit).Starts)
 
 	// A name that would end the line of the file, or split it, is refused.
@@ -346,7 +346,7 @@ func TestRemove_Proxy(t *testing.T) {
 
 			require.NoError(t, e.Remove(t.Context(), gateKey, purge))
 
-			// The machine serves what it did before bale.
+			// The machine serves what it did before brrito.
 			target, err := f.Readlink(gateSite)
 			require.NoError(t, err)
 			assert.Equal(t, gateDefault, target)
@@ -367,7 +367,7 @@ func TestRemove_Proxy(t *testing.T) {
 				slices.Index(*events, "step delete proxy_file "+appRoute),
 				slices.Index(*events, "step delete proxy_file "+gateServer),
 			})
-			assert.NotContains(t, strings.Join(*events, "\n"), "bale-demo.service")
+			assert.NotContains(t, strings.Join(*events, "\n"), "brrito-demo.service")
 
 			plan, err := e.Install(t.Context(), appRequest)
 			require.NoError(t, err)
@@ -410,7 +410,7 @@ func TestRemove_Proxy_RouteStays(t *testing.T) {
 	})
 
 	err = e.Remove(t.Context(), gateKey, false)
-	require.ErrorContains(t, err, "could not remove instance: gate: bale apply puts back the route of ze0s/app: repair or remove ze0s/app2 first: could not take away the route of instance: ze0s/app2: instance ze0s/app2 did not become healthy within 500ms")
+	require.ErrorContains(t, err, "could not remove instance: gate: brrito apply puts back the route of ze0s/app: repair or remove ze0s/app2 first: could not take away the route of instance: ze0s/app2: instance ze0s/app2 did not become healthy within 500ms")
 
 	_, untouched := errors.AsType[*UntouchedError](err)
 	assert.True(t, untouched)
@@ -419,9 +419,9 @@ func TestRemove_Proxy_RouteStays(t *testing.T) {
 	assert.False(t, hook)
 
 	assert.Equal(t, route, read(t, f, gateRoutes+"/app2.conf"))
-	assert.Contains(t, read(t, f, "/etc/systemd/system/bale-app2.service"), `Environment="DEMO_BASE=/app2/"`)
+	assert.Contains(t, read(t, f, "/etc/systemd/system/brrito-app2.service"), `Environment="DEMO_BASE=/app2/"`)
 	assert.Equal(t, recorded, recordedOf(t, repo, gateKey))
-	assert.Contains(t, read(t, f, gateServer), "include /etc/nginx/bale/routes/*.conf;")
+	assert.Contains(t, read(t, f, gateServer), "include /etc/nginx/brrito/routes/*.conf;")
 
 	// The first app gave its route up before that, and an apply puts it
 	// back.
@@ -507,7 +507,7 @@ func TestRemove_Proxy_Unrouted(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			starts := f.Unit("bale-app.service").Starts
+			starts := f.Unit("brrito-app.service").Starts
 
 			require.NoError(t, e.Remove(t.Context(), gateKey, false))
 
@@ -516,13 +516,13 @@ func TestRemove_Proxy_Unrouted(t *testing.T) {
 				want++
 			}
 
-			assert.Equal(t, want, f.Unit("bale-app.service").Starts)
+			assert.Equal(t, want, f.Unit("brrito-app.service").Starts)
 		})
 	}
 }
 
-// A proxy an earlier bale installed has its package and no server of
-// bale's. It serves no route until its own apply gives it one.
+// A proxy an earlier brrito installed has its package and no server of
+// brrito's. It serves no route until its own apply gives it one.
 func TestInstall_Routed_ProxyWithoutServer(t *testing.T) {
 	e, f, repo := newGateEngine(t, true)
 
@@ -534,7 +534,7 @@ func TestInstall_Routed_ProxyWithoutServer(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, plan.StartsProxy())
 
-	// State as that bale left it: the package and its unit.
+	// State as that brrito left it: the package and its unit.
 	instance, err := repo.FindByKey(gateKey)
 	require.NoError(t, err)
 
@@ -597,7 +597,7 @@ func TestInstall_Proxy_Resumed(t *testing.T) {
 
 	plan, err = e.Install(t.Context(), appRequest)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"update unit bale-app.service", "update proxy_file " + appRoute}, changes(plan))
+	assert.Equal(t, []string{"update unit brrito-app.service", "update proxy_file " + appRoute}, changes(plan))
 	assert.Equal(t, tests+1, nginxTests(f))
 	assert.Equal(t, reloads+1, f.Unit(gateUnit).Reloads)
 
@@ -623,23 +623,23 @@ func TestInstall_Routed(t *testing.T) {
 
 	mustInstall(t, e, gateRequest)
 
-	starts := f.Unit("bale-app.service").Starts
+	starts := f.Unit("brrito-app.service").Starts
 	reloads := f.Unit(gateUnit).Reloads
 
 	// The next apply finds the proxy: the app is told where it is served,
 	// starts over once to read that, and gets its route.
 	plan, err = e.Install(t.Context(), appRequest)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"update unit bale-app.service", "create proxy_file " + appRoute}, changes(plan))
+	assert.Equal(t, []string{"update unit brrito-app.service", "create proxy_file " + appRoute}, changes(plan))
 	assert.Equal(t, "/app/", plan.Route)
 	assert.Equal(t, "http://127.0.0.1:7474/app/healthz", plan.Health)
 	assert.Contains(t, read(t, f, appUnit), `Environment="DEMO_BASE=/app/"`)
 
-	assert.Equal(t, starts+1, f.Unit("bale-app.service").Starts, "the route is no reason to start the app a second time")
+	assert.Equal(t, starts+1, f.Unit("brrito-app.service").Starts, "the route is no reason to start the app a second time")
 	assert.Equal(t, reloads+1, f.Unit(gateUnit).Reloads)
 
 	route := read(t, f, appRoute)
-	assert.Contains(t, route, "location /app/ {\n    auth_basic \"bale\";\n    auth_basic_user_file "+gateLogins+";\n")
+	assert.Contains(t, route, "location /app/ {\n    auth_basic \"brrito\";\n    auth_basic_user_file "+gateLogins+";\n")
 	assert.Contains(t, route, "proxy_pass http://127.0.0.1:7474;")
 
 	lines := recordedOf(t, repo, appKey)
@@ -672,7 +672,7 @@ func TestInstall_Routed_BasicAuth(t *testing.T) {
 	mustInstall(t, e, gateRequest)
 	mustInstall(t, e, appRequest)
 
-	unit := f.Unit("bale-app.service")
+	unit := f.Unit("brrito-app.service")
 
 	req := appRequest
 	req.Set = map[string]string{"basic_auth": "false"}
@@ -682,7 +682,7 @@ func TestInstall_Routed_BasicAuth(t *testing.T) {
 	assert.Equal(t, []string{"update proxy_file " + appRoute}, changes(plan))
 	assert.NotContains(t, read(t, f, appRoute), "auth_basic")
 	assert.NotContains(t, read(t, f, appRoute), "Authorization")
-	assert.Equal(t, unit, f.Unit("bale-app.service"), "the app reads nothing of its route")
+	assert.Equal(t, unit, f.Unit("brrito-app.service"), "the app reads nothing of its route")
 
 	instance, err := repo.FindByKey(appKey)
 	require.NoError(t, err)
@@ -701,7 +701,7 @@ func TestInstall_Routed_BasicAuth(t *testing.T) {
 	req.Set = map[string]string{"basic_auth": "true"}
 
 	mustInstall(t, e, req)
-	assert.Contains(t, read(t, f, appRoute), "auth_basic \"bale\";")
+	assert.Contains(t, read(t, f, appRoute), "auth_basic \"brrito\";")
 
 	for _, value := range []string{"", "no", "False", "0"} {
 		req.Set = map[string]string{"basic_auth": value}
@@ -715,7 +715,7 @@ func TestInstall_Routed_BasicAuth(t *testing.T) {
 	require.ErrorContains(t, err, "recipe demo has no input or variant 'basic_auth'")
 }
 
-// An app that answers at the root is asked there by bale, and gets the
+// An app that answers at the root is asked there by brrito, and gets the
 // path without its base URL from the proxy.
 func TestInstall_Routed_Strip(t *testing.T) {
 	e, f, _ := newGateEngine(t, true)
@@ -778,7 +778,7 @@ func TestInstall_Routed_SkipAuth(t *testing.T) {
 	mustInstall(t, e, appRequest)
 
 	route := read(t, f, appRoute)
-	assert.Contains(t, route, "location /app/ {\n    auth_basic \"bale\";")
+	assert.Contains(t, route, "location /app/ {\n    auth_basic \"brrito\";")
 	assert.Contains(t, route, "location = /app/api {\n    # The path is as the client wrote it")
 	assert.Contains(t, route, "location /app/api/ {\n    # The path is as the client wrote it")
 	assert.Equal(t, 1, strings.Count(route, "auth_basic_user_file"))
@@ -827,7 +827,7 @@ func TestInstall_Routed_ProxyLeaving(t *testing.T) {
 
 	plan, err := e.Install(t.Context(), req)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"update unit bale-app.service", "delete proxy_file " + appRoute}, changes(plan))
+	assert.Equal(t, []string{"update unit brrito-app.service", "delete proxy_file " + appRoute}, changes(plan))
 	assert.Empty(t, plan.Route)
 	assert.Contains(t, read(t, f, appUnit), `Environment="DEMO_BASE=/"`)
 	assert.Equal(t, reloads+1, f.Unit(gateUnit).Reloads)
@@ -866,7 +866,7 @@ func TestInstall_Routed_Refused(t *testing.T) {
 	assert.Equal(t, "7474", instance.Inputs["port"])
 }
 
-// The package's site stays off after bale took its place, and a site the
+// The package's site stays off after brrito took its place, and a site the
 // admin wrote in its place stops the install before it changes anything.
 func TestInstall_Proxy_Site(t *testing.T) {
 	e, f, _ := newGateEngine(t, true)

@@ -7,5 +7,5 @@ import (
 )
 
 func TestChallengeFile(t *testing.T) {
-	assert.Equal(t, "/var/lib/bale/acme-challenge/abc_DEF-123", ChallengeFile("abc_DEF-123"))
+	assert.Equal(t, "/var/lib/brrito/acme-challenge/abc_DEF-123", ChallengeFile("abc_DEF-123"))
 }

@@ -7,15 +7,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/proxy"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
-// What a proxy reads of bale's is root's, and nothing in it is a secret but
+// What a proxy reads of brrito's is root's, and nothing in it is a secret but
 // the logins, which root and the user the proxy runs as alone read.
 const (
 	proxyDirPerm    resource.Perm = 0o755
@@ -24,12 +24,12 @@ const (
 )
 
 // proxyProvider is a kind of proxy, as [proxy] type names it. It writes the
-// files of bale's part of the proxy's config and names where each goes, and
+// files of brrito's part of the proxy's config and names where each goes, and
 // the engine makes resources of them.
 type proxyProvider interface {
 	// Check is the command that has the proxy read its whole config. It
 	// exits with an error, and says why, for a config that would not load.
-	// bin is the directory of the programs bale downloaded for the proxy,
+	// bin is the directory of the programs brrito downloaded for the proxy,
 	// which one that comes as a package has no use for.
 	Check(bin string) host.Command
 	// Refusal picks what is wrong with the config out of what Check
@@ -37,7 +37,7 @@ type proxyProvider interface {
 	Refusal(output string) string
 	// User is the user the proxy runs as, whose group reads the logins.
 	User() string
-	// Dirs are the directories of bale's part of the config, in the order
+	// Dirs are the directories of brrito's part of the config, in the order
 	// they are made.
 	Dirs() []string
 	// Logins is the login in front of the routes: a user, and the bcrypt
@@ -55,14 +55,14 @@ type proxyProvider interface {
 }
 
 // sited is a proxy whose package turns on a site of its own, which claims
-// the requests bale's server takes.
+// the requests brrito's server takes.
 type sited interface {
-	// DefaultSite is the link of that site, and where bale keeps the link
+	// DefaultSite is the link of that site, and where brrito keeps the link
 	// while the site is off.
 	DefaultSite() (link, parked string)
 }
 
-// certified is a proxy that serves https with a certificate bale gets and
+// certified is a proxy that serves https with a certificate brrito gets and
 // renews for it. One that is not gets its own.
 type certified interface {
 	// TLSServer takes the requests on port 443 with a certificate and its
@@ -72,7 +72,7 @@ type certified interface {
 }
 
 // provider returns the kind of proxy a recipe is. A recipe that parses names
-// a kind this bale knows.
+// a kind this brrito knows.
 func provider(r *recipe.Recipe) (proxyProvider, error) {
 	if r.Proxy == nil {
 		return nil, errors.New("recipe %s is no proxy", r.Name)
@@ -84,7 +84,7 @@ func provider(r *recipe.Recipe) (proxyProvider, error) {
 	case recipe.ProxyCaddy:
 		return proxy.Caddy{}, nil
 	default:
-		return nil, errors.New("recipe %s is a proxy of type '%s', which this bale does not know", r.Name, r.Proxy.Type)
+		return nil, errors.New("recipe %s is a proxy of type '%s', which this brrito does not know", r.Name, r.Proxy.Type)
 	}
 }
 
@@ -176,7 +176,7 @@ func (e *Engine) checkOneProxy(r *recipe.Recipe, key state.Key, recorded *state.
 // secondProxyError refuses a proxy for the one at key, and says what lets
 // it in.
 func secondProxyError(key state.Key, r *recipe.Recipe) error {
-	return errors.Invalid("%s is the proxy of this machine, and a machine has one: remove %s before %s is installed, and bale apply then routes the apps through %s", key, key, r.Name, r.Name)
+	return errors.Invalid("%s is the proxy of this machine, and a machine has one: remove %s before %s is installed, and brrito apply then routes the apps through %s", key, key, r.Name, r.Name)
 }
 
 // proxyFor returns the recipe of the proxy that serves an instance's route,
@@ -216,7 +216,7 @@ func (e *Engine) proxyFor(key state.Key, req Request) (*recipe.Recipe, error) {
 }
 
 // serves reports whether the instance is a proxy that reads routes. One
-// that an earlier bale installed has its package and no server of bale's
+// that an earlier brrito installed has its package and no server of brrito's
 // until its next apply, and a route written before that is read by nothing.
 func (i installed) serves() bool {
 	p, err := provider(i.recipe)
@@ -325,7 +325,7 @@ func unrouteError(ctx context.Context, err error, key state.Key, done []string) 
 	}
 
 	if len(done) > 0 {
-		err = errors.Wrap(err, "bale apply puts back the route of %s", strings.Join(done, " and "))
+		err = errors.Wrap(err, "brrito apply puts back the route of %s", strings.Join(done, " and "))
 	}
 
 	return errors.MarkFailed(err)
@@ -507,7 +507,7 @@ func (i *instance) site() proxy.Site {
 }
 
 // proxyConfig builds what a proxy has beside its program: the directories
-// of bale's part of the config, the package's default site turned off, the
+// of brrito's part of the config, the package's default site turned off, the
 // login, and the server that reads the routes. The site goes before the
 // server, since nginx takes one default server and refuses a second. An app
 // that is no proxy has none of it.
@@ -558,7 +558,7 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 // the user the proxy runs as reads it.
 //
 // The user of a proxy that comes as a package is on the machine before the
-// package is. One that bale makes for the proxy is not there when a first
+// package is. One that brrito makes for the proxy is not there when a first
 // install is planned, so the file finds its group as it is written.
 func (e *Engine) proxyLogins(i *instance, p serving) (*resource.ProxyFile, error) {
 	logins, err := p.Logins(i.inputs[recipe.ProxyUserInput], i.secrets[recipe.ProxyPasswordSecret].Rendered())

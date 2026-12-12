@@ -3,10 +3,10 @@ package cli
 import (
 	"context"
 
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -26,10 +26,10 @@ func CommandDoctor(a *app) *cobra.Command {
 		Short: "Check installed apps and change nothing",
 		Long: `Check installed apps and change nothing.
 
-Doctor compares what bale installed with what is on the machine, and asks
+Doctor compares what brrito installed with what is on the machine, and asks
 each app whether it is up. It checks one app, or all of them when none is
 named, and fails when it finds a problem. Repair fixes what doctor reports.`,
-		Example: "  bale doctor\n  bale doctor autobrr --output=json",
+		Example: "  brrito doctor\n  brrito doctor autobrr --output=json",
 		Args:    cobra.MaximumNArgs(1),
 	}
 
@@ -60,7 +60,7 @@ named, and fails when it finds a problem. Repair fixes what doctor reports.`,
 }
 
 // examineAll checks every instance, and fails when one of them has a problem.
-// An instance that cannot be checked, such as one whose recipe this bale no
+// An instance that cannot be checked, such as one whose recipe this brrito no
 // longer has, counts as one with a problem, and the others are still checked.
 // An apply that runs stops the whole check, since it holds every instance.
 func examineAll(ctx context.Context, e engineService, out *printer, keys []state.Key) error {

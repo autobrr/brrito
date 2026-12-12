@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // Variables every recipe can use. A recipe never spells out a path: it builds

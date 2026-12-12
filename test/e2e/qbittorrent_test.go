@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/incus"
-	"github.com/autobrr/bale/recipes"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/incus"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,11 +21,11 @@ import (
 
 const (
 	qbittorrentConfig  = ownerHome + "/.config/qbittorrent"
-	qbittorrentSecrets = "/var/lib/bale/secrets/" + owner + "/qbittorrent.json"
-	racingLink         = "/var/lib/bale/instances/" + owner + "/qbittorrent-racing/current"
+	qbittorrentSecrets = "/var/lib/brrito/secrets/" + owner + "/qbittorrent.json"
+	racingLink         = "/var/lib/brrito/instances/" + owner + "/qbittorrent-racing/current"
 )
 
-// variantStatus is the part of `bale status` that says which build runs.
+// variantStatus is the part of `brrito status` that says which build runs.
 type variantStatus struct {
 	Version  string            `json:"version"`
 	Variants map[string]string `json:"variants"`
@@ -62,12 +62,12 @@ func assertBuild(t *testing.T, instance *incus.Instance, name, version, libtorre
 	t.Helper()
 
 	var got variantStatus
-	require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", name, "--output=json")), &got))
+	require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "status", name, "--output=json")), &got))
 
 	assert.Equal(t, version, got.Version, "version of %s", name)
 	assert.Equal(t, map[string]string{"libtorrent": libtorrent}, got.Variants, "variants of %s", name)
 
-	program := "/var/lib/bale/instances/" + owner + "/" + name + "/current/files/qbittorrent-nox"
+	program := "/var/lib/brrito/instances/" + owner + "/" + name + "/current/files/qbittorrent-nox"
 
 	assert.Equal(t, lockedSHA256(t, instance, version, libtorrent), strings.Fields(sh(t, instance, "sha256sum "+program))[0], "build of %s", name)
 	// Even --version makes qBittorrent write a config, a cache and a log
@@ -77,9 +77,9 @@ func assertBuild(t *testing.T, instance *incus.Instance, name, version, libtorre
 
 // saved waits for a new instance's first save of its settings, which
 // qBittorrent makes five seconds after it first starts. The save deletes the
-// config and then moves a new one in, and a bale command that checks the
+// config and then moves a new one in, and a brrito command that checks the
 // config in between finds it missing. The first save records that the legal
-// notice was accepted. A stop saves the same way, and bale waits for a stop.
+// notice was accepted. A stop saves the same way, and brrito waits for a stop.
 func saved(t *testing.T, instance *incus.Instance, name string) {
 	t.Helper()
 
@@ -117,7 +117,7 @@ func listening(t *testing.T, instance *incus.Instance) []string {
 		require.NoError(t, err, line)
 
 		// The kernel prints each 32-bit word of the address in host order,
-		// which is little endian on every arch bale runs on.
+		// which is little endian on every arch brrito runs on.
 		for word := 0; word+4 <= len(raw); word += 4 {
 			slices.Reverse(raw[word : word+4])
 		}
@@ -135,7 +135,7 @@ func listening(t *testing.T, instance *incus.Instance) []string {
 // version its API reports to the session the login got. A login that gets
 // no session returns its status line. bash speaks the HTTP, so the image
 // needs no curl. The values go into the request as they are, which the
-// letters and digits of a password from bale need no escape for.
+// letters and digits of a password from brrito need no escape for.
 func webUI(t *testing.T, instance *incus.Instance, port, user, password string) string {
 	t.Helper()
 
@@ -161,11 +161,11 @@ tr -d '\r' <&3 | sed -n '$p'
 `)
 }
 
-// password returns the web UI password bale keeps for an instance.
+// password returns the web UI password brrito keeps for an instance.
 func password(t *testing.T, instance *incus.Instance, name string) string {
 	t.Helper()
 
-	out := bale(t, instance, "secret", name, "webui_password")
+	out := brrito(t, instance, "secret", name, "webui_password")
 	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
 
 	return strings.TrimSpace(out)
@@ -183,7 +183,7 @@ func TestQbittorrent(t *testing.T) {
 
 	step(t, "install", func(t *testing.T) {
 		// The output names where the password is, and not the password.
-		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner), "bale secret qbittorrent prints its webui_password\n")
+		assert.Contains(t, brrito(t, instance, "install", "qbittorrent", "--owner", owner), "brrito secret qbittorrent prints its webui_password\n")
 		saved(t, instance, "qbittorrent")
 
 		assertUp(t, instance, "qbittorrent")
@@ -213,23 +213,23 @@ func TestQbittorrent(t *testing.T) {
 
 		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+qbittorrentConfig))
 
-		// The web UI takes the owner and the password bale made, and only
+		// The web UI takes the owner and the password brrito made, and only
 		// those. With a password set, qBittorrent prints no temporary one.
 		pw := password(t, instance, "qbittorrent")
 		assert.Equal(t, "v5.3.1", webUI(t, instance, webui, owner, pw))
 		assert.Equal(t, "HTTP/1.1 401 Unauthorized", webUI(t, instance, webui, owner, pw[1:]))
 		assert.Equal(t, "HTTP/1.1 401 Unauthorized", webUI(t, instance, webui, "admin", pw))
-		assert.NotContains(t, bale(t, instance, "logs", "qbittorrent", "--lines=1000"), "temporary password")
+		assert.NotContains(t, brrito(t, instance, "logs", "qbittorrent", "--lines=1000"), "temporary password")
 
 		// The password is root's alone, and the config holds its hash.
 		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' "+qbittorrentSecrets))
 		assert.NotContains(t, sh(t, instance, "cat "+qbittorrentConfig+"/qBittorrent/config/qBittorrent.conf"), pw)
 
-		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner), "is up to date")
+		assert.Contains(t, brrito(t, instance, "install", "qbittorrent", "--owner", owner), "is up to date")
 	})
 
 	step(t, "second_instance_on_another_line", func(t *testing.T) {
-		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
+		brrito(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
 			"--version", "5.3.0", "--set", "libtorrent=1.2")
 		saved(t, instance, "qbittorrent-racing")
 
@@ -247,16 +247,16 @@ func TestQbittorrent(t *testing.T) {
 		assert.NotEqual(t, password(t, instance, "qbittorrent"), racing)
 		assert.Equal(t, "v5.3.0", webUI(t, instance, "8081", owner, racing))
 		assert.NotEqual(t, sh(t, instance, "readlink "+racingLink),
-			sh(t, instance, "readlink /var/lib/bale/instances/"+owner+"/qbittorrent/current"))
+			sh(t, instance, "readlink /var/lib/brrito/instances/"+owner+"/qbittorrent/current"))
 
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "change_line", func(t *testing.T) {
 		before := sh(t, instance, "readlink "+racingLink)
 
 		// The instance keeps its version and moves to the other build of it.
-		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing", "--set", "libtorrent=2.1")
+		brrito(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing", "--set", "libtorrent=2.1")
 
 		assertUp(t, instance, "qbittorrent-racing")
 		assertBuild(t, instance, "qbittorrent-racing", "5.3.0", "2.1")
@@ -265,17 +265,17 @@ func TestQbittorrent(t *testing.T) {
 		// The build it left stays in the store for a move back.
 		sh(t, instance, "test -d "+before)
 
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "custom_build", func(t *testing.T) {
 		// A build of one's own, here a copy of the one the first instance
 		// runs, from a path on the machine.
 		own := "/root/qbittorrent-nox"
-		sh(t, instance, "cp /var/lib/bale/instances/"+owner+"/qbittorrent/current/files/qbittorrent-nox "+own)
+		sh(t, instance, "cp /var/lib/brrito/instances/"+owner+"/qbittorrent/current/files/qbittorrent-nox "+own)
 		sum := strings.Fields(sh(t, instance, "sha256sum "+own))[0]
 
-		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
+		brrito(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
 			"--url", own, "--sha256", sum, "--version", "5.3.1-own")
 
 		check := func() {
@@ -284,7 +284,7 @@ func TestQbittorrent(t *testing.T) {
 			assertUp(t, instance, "qbittorrent-racing")
 
 			var got variantStatus
-			require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", "qbittorrent-racing", "--output=json")), &got))
+			require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "status", "qbittorrent-racing", "--output=json")), &got))
 			assert.Equal(t, "5.3.1-own", got.Version)
 			assert.Equal(t, own, got.URL)
 			assert.Equal(t, map[string]string{"libtorrent": "2.1"}, got.Variants, "the variants stay as they were")
@@ -296,19 +296,19 @@ func TestQbittorrent(t *testing.T) {
 		// A repair and a plain install keep the build, and the file it came
 		// from is no longer needed.
 		sh(t, instance, "rm "+own)
-		bale(t, instance, "repair", "qbittorrent-racing")
-		assert.Contains(t, bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing"), "is up to date")
+		brrito(t, instance, "repair", "qbittorrent-racing")
+		assert.Contains(t, brrito(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing"), "is up to date")
 		check()
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 
 		// A version is the way back to the lock.
-		bale(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing", "--version", "5.3.0")
+		brrito(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing", "--version", "5.3.0")
 
 		assertUp(t, instance, "qbittorrent-racing")
 		assertBuild(t, instance, "qbittorrent-racing", "5.3.0", "2.1")
 
 		var got variantStatus
-		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", "qbittorrent-racing", "--output=json")), &got))
+		require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "status", "qbittorrent-racing", "--output=json")), &got))
 		assert.Empty(t, got.URL)
 	})
 
@@ -316,10 +316,10 @@ func TestQbittorrent(t *testing.T) {
 		pw := password(t, instance, "qbittorrent")
 
 		// The config stays and holds the hash, so the password stays too.
-		bale(t, instance, "remove", "qbittorrent")
+		brrito(t, instance, "remove", "qbittorrent")
 		sh(t, instance, "test -f "+qbittorrentSecrets)
 
-		bale(t, instance, "install", "qbittorrent", "--owner", owner)
+		brrito(t, instance, "install", "qbittorrent", "--owner", owner)
 		assertUp(t, instance, "qbittorrent")
 
 		assert.Equal(t, pw, password(t, instance, "qbittorrent"))
@@ -327,14 +327,14 @@ func TestQbittorrent(t *testing.T) {
 	})
 
 	step(t, "remove", func(t *testing.T) {
-		bale(t, instance, "remove", "qbittorrent-racing", "--purge")
-		bale(t, instance, "remove", "qbittorrent", "--purge")
+		brrito(t, instance, "remove", "qbittorrent-racing", "--purge")
+		brrito(t, instance, "remove", "qbittorrent", "--purge")
 
 		// The passwords go with the configs that held their hashes.
-		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/secrets"))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/secrets"))
 
-		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
-		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'bale-*'"))
+		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
+		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'brrito-*'"))
 
 		assertNoStrays(t, before, files(t, instance))
 	})

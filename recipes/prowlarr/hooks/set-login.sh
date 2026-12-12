@@ -13,7 +13,7 @@ set -euo pipefail
 
 url="http://127.0.0.1:${PORT}/api/v1/config/host"
 
-# The key in config.xml, with the XML escapes undone: the ones bale writes,
+# The key in config.xml, with the XML escapes undone: the ones brrito writes,
 # and the ones Prowlarr writes when it saves the file. Prowlarr rewrites the
 # file in place around its start, so a read can find it empty for a moment.
 api_key() {

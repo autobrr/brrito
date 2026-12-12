@@ -25,7 +25,7 @@ func TestInstall_Secrets(t *testing.T) {
 
 	// The install names the command, and never a value.
 	out := mustRun(t, a, "install", "keeper", "--owner=ze0s")
-	assert.True(t, strings.HasSuffix(out, "ze0s/keeper 2.0.0 is installed\nbale secret keeper prints its password and token\n"), out)
+	assert.True(t, strings.HasSuffix(out, "ze0s/keeper 2.0.0 is installed\nbrrito secret keeper prints its password and token\n"), out)
 
 	got := lines(mustRun(t, a, "secret", "keeper"))
 	require.Len(t, got, 2)
@@ -44,7 +44,7 @@ func TestInstall_Secrets(t *testing.T) {
 	assert.Contains(t, mustRun(t, a, "secret", "keeper", "-o", "json"), `"token":"`+token+`"`)
 
 	// A rerun says the same.
-	assert.Equal(t, "ze0s/keeper 2.0.0 is up to date\nbale secret keeper prints its password and token\n",
+	assert.Equal(t, "ze0s/keeper 2.0.0 is up to date\nbrrito secret keeper prints its password and token\n",
 		mustRun(t, a, "install", "keeper", "--owner=ze0s"))
 
 	_, err := run(t, a, "secret", "keeper", "api_key")
@@ -161,13 +161,13 @@ func TestInstall_SecretEnv(t *testing.T) {
 	a, _ := newTestApp(t)
 	a.environ = []string{
 		"HOME=/root",
-		"BALE_SECRET_TOKEN=from-env",
-		"BALE_SECRET_PASSWORD=from-env-too",
+		"BRRITO_SECRET_TOKEN=from-env",
+		"BRRITO_SECRET_PASSWORD=from-env-too",
 		// Only capitals name a secret, so these set nothing.
-		"BALE_SECRET_password=lower",
-		"BALE_SECRET_=nameless",
+		"BRRITO_SECRET_password=lower",
+		"BRRITO_SECRET_=nameless",
 		// For another app's secret, which this one does not have.
-		"BALE_SECRET_API_KEY=x",
+		"BRRITO_SECRET_API_KEY=x",
 	}
 
 	mustRun(t, a, "install", "keeper", "--owner=ze0s", "--secret-file", "password="+writeSecret(t, "from-file\n"))
@@ -181,13 +181,13 @@ func TestSecretEnv(t *testing.T) {
 		"api_key":  "",
 		"password": "c",
 	}, secretEnv([]string{
-		"BALE_SECRET_TOKEN=a=b",
-		"BALE_SECRET_API_KEY=",
-		"BALE_SECRET_PASSWORD=c",
-		"BALE_SECRET_Token=d",
-		"BALE_SECRET_=e",
-		"BALE_SECRETS_X=f",
-		"bale_secret_x=g",
+		"BRRITO_SECRET_TOKEN=a=b",
+		"BRRITO_SECRET_API_KEY=",
+		"BRRITO_SECRET_PASSWORD=c",
+		"BRRITO_SECRET_Token=d",
+		"BRRITO_SECRET_=e",
+		"BRRITO_SECRETS_X=f",
+		"brrito_secret_x=g",
 		"PATH=/usr/bin",
 	}))
 }

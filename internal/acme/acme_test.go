@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testAccount = "/var/lib/bale/acme/account.json"
+	testAccount = "/var/lib/brrito/acme/account.json"
 	testServer  = "https://acme.example.com/directory"
-	testAnswers = "/var/lib/bale/acme-challenge"
+	testAnswers = "/var/lib/brrito/acme-challenge"
 )
 
 func answers(token string) string {
@@ -66,7 +66,7 @@ func TestAnswerer(t *testing.T) {
 
 func TestClient_Account(t *testing.T) {
 	f := host.NewFake()
-	c := NewClient(f, nil, answers, "bale/test")
+	c := NewClient(f, nil, answers, "brrito/test")
 
 	// Without a file the account is new: a key, and no name with the
 	// authority yet. Nothing is kept until the authority knows it.
@@ -79,7 +79,7 @@ func TestClient_Account(t *testing.T) {
 	_, err = f.Stat(testAccount)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
-	require.NoError(t, f.MkdirAll("/var/lib/bale/acme", 0o700))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/acme", 0o700))
 	require.NoError(t, f.WriteFile(testAccount, []byte(`{"server":"`+testServer+`","email":"me@example.com","key":`+strconv.Quote(made.Key)+`,"url":"https://acme.example.com/acct/1"}`), 0o600))
 
 	// The same authority and address get the account that is kept.
@@ -105,7 +105,7 @@ func TestClient_Account(t *testing.T) {
 		require.NoError(t, f.WriteFile(testAccount, []byte(content), 0o600))
 
 		_, err = c.account(testAccount, testServer, "me@example.com")
-		require.ErrorContains(t, err, "could not read the account with the certificate authority, which bale makes anew once the file is gone: "+testAccount, name)
+		require.ErrorContains(t, err, "could not read the account with the certificate authority, which brrito makes anew once the file is gone: "+testAccount, name)
 	}
 }
 
@@ -118,7 +118,7 @@ func (down) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestClient_Obtain_Unreachable(t *testing.T) {
 	f := host.NewFake()
-	c := NewClient(f, &http.Client{Transport: down{}}, answers, "bale/test")
+	c := NewClient(f, &http.Client{Transport: down{}}, answers, "brrito/test")
 
 	_, _, err := c.Obtain(t.Context(), testAccount, testServer, "", "box.example.com")
 	require.ErrorContains(t, err, "could not reach the certificate authority: "+testServer)

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +15,7 @@ import (
 
 const (
 	testProxyUnit  = "nginx.service"
-	testRoute      = "/etc/nginx/bale/routes/autobrr.conf"
+	testRoute      = "/etc/nginx/brrito/routes/autobrr.conf"
 	testSite       = "/etc/nginx/sites-enabled/default"
 	testSiteTarget = "/etc/nginx/sites-available/default"
 )
@@ -39,7 +39,7 @@ func testCheckOf(unit string) ProxyCheck {
 }
 
 // newProxyHost returns a machine with nginx installed and, if running says
-// so, started. Its nginx refuses a config in which a file bale wrote, or the
+// so, started. Its nginx refuses a config in which a file brrito wrote, or the
 // default site while it is on, says "broken".
 func newProxyHost(t *testing.T, running bool) *host.Fake {
 	t.Helper()
@@ -151,7 +151,7 @@ func mustRead(t *testing.T, f *host.Fake, name string) []byte {
 }
 
 // A file nginx refuses does not stay: nginx runs on with the config it had,
-// and the next reload, bale's or anyone's, finds that config.
+// and the next reload, brrito's or anyone's, finds that config.
 func TestProxyFile_Apply_Refused(t *testing.T) {
 	t.Run("a_new_file", func(t *testing.T) {
 		f := newProxyHost(t, true)
@@ -164,7 +164,7 @@ nginx: configuration file /etc/nginx/nginx.conf test failed`)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 
 		// The directories it made for the file go with it.
-		_, err = f.Stat("/etc/nginx/bale")
+		_, err = f.Stat("/etc/nginx/brrito")
 		require.ErrorIs(t, err, fs.ErrNotExist)
 
 		assert.Zero(t, f.Unit(testProxyUnit).Reloads)
@@ -267,7 +267,7 @@ func TestProxyFile_NoReload(t *testing.T) {
 	})
 }
 
-// A file of bale's goes even while nginx refuses its config for a file that
+// A file of brrito's goes even while nginx refuses its config for a file that
 // is someone else's. The instance could not be removed otherwise, and nginx
 // goes on with what it has in memory.
 func TestProxyFile_Delete_Refused(t *testing.T) {
@@ -314,7 +314,7 @@ func TestProxyFile_Reread(t *testing.T) {
 	assert.Equal(t, 1, tests(f))
 	assert.Equal(t, 1, f.Unit(testProxyUnit).Reloads)
 
-	// nginx refusing it is reported, and the file is not bale's mistake to
+	// nginx refusing it is reported, and the file is not brrito's mistake to
 	// take back: it is as it should be.
 	require.NoError(t, f.WriteFile(testSiteTarget, []byte("broken;\n"), 0o644))
 	require.ErrorContains(t, p.Apply(t.Context()), "nginx refuses its config with "+testRoute)
@@ -350,7 +350,7 @@ func TestProxyFile_Restore(t *testing.T) {
 
 		require.NoError(t, p.Apply(t.Context()))
 
-		// A bale that was killed builds it again from state to undo it.
+		// A brrito that was killed builds it again from state to undo it.
 		attrs, err := p.Attrs()
 		require.NoError(t, err)
 
@@ -385,7 +385,7 @@ func TestProxyFile_Restore(t *testing.T) {
 
 	t.Run("nginx_refuses_what_was_there", func(t *testing.T) {
 		f := newProxyHost(t, false)
-		require.NoError(t, f.MkdirAll("/etc/nginx/bale/routes", 0o755))
+		require.NoError(t, f.MkdirAll("/etc/nginx/brrito/routes", 0o755))
 		require.NoError(t, f.WriteFile(testRoute, []byte("broken;\n"), 0o644))
 
 		p := newRoute(f, "location /autobrr/ {}\n")
@@ -409,10 +409,10 @@ func TestLoadProxyFile_Errors(t *testing.T) {
 	require.ErrorContains(t, err, "could not read proxy file from state: "+testRoute)
 
 	_, err = LoadProxyFile(f, f, testCheckOf, testRoute, []byte(`{"unit":"nginx.service","file":{"mode":"odd"}}`))
-	require.ErrorContains(t, err, "which this bale does not know")
+	require.ErrorContains(t, err, "which this brrito does not know")
 }
 
-const testParked = "/etc/nginx/bale/default-site"
+const testParked = "/etc/nginx/brrito/default-site"
 
 func newSite(f *host.Fake) *DisabledSite {
 	return NewDisabledSite(f, f, testProxyCheck, testProxyUnit, testSite, testParked)
@@ -433,7 +433,7 @@ func linkAt(t *testing.T, f *host.Fake, name string) string {
 }
 
 // loadSite builds the site again from what state keeps of it, as the next
-// run of bale does.
+// run of brrito does.
 func loadSite(t *testing.T, f *host.Fake, d *DisabledSite) *DisabledSite {
 	t.Helper()
 
@@ -448,7 +448,7 @@ func loadSite(t *testing.T, f *host.Fake, d *DisabledSite) *DisabledSite {
 
 func TestDisabledSite(t *testing.T) {
 	f := newProxyHost(t, true)
-	require.NoError(t, f.MkdirAll("/etc/nginx/bale", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/nginx/brrito", 0o755))
 
 	d := newSite(f)
 
@@ -456,7 +456,7 @@ func TestDisabledSite(t *testing.T) {
 	assert.Equal(t, testSite, d.ID())
 	assert.False(t, d.Stays(false))
 
-	// State has all it needs before the link moves, so a bale that is
+	// State has all it needs before the link moves, so a brrito that is
 	// killed right after loses nothing.
 	attrs, err := d.Attrs()
 	require.NoError(t, err)
@@ -501,17 +501,17 @@ func TestDisabledSite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Change{Action: ActionUpdate, Differences: []Difference{{Field: "enabled", Have: "true", Want: "false"}}}, change)
 
-	// Turned off again, the link goes over the one bale kept.
+	// Turned off again, the link goes over the one brrito kept.
 	require.NoError(t, f.Symlink("/etc/nginx/sites-available/older", testParked))
 	require.NoError(t, loaded.Apply(t.Context()))
 	assert.Equal(t, testSiteTarget, linkAt(t, f, testParked))
 }
 
-// A bale that is killed after the link moved and before state heard of it
+// A brrito that is killed after the link moved and before state heard of it
 // still has the link, which the next run finds where it was kept.
 func TestDisabledSite_Killed(t *testing.T) {
 	f := newProxyHost(t, true)
-	require.NoError(t, f.MkdirAll("/etc/nginx/bale", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/nginx/brrito", 0o755))
 
 	d := newSite(f)
 
@@ -528,7 +528,7 @@ func TestDisabledSite_Killed(t *testing.T) {
 	assert.Equal(t, testSiteTarget, linkAt(t, f, testSite))
 }
 
-// A site that was off before bale is the admin's choice, and a remove leaves
+// A site that was off before brrito is the admin's choice, and a remove leaves
 // it off.
 func TestDisabledSite_WasOff(t *testing.T) {
 	f := newProxyHost(t, true)
@@ -560,7 +560,7 @@ func TestDisabledSite_WasOff(t *testing.T) {
 	assert.Zero(t, tests(f))
 }
 
-// A file in the link's place is a site the admin wrote, which bale leaves.
+// A file in the link's place is a site the admin wrote, which brrito leaves.
 func TestDisabledSite_NotALink(t *testing.T) {
 	f := newProxyHost(t, true)
 	require.NoError(t, f.Remove(testSite))
@@ -581,10 +581,10 @@ func TestDisabledSite_NotALink(t *testing.T) {
 }
 
 // nginx refuses its config without the site, for a file that is not
-// bale's: the link goes back, and nginx goes on as it was.
+// brrito's: the link goes back, and nginx goes on as it was.
 func TestDisabledSite_Apply_Refused(t *testing.T) {
 	f := newProxyHost(t, true)
-	require.NoError(t, f.MkdirAll("/etc/nginx/bale/routes", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/nginx/brrito/routes", 0o755))
 	require.NoError(t, f.WriteFile(testRoute, []byte("broken;\n"), 0o644))
 
 	d := newSite(f)
@@ -594,16 +594,16 @@ func TestDisabledSite_Apply_Refused(t *testing.T) {
 	assert.Empty(t, linkAt(t, f, testParked))
 	assert.Zero(t, f.Unit(testProxyUnit).Reloads)
 
-	// With no place to keep the link there is nothing bale can do.
+	// With no place to keep the link there is nothing brrito can do.
 	require.NoError(t, f.Remove(testRoute))
-	require.NoError(t, f.RemoveAll("/etc/nginx/bale"))
+	require.NoError(t, f.RemoveAll("/etc/nginx/brrito"))
 	require.ErrorContains(t, newSite(f).Apply(t.Context()), "could not turn off site: "+testSite)
 	assert.Equal(t, testSiteTarget, linkAt(t, f, testSite))
 }
 
 func TestDisabledSite_Restore(t *testing.T) {
 	f := newProxyHost(t, true)
-	require.NoError(t, f.MkdirAll("/etc/nginx/bale", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/nginx/brrito", 0o755))
 
 	d := newSite(f)
 
@@ -621,7 +621,7 @@ func TestDisabledSite_Restore(t *testing.T) {
 	require.NoError(t, d.Restore(t.Context(), snapshot))
 	assert.Equal(t, 2, f.Unit(testProxyUnit).Reloads)
 
-	// The undo of a remove turns it off again, from a bale that only has
+	// The undo of a remove turns it off again, from a brrito that only has
 	// state to go by.
 	require.NoError(t, d.Apply(t.Context()))
 
@@ -644,7 +644,7 @@ func TestDisabledSite_Restore(t *testing.T) {
 	require.NoError(t, loaded.Delete(t.Context(), false))
 
 	assert.Equal(t, "/etc/nginx/sites-available/mine", linkAt(t, f, testSite))
-	assert.Empty(t, linkAt(t, f, testParked), "the link bale kept has no place to go back to")
+	assert.Empty(t, linkAt(t, f, testParked), "the link brrito kept has no place to go back to")
 
 	_, err = LoadDisabledSite(f, f, testCheckOf, testSite, []byte(`{"unit":"nginx.service"}`))
 	require.ErrorContains(t, err, "no place to keep its link")
@@ -658,12 +658,12 @@ func TestDisabledSite_Restore(t *testing.T) {
 // A remove leaves a config that loads, whatever became of the site while
 // it was off.
 func TestDisabledSite_Delete(t *testing.T) {
-	// parked returns a machine whose default site bale turned off.
+	// parked returns a machine whose default site brrito turned off.
 	parked := func(t *testing.T) (*host.Fake, *DisabledSite) {
 		t.Helper()
 
 		f := newProxyHost(t, true)
-		require.NoError(t, f.MkdirAll("/etc/nginx/bale", 0o755))
+		require.NoError(t, f.MkdirAll("/etc/nginx/brrito", 0o755))
 
 		d := newSite(f)
 		require.NoError(t, d.Apply(t.Context()))
@@ -687,10 +687,10 @@ func TestDisabledSite_Delete(t *testing.T) {
 	})
 
 	// Something else breaks nginx: the link goes back, as it was before
-	// bale, and nginx reads it once its config loads again.
+	// brrito, and nginx reads it once its config loads again.
 	t.Run("another_file_breaks_nginx", func(t *testing.T) {
 		f, d := parked(t)
-		require.NoError(t, f.MkdirAll("/etc/nginx/bale/routes", 0o755))
+		require.NoError(t, f.MkdirAll("/etc/nginx/brrito/routes", 0o755))
 		require.NoError(t, f.WriteFile(testRoute, []byte("broken;\n"), 0o644))
 
 		reloads := f.Unit(testProxyUnit).Reloads
@@ -700,7 +700,7 @@ func TestDisabledSite_Delete(t *testing.T) {
 		assert.Equal(t, reloads, f.Unit(testProxyUnit).Reloads)
 	})
 
-	// nginx was purged behind bale's back, and its directories with it.
+	// nginx was purged behind brrito's back, and its directories with it.
 	t.Run("sites_enabled_is_gone", func(t *testing.T) {
 		f, d := parked(t)
 		require.NoError(t, f.RemoveAll("/etc/nginx/sites-enabled"))
@@ -735,7 +735,7 @@ func TestDisabledSite_Delete(t *testing.T) {
 // The kind of proxy gives the command that checks its config. Another kind
 // than nginx is asked with its own, and a refusal names its program. The
 // attrs are what they were before the command came from outside, so state
-// from an earlier bale loads.
+// from an earlier brrito loads.
 func TestProxyFile_CheckOfItsKind(t *testing.T) {
 	f := newProxyHost(t, true)
 
@@ -780,7 +780,7 @@ func TestProxyFile_CheckOfItsKind(t *testing.T) {
 }
 
 // State keeps the unit and no command. A file whose unit no proxy of this
-// bale runs as is not tested, since nothing says how: it can still be taken
+// brrito runs as is not tested, since nothing says how: it can still be taken
 // away, and the unit reads its config again.
 func TestLoadProxyFile_UnknownUnit(t *testing.T) {
 	f := newProxyHost(t, true)
@@ -825,8 +825,8 @@ func (n noReload) ReloadUnit(_ context.Context, name string) error {
 }
 
 // With no command to test the config with, the reload is what reads it. A
-// config that was broken before keeps no file of bale's on the machine, as
-// with a proxy bale knows, and the error names the unit.
+// config that was broken before keeps no file of brrito's on the machine, as
+// with a proxy brrito knows, and the error names the unit.
 func TestLoadProxyFile_UnknownUnitRefuses(t *testing.T) {
 	f := newProxyHost(t, true)
 

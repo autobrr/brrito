@@ -9,8 +9,8 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindFile = "file"
@@ -27,7 +27,7 @@ const (
 	// ModeSeed writes the file when it is missing and never again. From
 	// then on it is the app's and the user's to change.
 	ModeSeed Mode = "seed"
-	// ModeManaged keeps the file as bale wrote it. A change is drift, which
+	// ModeManaged keeps the file as brrito wrote it. A change is drift, which
 	// Diff reports and Apply undoes.
 	ModeManaged Mode = "managed"
 	// ModeKeep is managed as long as the instance lives, and stays after it
@@ -49,13 +49,13 @@ type fileFiles interface {
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 }
 
-// File is a file bale writes for an app, such as its config.
+// File is a file brrito writes for an app, such as its config.
 type File struct {
 	Path  string `json:"-"`
 	Mode  Mode   `json:"mode"`
 	Perm  Perm   `json:"perm"`
 	Owner Owner  `json:"owner"`
-	// SHA256 is the hash of the content bale writes.
+	// SHA256 is the hash of the content brrito writes.
 	SHA256 string `json:"sha256"`
 
 	content []byte
@@ -100,10 +100,10 @@ func LoadFile(files fileFiles, id string, attrs jsontext.Value) (*File, error) {
 		return nil, errors.Wrap(err, "could not read file from state: %s", id)
 	}
 
-	// A mode this bale does not know says nothing on whether the file is
+	// A mode this brrito does not know says nothing on whether the file is
 	// the user's to keep, and Delete is not the place to guess.
 	if f.Mode != ModeSeed && f.Mode != ModeManaged && f.Mode != ModeKeep {
-		return nil, errors.New("state holds file %s in mode '%s', which this bale does not know", id, f.Mode)
+		return nil, errors.New("state holds file %s in mode '%s', which this brrito does not know", id, f.Mode)
 	}
 
 	return f, nil
@@ -166,7 +166,7 @@ func (f *File) Diff(_ context.Context) (Change, error) {
 	}
 
 	if info.Size > maxFileSize {
-		return Change{}, errors.New("could not use %s as a file: what is there holds %d bytes, more than the %d bale keeps a copy of", f.Path, info.Size, maxFileSize)
+		return Change{}, errors.New("could not use %s as a file: what is there holds %d bytes, more than the %d brrito keeps a copy of", f.Path, info.Size, maxFileSize)
 	}
 
 	data, err := f.files.ReadFile(f.Path)
@@ -303,7 +303,7 @@ func (f *File) snapshot() (fileSnapshot, error) {
 	}
 
 	if info.Size > maxFileSize {
-		return fileSnapshot{}, errors.New("could not keep a copy of file %s: it holds %d bytes, more than the %d bale keeps", f.Path, info.Size, maxFileSize)
+		return fileSnapshot{}, errors.New("could not keep a copy of file %s: it holds %d bytes, more than the %d brrito keeps", f.Path, info.Size, maxFileSize)
 	}
 
 	content, err := f.files.ReadFile(f.Path)

@@ -11,14 +11,14 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/secret"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/secret"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -78,7 +78,7 @@ type Request struct {
 	// provider is planned ahead of it, and so is not on the machine yet.
 	Provided []string
 	// Proxy names the recipe of the proxy among what Provided stands for.
-	// bale ships more than one kind, and a dry run shows the route as the
+	// brrito ships more than one kind, and a dry run shows the route as the
 	// kind that is planned writes it. With none, it is the first proxy of
 	// the catalog. A request for another proxy than the one named is
 	// refused, as it is on a machine that has that one.
@@ -144,7 +144,7 @@ func (e *Engine) resolve(ctx context.Context, req Request) (*instance, error) {
 
 // resolveOwned resolves a request for an app that runs as a user.
 func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request) (*instance, error) {
-	// bale never guesses who an app belongs to.
+	// brrito never guesses who an app belongs to.
 	if req.Owner == "" {
 		return nil, errors.Invalid("recipe %s runs as a user, and no owner was given", r.Name)
 	}
@@ -257,7 +257,7 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 		values:   map[string]string{recipe.VarInstance: key.Name},
 	}
 
-	// An app bale downloads has a version from the lock, or a build of the
+	// An app brrito downloads has a version from the lock, or a build of the
 	// user's, as an owner's app has.
 	if !r.Packaged() {
 		if err := e.resolveBuild(i, req); err != nil {
@@ -407,9 +407,9 @@ func (e *Engine) owner(key state.Key) (host.User, error) {
 		return host.User{}, errors.Invalid("instance %s would run as root, and apps do not run as root", key)
 	}
 
-	// The config directory is made from the home, and bale works as root. A
+	// The config directory is made from the home, and brrito works as root. A
 	// home that is not a path of its own would put the app's files into the
-	// directory bale runs in, or at the top of the file system.
+	// directory brrito runs in, or at the top of the file system.
 	if !filepath.IsAbs(owner.Home) || filepath.Clean(owner.Home) == "/" {
 		return host.User{}, errors.Invalid("owner %s has the home directory '%s', and an instance needs one of its own", key.Owner, owner.Home)
 	}
@@ -463,14 +463,14 @@ func (i *instance) configDir() string {
 	return filepath.Join(i.owner.Home, ".config", i.key.Name)
 }
 
-// unitName is the systemd unit bale writes for an instance. The prefix keeps
-// bale's units apart from the ones other installers left on the machine.
+// unitName is the systemd unit brrito writes for an instance. The prefix keeps
+// brrito's units apart from the ones other installers left on the machine.
 func unitName(key state.Key) string {
-	return "bale-" + key.Name + ".service"
+	return "brrito-" + key.Name + ".service"
 }
 
 // unit is the systemd unit the instance runs as: the one its package ships,
-// or the one bale writes. It is empty for an app with no service.
+// or the one brrito writes. It is empty for an app with no service.
 func (i *instance) unit() string {
 	switch {
 	case i.recipe.Service == nil:
@@ -500,7 +500,7 @@ func (e *Engine) resolveBuild(i *instance, req Request) error {
 }
 
 // resolveCustom takes the build the request names in place of the lock's.
-// bale cannot tell what a download holds, so the version only names the
+// brrito cannot tell what a download holds, so the version only names the
 // build: what the request says, the name of the custom build the instance
 // runs, or "custom".
 func (e *Engine) resolveCustom(i *instance, req Request) error {
@@ -509,7 +509,7 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 	}
 
 	if req.SHA256 == "" {
-		return errors.Invalid("the build at %s needs its sha256, which bale checks the download against", req.URL)
+		return errors.Invalid("the build at %s needs its sha256, which brrito checks the download against", req.URL)
 	}
 
 	var err error
@@ -519,7 +519,7 @@ func (e *Engine) resolveCustom(i *instance, req Request) error {
 
 	sha256 := strings.ToLower(req.SHA256)
 
-	// bale.toml asks for the build the instance runs, by its url and sha256,
+	// brrito.toml asks for the build the instance runs, by its url and sha256,
 	// on every apply. Those bytes were built for the variants the instance
 	// has, so other variants need the url of another build.
 	if i.recorded != nil && i.recorded.URL == req.URL && i.recorded.SHA256 == sha256 {
@@ -655,7 +655,7 @@ func (i *instance) storeArtifact() store.Artifact {
 //
 // An instance keeps the version it runs while that is within the constraint.
 // A lock that lists a newer one changes nothing by itself, so an apply of the
-// same file on a newer bale is still no change. An upgrade is what moves the
+// same file on a newer brrito is still no change. An upgrade is what moves the
 // instance, to the newest version within the constraint and never to an
 // older one.
 func (e *Engine) resolveVersion(i *instance, req Request) error {
@@ -717,7 +717,7 @@ func (e *Engine) pickVersion(i *instance, req Request, running string) (string, 
 	// Only a version known to be older is refused. One the lock cannot
 	// place, as a pre-release that left it, is what the entry asks for.
 	case found && req.Upgrade && running != "" && lock.Newer(running, newest.Version):
-		return "", errors.Invalid("instance %s runs %s, and its version %s allows %s at most: an upgrade moves no app to an older version, which bale install --version does", i.key, running, req.Version, newest.Version)
+		return "", errors.Invalid("instance %s runs %s, and its version %s allows %s at most: an upgrade moves no app to an older version, which brrito install --version does", i.key, running, req.Version, newest.Version)
 	case found:
 		return newest.Version, nil
 	case req.Version == "" || req.Version == recipe.Latest:
@@ -800,7 +800,7 @@ func (e *Engine) noBuild(i *instance) error {
 }
 
 // resolveRunning takes the build of the version an instance runs from state,
-// when the lock has no build of it for the machine. A later bale may no
+// when the lock has no build of it for the machine. A later brrito may no
 // longer list it, and the instance can still be changed, repaired and
 // checked on it. Only while the request changes no variant: other variants
 // are another download.
@@ -969,7 +969,7 @@ func keptPort(recorded *state.Instance, name string, input recipe.Input, asked m
 	return port, true
 }
 
-// askedPort checks a port the user named. It is taken or it is not: bale
+// askedPort checks a port the user named. It is taken or it is not: brrito
 // never moves an instance to another port than the one asked for.
 func (e *Engine) askedPort(ctx context.Context, name, value string, taken map[string]struct{}) (string, error) {
 	port, err := strconv.Atoi(value)

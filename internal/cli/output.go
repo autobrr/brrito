@@ -11,10 +11,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -246,7 +246,7 @@ func build(instance state.Instance) string {
 }
 
 // label names an instance and what it runs. An app from a package runs the
-// version apt installed, which bale does not record.
+// version apt installed, which brrito does not record.
 func label(instance state.Instance) string {
 	if instance.Version == "" {
 		return instance.String()
@@ -384,7 +384,7 @@ func (p *printer) list(statuses []engine.Status) error {
 	fmt.Fprintln(table, "NAME\tOWNER\tRECIPE\tVERSION\tSTATE")
 
 	for _, status := range statuses {
-		// An app from a package has no owner, and no version bale records.
+		// An app from a package has no owner, and no version brrito records.
 		fmt.Fprintln(table, strings.Join([]string{
 			status.Instance.Name,
 			cmp.Or(status.Instance.Owner, "-"),

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,7 +36,7 @@ const (
 // read a line an answer. Its catalog is laid out as the shipped one is: apps
 // with and without a route, one with a variant, one with secrets, and two
 // proxies that can serve https: the shield, from a package, and Caddy, which
-// bale downloads. They are listed as 1 shield, 2 caddy and 3 none. ze0s ran
+// brrito downloads. They are listed as 1 shield, 2 caddy and 3 none. ze0s ran
 // sudo.
 func newInitApp(t *testing.T) (*app, *host.Fake) {
 	t.Helper()
@@ -55,7 +55,7 @@ func answers(lines ...string) io.Reader {
 	return strings.NewReader(strings.Join(lines, "\n") + "\n")
 }
 
-// runInit runs bale init with what a person types and returns what it
+// runInit runs brrito init with what a person types and returns what it
 // printed.
 func runInit(t *testing.T, a *app, in io.Reader, args ...string) (string, error) {
 	t.Helper()
@@ -111,23 +111,23 @@ func TestInit_FirstRun(t *testing.T) {
 	assert.Equal(t, want, readDesired(t, f))
 	assert.Equal(t, []string{"shield", "routed", "torrent"}, listed(t, a))
 
-	// The questions come from the recipes: the owner bale found, each app
+	// The questions come from the recipes: the owner brrito found, each app
 	// with what it is, the inputs the proxy marks with their descriptions,
 	// and the variant with its values.
 	assert.IsIncreasing(t, order(t, out,
-		"The user has to be there already: bale makes none.\nWhich user should the apps run as? [ze0s] ",
+		"The user has to be there already: brrito makes none.\nWhich user should the apps run as? [ze0s] ",
 		"Which apps should ze0s have? ",
 		"1.   demo     A demo app\n",
 		"4.   torrent  A torrent client built against two libtorrent lines\n",
 		"A proxy serves every app under one address, each at /<app>/, with one login in front of them.\nWhich proxy should the apps go behind? [shield] \n",
 		"1. shield  The proxy in front of the apps\n2. caddy   The proxy that gets its own certificates\n3. none    No proxy: each app answers on its own port\n",
-		"User of the login in front of the apps\nshield: user [bale] ",
+		"User of the login in front of the apps\nshield: user [brrito] ",
 		"Name the machine is reached by. With one, the apps are served over https\nshield: domain [none] ",
 		"Address the certificate authority may write to\nshield: email [none] ",
 		"torrent: libtorrent [2.1] \n1. 1.2\n2. 2.1\n",
 	))
 
-	// Then the file as bale writes it, the plan as a dry run prints it, the
+	// Then the file as brrito writes it, the plan as a dry run prints it, the
 	// question, and the apply.
 	file := readFile(t, f, desiredPath)
 	assert.IsIncreasing(t, order(t, out,
@@ -149,13 +149,13 @@ func TestInit_FirstRun(t *testing.T) {
 	assert.True(t, strings.HasSuffix(out, `ze0s/routed 2.0.0 is installed
 
 routed is at https://box.example.com/routed/
-shield asks for a login ahead of each app, as the user bale
-bale secret shield prints its password
+shield asks for a login ahead of each app, as the user brrito
+brrito secret shield prints its password
 `), out)
-	assert.Equal(t, 1, strings.Count(out, "bale secret shield"))
+	assert.Equal(t, 1, strings.Count(out, "brrito secret shield"))
 	assert.NotContains(t, out, "is served at")
 
-	// It is the file bale apply reaches, so an apply after it has nothing
+	// It is the file brrito apply reaches, so an apply after it has nothing
 	// to do, and leaves the file as it is.
 	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is up to date\nshield is up to date\nze0s/routed 2.0.0 is up to date\n", mustRun(t, a, "apply", "--dry-run"))
 	mustRun(t, a, "apply")
@@ -183,8 +183,8 @@ func TestInit_FirstRun_Defaults(t *testing.T) {
 	assert.True(t, strings.HasSuffix(out, `
 demo is at http://127.0.0.1:7474/, on this machine
 routed is at http://192.0.2.10/routed/
-shield asks for a login ahead of each app, as the user bale
-bale secret shield prints its password
+shield asks for a login ahead of each app, as the user brrito
+brrito secret shield prints its password
 `), out)
 }
 
@@ -201,13 +201,13 @@ func TestInit_AddsApp(t *testing.T) {
 	assert.IsIncreasing(t, order(t, out,
 		"1.   demo     A demo app\n2.   keeper   An app with a password and a token\n3. ✓ routed   A demo app\n4. ✓ torrent  ",
 		"with one login in front of them. Another one takes the place of shield, which is removed.\nWhich proxy should the apps go behind? [shield] ",
-		"shield: user [bale] ",
+		"shield: user [brrito] ",
 		"shield: domain [none] ",
 		"torrent: libtorrent [1.2] ",
 		"ze0s/torrent 5.3.0 libtorrent=1.2 is up to date\nshield is up to date\nze0s/routed 2.0.0 is up to date\nze0s/keeper 2.0.0\n  create ",
 		"Apply? [Y/n] ",
 		"ze0s/keeper 2.0.0 is installed\n",
-		"bale secret keeper prints its password and token\n",
+		"brrito secret keeper prints its password and token\n",
 	))
 
 	// The new entry goes after the ones that were there, which stay as
@@ -328,7 +328,7 @@ func TestInit_SwitchesProxy(t *testing.T) {
 		"  create user caddy\n",
 		"  create proxy_file /etc/caddy/Caddyfile\n",
 		"ze0s/routed 2.0.0\n",
-		"  create proxy_file /etc/caddy/bale/routes/routed.caddy\n",
+		"  create proxy_file /etc/caddy/brrito/routes/routed.caddy\n",
 		"remove shield\n\nA remove keeps the config and data of the app.\nApply, and remove shield? [y/N] ",
 		// The shield goes first: the two take the same ports.
 		"shield is removed\n",
@@ -336,7 +336,7 @@ func TestInit_SwitchesProxy(t *testing.T) {
 		"ze0s/routed 2.0.0 is installed\n",
 		"routed is at https://"+testDomain+"/routed/\n",
 		"caddy asks for a login ahead of each app, as the user admin\n",
-		"bale secret caddy prints its password\n",
+		"brrito secret caddy prints its password\n",
 	))
 	assert.NotContains(t, out, "create certificate", "Caddy gets its own")
 
@@ -349,7 +349,7 @@ func TestInit_SwitchesProxy(t *testing.T) {
 	_, err = f.Stat(testRoute)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
-	route := readFile(t, f, "/etc/caddy/bale/routes/routed.caddy")
+	route := readFile(t, f, "/etc/caddy/brrito/routes/routed.caddy")
 	assert.Contains(t, route, "reverse_proxy 127.0.0.1:7491 {")
 	assert.Contains(t, readFile(t, f, "/etc/caddy/Caddyfile"), "\n"+testDomain+" {\n")
 
@@ -383,7 +383,7 @@ func TestApply_SwitchesProxy(t *testing.T) {
 	assert.IsIncreasing(t, order(t, out,
 		"caddy 2.0.0\n  create file ",
 		"ze0s/routed 2.0.0\n",
-		"  create proxy_file /etc/caddy/bale/routes/routed.caddy\n",
+		"  create proxy_file /etc/caddy/brrito/routes/routed.caddy\n",
 		"  delete proxy_file "+testRoute+"\n",
 		"remove shield\n",
 	))
@@ -413,7 +413,7 @@ func TestApply_TwoProxies(t *testing.T) {
 	a, f := newInitApp(t)
 	writeDesired(t, f, "/root/both.toml", "schema = 1\n\n[[instance]]\nrecipe = \"shield\"\n\n[[instance]]\nrecipe = \"caddy\"\n")
 
-	const refused = "shield is the proxy of this machine, and a machine has one: remove shield before caddy is installed, and bale apply then routes the apps through caddy"
+	const refused = "shield is the proxy of this machine, and a machine has one: remove shield before caddy is installed, and brrito apply then routes the apps through caddy"
 
 	out, err := run(t, a, "apply", "--dry-run", "--config", "/root/both.toml")
 	require.EqualError(t, err, refused)
@@ -508,7 +508,7 @@ func TestInit_KeepsOthers(t *testing.T) {
 	assert.Equal(t, commented, readFile(t, f, desiredPath))
 }
 
-// A machine an earlier bale set up has no file. The questions start from
+// A machine an earlier brrito set up has no file. The questions start from
 // what is installed, and the apply writes the file.
 func TestInit_FromState(t *testing.T) {
 	a, f := newInitApp(t)
@@ -542,7 +542,7 @@ func TestInit_OwnerChange(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.IsIncreasing(t, order(t, out,
-		"this machine has no user nobody, and bale makes none: add it first, as with adduser\n",
+		"this machine has no user nobody, and brrito makes none: add it first, as with adduser\n",
 		"apps do not run as root\n",
 		"Which apps should bob have? ",
 		"bob/demo 2.0.0\n",
@@ -554,7 +554,7 @@ func TestInit_OwnerChange(t *testing.T) {
 
 	// With apps on it, the owner is theirs, and another one is refused.
 	out, err = runInit(t, a, answers("bob", "1", done, enter, enter, enter, enter, enter))
-	require.EqualError(t, err, "this machine has apps of ze0s, and bale init moves no app to another owner: remove them first with bale remove, or edit /etc/bale/bale.toml")
+	require.EqualError(t, err, "this machine has apps of ze0s, and brrito init moves no app to another owner: remove them first with brrito remove, or edit /etc/brrito/brrito.toml")
 	assert.Equal(t, exitInvalid, exitCode(err))
 	assert.NotContains(t, out, "Which apps")
 
@@ -585,7 +585,7 @@ func (d *during) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// The lock is not held while a person answers, so another bale gets on.
+// The lock is not held while a person answers, so another brrito gets on.
 // The apply then finds the file changed, and applies nothing.
 func TestInit_FileChanged(t *testing.T) {
 	for _, made := range []bool{false, true} {
@@ -599,7 +599,7 @@ func TestInit_FileChanged(t *testing.T) {
 			require.NoError(t, f.Remove(desiredPath))
 		}
 
-		// Another bale installs an app while the last question waits.
+		// Another brrito installs an app while the last question waits.
 		in := io.MultiReader(
 			answers(enter, "1", done, enter, enter),
 			&during{fn: func() { mustRun(t, a, "install", "keeper", "--owner=ze0s") }},
@@ -607,18 +607,18 @@ func TestInit_FileChanged(t *testing.T) {
 		)
 
 		out, err := runInit(t, a, in)
-		require.EqualError(t, err, "/etc/bale/bale.toml changed while bale init asked its questions, so nothing was applied: run bale init again")
+		require.EqualError(t, err, "/etc/brrito/brrito.toml changed while brrito init asked its questions, so nothing was applied: run brrito init again")
 		assert.Equal(t, exitFailed, exitCode(err))
 		assert.Contains(t, out, "Apply? [Y/n] ")
 
-		// What the other bale did stands, and init's answers are gone.
+		// What the other brrito did stands, and init's answers are gone.
 		assert.Equal(t, []string{"keeper", "torrent"}, listed(t, a))
 		assert.Equal(t, []desired.Instance{{Recipe: "torrent", Owner: "ze0s"}, {Recipe: "keeper", Owner: "ze0s"}}, readDesired(t, f))
 	}
 }
 
 // The file lists an app the machine lacks, and the person unchecks it, so
-// the plan removes nothing. Another bale installs it from the same file
+// the plan removes nothing. Another brrito installs it from the same file
 // while the last question waits. The file is unchanged, and the apply still
 // refuses, since it would remove an instance the confirm never named.
 func TestInit_StateChanged(t *testing.T) {
@@ -634,7 +634,7 @@ func TestInit_StateChanged(t *testing.T) {
 	)
 
 	out, err := runInit(t, a, in)
-	require.EqualError(t, err, "the instances on this machine changed while bale init asked its questions, so nothing was applied: run bale init again")
+	require.EqualError(t, err, "the instances on this machine changed while brrito init asked its questions, so nothing was applied: run brrito init again")
 	assert.Equal(t, exitFailed, exitCode(err))
 	assert.Contains(t, out, "Apply? [Y/n] ")
 	assert.NotContains(t, out, "ze0s/keeper is removed")
@@ -713,7 +713,7 @@ func TestInit_NoTerminal(t *testing.T) {
 	a.terminal = func(io.Reader, io.Writer) bool { return false }
 
 	out, err := runInit(t, a, answers(enter, "1", done, enter, enter, enter, enter))
-	require.EqualError(t, err, "bale init asks its questions on a terminal, and has none here: write the file and run bale apply --config <file>")
+	require.EqualError(t, err, "brrito init asks its questions on a terminal, and has none here: write the file and run brrito apply --config <file>")
 	assert.Equal(t, exitInvalid, exitCode(err))
 	assert.Empty(t, out)
 
@@ -726,7 +726,7 @@ func TestInit_NoTerminal(t *testing.T) {
 	a.terminal = func(io.Reader, io.Writer) bool { return true }
 
 	out, err = runInit(t, a, answers(), "--output=json")
-	require.EqualError(t, err, "bale init asks its questions of a person and prints no JSON: write the file and run bale apply --config <file> --output json")
+	require.EqualError(t, err, "brrito init asks its questions of a person and prints no JSON: write the file and run brrito apply --config <file> --output json")
 	assert.Equal(t, exitInvalid, exitCode(err))
 	assert.Empty(t, out)
 
@@ -762,7 +762,7 @@ func TestInit_DryRun(t *testing.T) {
 	))
 	assert.True(t, strings.HasSuffix(out, "  create proxy_file "+testRoute+"\n"), out)
 
-	// A machine bale never ran on stays as it was.
+	// A machine brrito never ran on stays as it was.
 	_, err = f.Stat(stateDir)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
@@ -889,7 +889,7 @@ func TestInit_Canceled(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
-// The summary names an app at its route when bale cannot tell the machine's
+// The summary names an app at its route when brrito cannot tell the machine's
 // address, and puts an IPv6 address between brackets.
 func TestInit_Summary_Address(t *testing.T) {
 	a, f := newInitApp(t)
@@ -906,15 +906,15 @@ func TestInit_Summary_Address(t *testing.T) {
 
 func TestAccessible(t *testing.T) {
 	for environ, want := range map[string]bool{
-		"":                       false,
-		"TERM=xterm":             false,
-		"BALE_ACCESSIBLE=":       false,
-		"BALE_ACCESSIBLE=0":      false,
-		"BALE_ACCESSIBLE=false":  false,
-		"BALE_ACCESSIBLE=1":      true,
-		"BALE_ACCESSIBLE=true":   true,
-		"XBALE_ACCESSIBLE=1":     false,
-		"BALE_ACCESSIBLE_MODE=1": false,
+		"":                         false,
+		"TERM=xterm":               false,
+		"BRRITO_ACCESSIBLE=":       false,
+		"BRRITO_ACCESSIBLE=0":      false,
+		"BRRITO_ACCESSIBLE=false":  false,
+		"BRRITO_ACCESSIBLE=1":      true,
+		"BRRITO_ACCESSIBLE=true":   true,
+		"XBRRITO_ACCESSIBLE=1":     false,
+		"BRRITO_ACCESSIBLE_MODE=1": false,
 	} {
 		assert.Equal(t, want, accessible([]string{"HOME=/root", environ}), environ)
 	}

@@ -10,11 +10,11 @@ func CommandRenew(a *app) *cobra.Command {
 		Short: "Renew the certificates that are due",
 		Long: `Renew the certificates that are due.
 
-A certificate is due when a third of its time or less is left. bale asks the
+A certificate is due when a third of its time or less is left. brrito asks the
 certificate authority for the next one and has nginx read it. A timer that
-bale sets up with the certificate runs this twice a day, so there is no need
+brrito sets up with the certificate runs this twice a day, so there is no need
 to run it by hand. A certificate with more time left is left alone.`,
-		Example: "  bale renew",
+		Example: "  brrito renew",
 		Args:    cobra.NoArgs,
 	}
 

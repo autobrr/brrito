@@ -5,7 +5,7 @@ homepage    = "https://prowlarr.com"
 
 [inputs.host]
 type        = "string"
-description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+description = "Address the web UI listens on. brrito checks health on 127.0.0.1, so use that or 0.0.0.0"
 default     = "127.0.0.1"
 
 [inputs.port]
@@ -14,8 +14,8 @@ description = "Port the web UI listens on"
 default     = 9696
 
 # Sonarr and Radarr reach the indexers Prowlarr hands them with this key. A
-# key reset in the web UI goes into the config, which bale leaves to the app,
-# and bale secret goes on printing the one bale made.
+# key reset in the web UI goes into the config, which brrito leaves to the app,
+# and brrito secret goes on printing the one brrito made.
 [secrets.api_key]
 description = "Key of Prowlarr's API, of 20 characters or more"
 
@@ -51,7 +51,7 @@ path = "{{config_dir}}"
 perm = "0700"
 
 # Prowlarr adds its own settings to this file at its first start and writes it
-# again whenever they change, so bale writes it once and leaves it to the app.
+# again whenever they change, so brrito writes it once and leaves it to the app.
 [[file]]
 path     = "{{config_dir}}/config.xml"
 template = "templates/config.xml"
@@ -59,7 +59,7 @@ mode     = "seed"
 perm     = "0600"
 
 # Prowlarr migrates its databases at the first start of a new version, and an
-# older Prowlarr does not read what a newer one made of them. bale copies these
+# older Prowlarr does not read what a newer one made of them. brrito copies these
 # before it changes the version and puts them back when the change fails.
 # The -wal and -shm files are SQLite's, which has them while Prowlarr runs.
 [data]
@@ -84,7 +84,7 @@ exec = "{{bin}}/Prowlarr -nobrowser -exitimmediately -data={{config_dir}}"
 # Prowlarr takes these over what config.xml says, so a change to an input
 # reaches an installed instance through here.
 #
-# Versions are bale's to change. The program is in bale's store, which its
+# Versions are brrito's to change. The program is in brrito's store, which its
 # owner cannot write, so Prowlarr's own updater fails on it. With the
 # mechanism external, the web UI offers no update, and Prowlarr updates on no
 # schedule whatever config.xml says.

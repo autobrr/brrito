@@ -13,16 +13,16 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/proxy"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/secret"
-	"github.com/autobrr/bale/recipes"
+	"github.com/autobrr/brrito/internal/proxy"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/secret"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Every recipe bale ships has to load. This is the test that catches a broken
+// Every recipe brrito ships has to load. This is the test that catches a broken
 // recipe before a release does.
 func TestNewCatalog_Shipped(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
@@ -58,7 +58,7 @@ func TestCatalog_Autobrr(t *testing.T) {
 	require.NoError(t, err)
 
 	values := map[string]string{
-		recipe.VarBin:       "/var/lib/bale/instances/ze0s/autobrr/current/bin",
+		recipe.VarBin:       "/var/lib/brrito/instances/ze0s/autobrr/current/bin",
 		recipe.VarConfigDir: "/home/ze0s/.config/autobrr",
 		recipe.VarOwner:     "ze0s",
 		recipe.VarInstance:  "autobrr2",
@@ -70,9 +70,9 @@ func TestCatalog_Autobrr(t *testing.T) {
 
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
-	assert.Equal(t, "/var/lib/bale/instances/ze0s/autobrr/current/bin/autobrr --config=/home/ze0s/.config/autobrr", exec)
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/autobrr/current/bin/autobrr --config=/home/ze0s/.config/autobrr", exec)
 
-	// Host and port reach autobrr through the service, which bale rewrites
+	// Host and port reach autobrr through the service, which brrito rewrites
 	// on every apply. The seeded config is written once, so it must not hold
 	// them: a later change to an input would leave it behind.
 	env := make(map[string]string, len(r.Service.Env))
@@ -109,7 +109,7 @@ func TestCatalog_Autobrr(t *testing.T) {
 
 	config, err := recipe.Render(r.Templates[r.Files[0].Template], values)
 	require.NoError(t, err)
-	assert.Contains(t, config, "bale install autobrr --owner ze0s --name autobrr2 --set port=7475\n")
+	assert.Contains(t, config, "brrito install autobrr --owner ze0s --name autobrr2 --set port=7475\n")
 
 	assert.NotRegexp(t, `(?mi)^\s*(host|port|baseUrl\w*)\s*=`, config)
 }
@@ -278,7 +278,7 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 
 	values := map[string]string{
 		recipe.VarOwner:          "ze0s",
-		recipe.VarBin:            "/var/lib/bale/instances/ze0s/qbittorrent/current/bin",
+		recipe.VarBin:            "/var/lib/brrito/instances/ze0s/qbittorrent/current/bin",
 		recipe.VarConfigDir:      "/home/ze0s/.config/qbittorrent",
 		"inputs.host":            "127.0.0.1",
 		"inputs.webui_port":      "8080",
@@ -286,11 +286,11 @@ func TestCatalog_Qbittorrent(t *testing.T) {
 		"secrets.webui_password": "c2FsdA==:a2V5",
 	}
 
-	// Both ports reach qBittorrent through the service, which bale rewrites
+	// Both ports reach qBittorrent through the service, which brrito rewrites
 	// on every apply.
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
-	assert.Equal(t, "/var/lib/bale/instances/ze0s/qbittorrent/current/bin/qbittorrent-nox --profile=/home/ze0s/.config/qbittorrent "+
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/qbittorrent/current/bin/qbittorrent-nox --profile=/home/ze0s/.config/qbittorrent "+
 		"--webui-port=8080 --torrenting-port=10000 --confirm-legal-notice", exec)
 
 	// With --profile, qBittorrent reads its config from below the profile.
@@ -322,7 +322,7 @@ func TestCatalog_Sonarr(t *testing.T) {
 	require.NoError(t, err)
 
 	values := map[string]string{
-		recipe.VarBin:            "/var/lib/bale/instances/ze0s/sonarr/current/bin",
+		recipe.VarBin:            "/var/lib/brrito/instances/ze0s/sonarr/current/bin",
 		recipe.VarConfigDir:      "/home/ze0s/.config/sonarr",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "sonarr2",
@@ -338,9 +338,9 @@ func TestCatalog_Sonarr(t *testing.T) {
 	// again, instead of waiting without listening.
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
-	assert.Equal(t, "/var/lib/bale/instances/ze0s/sonarr/current/bin/Sonarr -nobrowser -exitimmediately -data=/home/ze0s/.config/sonarr", exec)
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/sonarr/current/bin/Sonarr -nobrowser -exitimmediately -data=/home/ze0s/.config/sonarr", exec)
 
-	// Host, port and the updater reach Sonarr through the service, which bale
+	// Host, port and the updater reach Sonarr through the service, which brrito
 	// rewrites on every apply, and win over what config.xml says.
 	env := make(map[string]string, len(r.Service.Env))
 
@@ -391,7 +391,7 @@ func TestCatalog_Radarr(t *testing.T) {
 	require.NoError(t, err)
 
 	values := map[string]string{
-		recipe.VarBin:            "/var/lib/bale/instances/ze0s/radarr/current/bin",
+		recipe.VarBin:            "/var/lib/brrito/instances/ze0s/radarr/current/bin",
 		recipe.VarConfigDir:      "/home/ze0s/.config/radarr",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "radarr2",
@@ -407,9 +407,9 @@ func TestCatalog_Radarr(t *testing.T) {
 	// again, instead of waiting without listening.
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
-	assert.Equal(t, "/var/lib/bale/instances/ze0s/radarr/current/bin/Radarr -nobrowser -exitimmediately -data=/home/ze0s/.config/radarr", exec)
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/radarr/current/bin/Radarr -nobrowser -exitimmediately -data=/home/ze0s/.config/radarr", exec)
 
-	// Host, port and the updater reach Radarr through the service, which bale
+	// Host, port and the updater reach Radarr through the service, which brrito
 	// rewrites on every apply, and win over what config.xml says.
 	env := make(map[string]string, len(r.Service.Env))
 
@@ -460,7 +460,7 @@ func TestCatalog_Qui(t *testing.T) {
 	require.NoError(t, err)
 
 	values := map[string]string{
-		recipe.VarBin:            "/var/lib/bale/instances/ze0s/qui/current/bin",
+		recipe.VarBin:            "/var/lib/brrito/instances/ze0s/qui/current/bin",
 		recipe.VarConfigDir:      "/home/ze0s/.config/qui",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "qui2",
@@ -473,9 +473,9 @@ func TestCatalog_Qui(t *testing.T) {
 
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
-	assert.Equal(t, "/var/lib/bale/instances/ze0s/qui/current/bin/qui serve --config-dir=/home/ze0s/.config/qui", exec)
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/qui/current/bin/qui serve --config-dir=/home/ze0s/.config/qui", exec)
 
-	// Host, port and the updater reach qui through the service, which bale
+	// Host, port and the updater reach qui through the service, which brrito
 	// rewrites on every apply, and win over what config.toml says.
 	env := make(map[string]string, len(r.Service.Env))
 
@@ -523,7 +523,7 @@ func TestCatalog_Nginx(t *testing.T) {
 	require.NoError(t, err)
 
 	// nginx is the distro's package under the unit that package ships, once
-	// for the machine. bale locks no version of it.
+	// for the machine. brrito locks no version of it.
 	assert.True(t, r.Machine())
 	assert.Equal(t, recipe.SourcePackage, r.Source.Default)
 	assert.Equal(t, "nginx", r.Source.Package.Name)
@@ -531,7 +531,7 @@ func TestCatalog_Nginx(t *testing.T) {
 	assert.Empty(t, r.Service.Exec)
 	assert.Empty(t, r.Lock.Versions)
 
-	// The package is the app, and not one bale installs beside it.
+	// The package is the app, and not one brrito installs beside it.
 	assert.Nil(t, r.Apt)
 
 	// What nginx answers is up to its admin's sites, so its unit alone says
@@ -545,7 +545,7 @@ func TestCatalog_Nginx(t *testing.T) {
 
 	user, ok := r.Inputs[recipe.ProxyUserInput].DefaultString()
 	assert.True(t, ok)
-	assert.Equal(t, "bale", user)
+	assert.Equal(t, "brrito", user)
 	assert.Equal(t, secret.FormBcrypt, r.Secrets[recipe.ProxyPasswordSecret].Form)
 
 	// It serves http alone until it is given a domain. The certificate
@@ -561,7 +561,7 @@ func TestCatalog_Nginx(t *testing.T) {
 		assert.Equal(t, want, got, name)
 	}
 
-	// bale init asks for the login's user, the domain and the email, and
+	// brrito init asks for the login's user, the domain and the email, and
 	// leaves the authority and the redirect at their defaults.
 	for name, input := range r.Inputs {
 		ask := name == recipe.ProxyUserInput || name == recipe.ProxyDomainInput || name == recipe.ProxyEmailInput
@@ -595,8 +595,8 @@ func TestCatalog_Caddy(t *testing.T) {
 	// It checks the authority's certificate against the machine's own.
 	assert.Equal(t, []string{"ca-certificates"}, r.Apt.Packages)
 
-	// The recipe and bale's part of Caddy's config have to agree on who
-	// Caddy runs as and which file it reads: bale writes the Caddyfile,
+	// The recipe and brrito's part of Caddy's config have to agree on who
+	// Caddy runs as and which file it reads: brrito writes the Caddyfile,
 	// gives the login to the group of that user, and checks the file with
 	// the caddy the unit runs. The instance is named after the recipe, and
 	// the socket Caddy takes a reload on is in the runtime directory of
@@ -605,7 +605,7 @@ func TestCatalog_Caddy(t *testing.T) {
 	assert.Equal(t, &recipe.User{Name: proxy.CaddyUser, Home: "/var/lib/caddy"}, r.User)
 	assert.Equal(t, "{{bin}}/caddy run --environ --config "+proxy.CaddyServerPath, r.Service.Exec)
 	assert.Equal(t, "{{bin}}/caddy reload --config "+proxy.CaddyServerPath+" --force", r.Service.Reload)
-	assert.Equal(t, proxy.CaddyAdminSocket, "/run/bale-"+r.Name+"/admin.sock")
+	assert.Equal(t, proxy.CaddyAdminSocket, "/run/brrito-"+r.Name+"/admin.sock")
 	assert.Equal(t, "{{bin}}/caddy validate --config "+proxy.CaddyServerPath, proxy.Caddy{}.Check("{{bin}}").String())
 
 	// A Caddy that cannot load its config fails its start, and it listens
@@ -635,7 +635,7 @@ func TestCatalog_Caddy(t *testing.T) {
 	assert.Len(t, r.Inputs, len(nginx.Inputs))
 }
 
-// bale init asks for no input of an app, and for the one variant that has a
+// brrito init asks for no input of an app, and for the one variant that has a
 // choice to make.
 func TestCatalog_Asked(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
@@ -666,7 +666,7 @@ func TestCatalog_Prowlarr(t *testing.T) {
 	require.NoError(t, err)
 
 	values := map[string]string{
-		recipe.VarBin:            "/var/lib/bale/instances/ze0s/prowlarr/current/bin",
+		recipe.VarBin:            "/var/lib/brrito/instances/ze0s/prowlarr/current/bin",
 		recipe.VarConfigDir:      "/home/ze0s/.config/prowlarr",
 		recipe.VarOwner:          "ze0s",
 		recipe.VarInstance:       "prowlarr2",
@@ -680,7 +680,7 @@ func TestCatalog_Prowlarr(t *testing.T) {
 
 	exec, err := recipe.Render(r.Service.Exec, values)
 	require.NoError(t, err)
-	assert.Equal(t, "/var/lib/bale/instances/ze0s/prowlarr/current/bin/Prowlarr -nobrowser -exitimmediately -data=/home/ze0s/.config/prowlarr", exec)
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/prowlarr/current/bin/Prowlarr -nobrowser -exitimmediately -data=/home/ze0s/.config/prowlarr", exec)
 
 	env := make(map[string]string, len(r.Service.Env))
 
@@ -786,7 +786,7 @@ func runHookFunction(t *testing.T, name string, env []string, stdin string) stri
 	return string(out)
 }
 
-// TestProwlarrHook_APIKey runs the hook's api_key on config.xml as bale seeds
+// TestProwlarrHook_APIKey runs the hook's api_key on config.xml as brrito seeds
 // it and as Prowlarr saves it, which escape a key apart.
 func TestProwlarrHook_APIKey(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
@@ -899,7 +899,7 @@ func TestProwlarrHook_URLBase(t *testing.T) {
 			config := filepath.Join(t.TempDir(), "config.xml")
 			require.NoError(t, os.WriteFile(config, []byte("<Config><ApiKey>"+key+"</ApiKey></Config>\n"), 0o600))
 
-			//nolint:gosec // G204: the script is the recipe's own hook, embedded in bale.
+			//nolint:gosec // G204: the script is the recipe's own hook, embedded in brrito.
 			cmd := exec.CommandContext(t.Context(), bash, "-c", prowlarrHook(t))
 			cmd.Env = []string{
 				"PATH=/usr/bin:/bin",

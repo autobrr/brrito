@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/brrito/internal/incus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,8 +18,8 @@ import (
 
 const (
 	quiConfig  = ownerHome + "/.config/qui"
-	quiSecrets = "/var/lib/bale/secrets/" + owner + "/qui.json"
-	quiUnit    = "bale-qui.service"
+	quiSecrets = "/var/lib/brrito/secrets/" + owner + "/qui.json"
+	quiUnit    = "brrito-qui.service"
 	quiPort    = "7476"
 
 	// quiPassword is what the test signs up with. Letters and digits need no
@@ -72,7 +72,7 @@ tr -d '\r' <&3 || true
 }
 
 // TestQui installs qui with the apt package it needs, checks what it takes
-// from bale and from its unit, signs up its first user, and removes it.
+// from brrito and from its unit, signs up its first user, and removes it.
 func TestQui(t *testing.T) {
 	instance := launch(t)
 	online(t, instance)
@@ -88,16 +88,16 @@ func TestQui(t *testing.T) {
 	packages := []string{"ca-certificates"}
 
 	step(t, "install", func(t *testing.T) {
-		out := bale(t, instance, "install", "qui", "--owner", owner)
+		out := brrito(t, instance, "install", "qui", "--owner", owner)
 		assertUp(t, instance, "qui")
 
 		// The session secret is as long as the recipe asks, and in the
 		// config qui reads at its start, and not in the output.
-		secret := bale(t, instance, "secret", "qui", "session_secret")
+		secret := brrito(t, instance, "secret", "qui", "session_secret")
 		require.Regexp(t, `^[A-Z2-7]{64}\n$`, secret)
 		secret = strings.TrimSpace(secret)
 
-		assert.Contains(t, out, "bale secret qui prints its session_secret\n")
+		assert.Contains(t, out, "brrito secret qui prints its session_secret\n")
 		assert.NotContains(t, out, secret)
 		assert.Equal(t, "1", sh(t, instance, "grep --count --fixed-strings 'sessionSecret = \""+secret+"\"' "+quiConfig+"/config.toml"))
 
@@ -121,8 +121,8 @@ func TestQui(t *testing.T) {
 		assert.Equal(t, owner+" 600", sh(t, instance, "stat --format='%U %a' "+quiConfig+"/config.toml"))
 		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' "+quiSecrets))
 
-		assert.Contains(t, bale(t, instance, "install", "qui", "--owner", owner), "is up to date")
-		bale(t, instance, "doctor")
+		assert.Contains(t, brrito(t, instance, "install", "qui", "--owner", owner), "is up to date")
+		brrito(t, instance, "doctor")
 	})
 
 	var session string
@@ -153,7 +153,7 @@ func TestQui(t *testing.T) {
 	})
 
 	step(t, "settings_from_the_unit", func(t *testing.T) {
-		// What the unit's environment says wins over config.toml, which bale
+		// What the unit's environment says wins over config.toml, which brrito
 		// writes once and leaves to the app.
 		sh(t, instance, `
 systemctl stop `+quiUnit+`
@@ -187,7 +187,7 @@ exit 1
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &version))
 
-		// qui leaves versions to bale and offers no update. Without the
+		// qui leaves versions to brrito and offers no update. Without the
 		// setting it would name the directory it cannot write. Whether it
 		// checks for updates shows only in a trace log, which the test
 		// leaves out.
@@ -195,17 +195,17 @@ exit 1
 		assert.False(t, version.SelfUpdate)
 		assert.Equal(t, "disabled", version.Reason)
 
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "remove", func(t *testing.T) {
-		bale(t, instance, "remove", "qui", "--purge")
+		brrito(t, instance, "remove", "qui", "--purge")
 
 		sh(t, instance, "! test -e "+quiConfig)
-		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/secrets"))
-		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/secrets"))
+		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 
-		// bale removes no package. One it marked as installed by hand goes
+		// brrito removes no package. One it marked as installed by hand goes
 		// back to apt as installed for another's sake.
 		assert.Equal(t, map[string]string{"ca-certificates": "auto"}, aptMarks(t, instance, packages))
 

@@ -11,7 +11,7 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // Fake is a certificate authority for tests. It signs what it is asked for

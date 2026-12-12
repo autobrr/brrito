@@ -83,7 +83,7 @@ func TestSecret_Valid(t *testing.T) {
 	}{
 		{
 			// The hash of adminadmin that older qBittorrent releases came
-			// with, made by qBittorrent and not by bale.
+			// with, made by qBittorrent and not by brrito.
 			name: "qbittorrent_default",
 			secret: Secret{
 				Value:   "adminadmin",
@@ -216,12 +216,12 @@ func TestDecode(t *testing.T) {
 		{
 			name:    "newer_schema",
 			data:    `{"schema": 2, "secrets": {"x": {"value": "hunter2", "form": "plain"}}}`,
-			wantErr: "could not read secrets: schema 2 is newer than this bale, which reads up to 1",
+			wantErr: "could not read secrets: schema 2 is newer than this brrito, which reads up to 1",
 		},
 		{
 			name:    "wrong_shape",
 			data:    `{"schema": 1, "secrets": {"x": "hunter2"}}`,
-			wantErr: "could not parse secrets: the file is not as bale writes it",
+			wantErr: "could not parse secrets: the file is not as brrito writes it",
 		},
 		{
 			name:    "unknown_form",
