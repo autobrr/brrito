@@ -7,7 +7,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/secret"
+	"github.com/autobrr/brrito/internal/secret"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -225,19 +225,19 @@ func TestParse_Errors(t *testing.T) {
 		{
 			name:    "wrong_schema",
 			edit:    replace("recipe.toml", `schema      = 1`, `schema = 2`),
-			wantErr: "recipe.toml has schema 2, and this bale reads 1",
+			wantErr: "recipe.toml has schema 2, and this brrito reads 1",
 		},
 		{
-			// A newer schema has keys this bale does not know. The schema is
+			// A newer schema has keys this brrito does not know. The schema is
 			// what the error has to name, and not the first of those keys.
 			name:    "newer_schema_with_a_new_key",
 			edit:    replace("recipe.toml", `schema      = 1`, "schema = 2\nlicense = \"GPL-2.0\""),
-			wantErr: "recipe.toml has schema 2, and this bale reads 1",
+			wantErr: "recipe.toml has schema 2, and this brrito reads 1",
 		},
 		{
 			name:    "no_schema",
 			edit:    replace("recipe.toml", `schema      = 1`, ``),
-			wantErr: "recipe.toml has schema 0, and this bale reads 1",
+			wantErr: "recipe.toml has schema 0, and this brrito reads 1",
 		},
 		{
 			name:    "schema_is_not_a_number",
@@ -532,7 +532,7 @@ func TestParse_Errors(t *testing.T) {
 				t.Helper()
 				replace("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path = "{{config_dir}}/app.conf"`)(t, files)
 			},
-			wantErr: "file '{{config_dir}}/app.conf' needs a format, since bale takes one only from .toml and .xml: toml, xml or qt-ini",
+			wantErr: "file '{{config_dir}}/app.conf' needs a format, since brrito takes one only from .toml and .xml: toml, xml or qt-ini",
 		},
 		{
 			name:    "file_with_an_unknown_format",
@@ -694,12 +694,12 @@ func TestParse_Errors(t *testing.T) {
 		{
 			name:    "lock_wrong_schema",
 			edit:    replace("versions.lock", `schema = 1`, `schema = 3`),
-			wantErr: "invalid recipe autobrr: versions.lock has schema 3, and this bale reads 1",
+			wantErr: "invalid recipe autobrr: versions.lock has schema 3, and this brrito reads 1",
 		},
 		{
 			name:    "lock_newer_schema_with_a_new_key",
 			edit:    replace("versions.lock", `schema = 1`, "schema = 2\nchannel = \"stable\""),
-			wantErr: "versions.lock has schema 2, and this bale reads 1",
+			wantErr: "versions.lock has schema 2, and this brrito reads 1",
 		},
 		{
 			name:    "lock_without_versions",
@@ -988,7 +988,7 @@ func TestLock_Find(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// bale init asks for an input marked ask, with its description as the help.
+// brrito init asks for an input marked ask, with its description as the help.
 func TestParse_Ask(t *testing.T) {
 	files := newTestFS()
 	files["recipe.toml"] = strings.Replace(testRecipe, `default     = "127.0.0.1"`, "default     = \"127.0.0.1\"\nask         = true", 1)
@@ -1382,7 +1382,7 @@ func TestParse_Hooks_Errors(t *testing.T) {
 		{
 			name:    "script_not_bash",
 			edit:    replace("hooks/set-login.sh", "#!/bin/bash\n", "#!/bin/sh\n"),
-			wantErr: "hook post_install: script hooks/set-login.sh must start with #!/bin/bash, since bale runs it with bash",
+			wantErr: "hook post_install: script hooks/set-login.sh must start with #!/bin/bash, since brrito runs it with bash",
 		},
 		{
 			name: "no_health",
@@ -1401,19 +1401,19 @@ func TestParse_Hooks_Errors(t *testing.T) {
 		{
 			name:    "env_path",
 			edit:    replace("recipe.toml", "PORT     = ", "PATH = "),
-			wantErr: "hook post_install env PATH is one bale sets",
+			wantErr: "hook post_install env PATH is one brrito sets",
 		},
 		{
 			name:    "env_home",
 			edit:    replace("recipe.toml", "PORT     = ", "HOME = "),
-			wantErr: "hook post_install env HOME is one bale sets",
+			wantErr: "hook post_install env HOME is one brrito sets",
 		},
 		{
 			// A locale of the recipe's would bring back the octal trace that
 			// hides a secret from redaction.
 			name:    "env_locale",
 			edit:    replace("recipe.toml", "PORT     = ", "LC_ALL = "),
-			wantErr: "hook post_install env LC_ALL is one bale sets",
+			wantErr: "hook post_install env LC_ALL is one brrito sets",
 		},
 		{
 			name:    "env_of_two_lines",

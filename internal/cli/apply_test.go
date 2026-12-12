@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// readDesired returns the instances bale.toml lists.
+// readDesired returns the instances brrito.toml lists.
 func readDesired(t *testing.T, f *host.Fake) []desired.Instance {
 	t.Helper()
 
@@ -30,11 +30,11 @@ func readDesired(t *testing.T, f *host.Fake) []desired.Instance {
 	return file.Instances
 }
 
-// writeDesired writes a file for bale apply.
+// writeDesired writes a file for brrito apply.
 func writeDesired(t *testing.T, f *host.Fake, path, content string) {
 	t.Helper()
 
-	require.NoError(t, f.MkdirAll("/etc/bale", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/brrito", 0o755))
 	require.NoError(t, f.MkdirAll("/root", 0o700))
 	require.NoError(t, f.WriteFile(path, []byte(content), 0o600))
 }
@@ -85,7 +85,7 @@ func TestInstall_Desired_Failed(t *testing.T) {
 
 	// The file says what an instance is, before the engine does.
 	_, err = run(t, a, "install", "torrent", "--owner=ze0s", "--name=demo")
-	require.EqualError(t, err, "could not add instance to /etc/bale/bale.toml: instance ze0s/demo is demo, not torrent")
+	require.EqualError(t, err, "could not add instance to /etc/brrito/brrito.toml: instance ze0s/demo is demo, not torrent")
 }
 
 // A hook that fails on an instance that was there keeps the rest of the
@@ -248,7 +248,7 @@ func TestRemove_Desired_Partway(t *testing.T) {
 	require.NoError(t, f.MkdirAll(testConfig+"/config.toml/kept", 0o755))
 
 	_, err := run(t, a, "remove", "demo", "--purge")
-	require.ErrorContains(t, err, "the remove of ze0s/demo did not finish: bale remove demo --purge takes the rest, and a bale apply before it keeps the config and data: ")
+	require.ErrorContains(t, err, "the remove of ze0s/demo did not finish: brrito remove demo --purge takes the rest, and a brrito apply before it keeps the config and data: ")
 	assert.Empty(t, readDesired(t, f))
 
 	out := mustRun(t, a, "apply")
@@ -273,7 +273,7 @@ set    = { libtorrent = "1.2" }
 `)
 
 	// The newest version with the variant is what an instance gets, as with
-	// bale install.
+	// brrito install.
 	out := mustRun(t, a, "apply")
 	assert.Contains(t, out, "ze0s/demo 2.0.0 is installed\n")
 	assert.Contains(t, out, "ze0s/torrent 5.3.0 libtorrent=1.2 is installed\n")
@@ -292,7 +292,7 @@ remove ze0s/demo
 `, mustRun(t, a, "apply", "--dry-run"))
 
 	out = mustRun(t, a, "apply")
-	assert.True(t, strings.HasSuffix(out, "keep file /home/ze0s/.config/demo/config.toml\nkeep dir /home/ze0s/.config/demo\ndelete artifact /var/lib/bale/instances/ze0s/demo/current\nkeep package ca-certificates\nze0s/demo is removed\n"), out)
+	assert.True(t, strings.HasSuffix(out, "keep file /home/ze0s/.config/demo/config.toml\nkeep dir /home/ze0s/.config/demo\ndelete artifact /var/lib/brrito/instances/ze0s/demo/current\nkeep package ca-certificates\nze0s/demo is removed\n"), out)
 
 	_, err := f.Stat(testConfig + "/config.toml")
 	require.NoError(t, err)
@@ -300,7 +300,7 @@ remove ze0s/demo
 	assert.Equal(t, []string{"torrent"}, listed(t, a))
 }
 
-// listed returns the names of the instances bale list prints.
+// listed returns the names of the instances brrito list prints.
 func listed(t *testing.T, a *app) []string {
 	t.Helper()
 
@@ -316,9 +316,9 @@ func listed(t *testing.T, a *app) []string {
 
 func TestApply_DryRun(t *testing.T) {
 	a, f := newTestApp(t)
-	writeDesired(t, f, "/root/bale.toml", "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n")
+	writeDesired(t, f, "/root/brrito.toml", "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n")
 
-	assert.Equal(t, "ze0s/demo 2.0.0\n"+indent(wantSteps), mustRun(t, a, "apply", "--config=/root/bale.toml", "--dry-run"))
+	assert.Equal(t, "ze0s/demo 2.0.0\n"+indent(wantSteps), mustRun(t, a, "apply", "--config=/root/brrito.toml", "--dry-run"))
 
 	// It writes nothing, not even the file --config names.
 	_, err := f.Stat(stateDir)
@@ -327,7 +327,7 @@ func TestApply_DryRun(t *testing.T) {
 	_, err = f.Stat(desiredPath)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
-	out := mustRun(t, a, "apply", "--config=/root/bale.toml", "--dry-run", "--output=json")
+	out := mustRun(t, a, "apply", "--config=/root/brrito.toml", "--dry-run", "--output=json")
 	assert.Contains(t, out, `"owner":"ze0s","name":"demo","recipe":"demo","version":"2.0.0"`)
 }
 
@@ -351,18 +351,18 @@ func TestApply_DryRun_JSONRemove(t *testing.T) {
 
 func TestApply_Config(t *testing.T) {
 	a, f := newTestApp(t)
-	writeDesired(t, f, "/root/bale.toml", "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\nset = { port = 7480 }\n")
+	writeDesired(t, f, "/root/brrito.toml", "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\nset = { port = 7480 }\n")
 
-	mustRun(t, a, "apply", "--config=/root/bale.toml")
+	mustRun(t, a, "apply", "--config=/root/brrito.toml")
 
 	// The file becomes the machine's.
 	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s", Set: map[string]string{"port": "7480"}}}, readDesired(t, f))
 
 	// A broken file changes nothing.
-	writeDesired(t, f, "/root/bale.toml", "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\n")
+	writeDesired(t, f, "/root/brrito.toml", "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\n")
 
-	_, err := run(t, a, "apply", "--config=/root/bale.toml")
-	require.EqualError(t, err, "invalid /root/bale.toml: invalid instance 1: no owner")
+	_, err := run(t, a, "apply", "--config=/root/brrito.toml")
+	require.EqualError(t, err, "invalid /root/brrito.toml: invalid instance 1: no owner")
 	assert.Equal(t, "7480", readDesired(t, f)[0].Set["port"])
 }
 
@@ -372,7 +372,7 @@ func TestApply_FirstFile(t *testing.T) {
 	mustRun(t, a, "install", "demo", "--owner=ze0s", "--name=second")
 	mustRun(t, a, "install", "torrent", "--owner=ze0s", "--version=5.3.0", "--set=libtorrent=1.2")
 
-	// A machine that bale set up before it kept the file.
+	// A machine that brrito set up before it kept the file.
 	require.NoError(t, f.Remove(desiredPath))
 
 	assert.Equal(t, `wait up to 1m for http://127.0.0.1:7474/healthz
@@ -413,13 +413,13 @@ owner  = "ze0s"
 
 	// A dry run shows the same.
 	out, err := run(t, a, "apply", "--dry-run")
-	require.ErrorContains(t, err, "removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since not every instance applied")
+	require.ErrorContains(t, err, "removed none of ze0s/demo, which /etc/brrito/brrito.toml does not list, since not every instance applied")
 	assert.NotContains(t, out, "remove ze0s/demo")
 
 	_, err = run(t, a, "apply")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "could not find recipe")
-	assert.Contains(t, err.Error(), "removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since not every instance applied")
+	assert.Contains(t, err.Error(), "removed none of ze0s/demo, which /etc/brrito/brrito.toml does not list, since not every instance applied")
 
 	assert.Equal(t, []string{"demo", "second"}, listed(t, a))
 }
@@ -445,7 +445,7 @@ name   = "keeper2"
 
 	// The environment gives the new instance its password, and the one that
 	// is installed keeps its own.
-	a.environ = []string{"BALE_SECRET_PASSWORD=from-the-environment"}
+	a.environ = []string{"BRRITO_SECRET_PASSWORD=from-the-environment"}
 
 	mustRun(t, a, "apply")
 	assert.Equal(t, kept, mustRun(t, a, "secret", "keeper", "password"))
@@ -486,7 +486,7 @@ func TestApply_Canceled(t *testing.T) {
 			entries: "\n[[instance]]\nrecipe = \"keeper\"\nowner = \"ze0s\"\n",
 			wantErr: []string{
 				"applied none of ze0s/keeper: context canceled",
-				"removed none of ze0s/demo, which /etc/bale/bale.toml does not list, since not every instance applied",
+				"removed none of ze0s/demo, which /etc/brrito/brrito.toml does not list, since not every instance applied",
 			},
 		},
 		{

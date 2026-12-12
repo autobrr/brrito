@@ -8,18 +8,18 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testStateDir = "/var/lib/bale"
-	testStoreDir = "/opt/bale/store"
+	testStateDir = "/var/lib/brrito"
+	testStoreDir = "/opt/brrito/store"
 	testHome     = "/home/ze0s"
 
 	testSHA256 = "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420"
@@ -233,7 +233,7 @@ func newEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo) {
 }
 
 // withEngine returns a new engine on a machine as it is, the way the next
-// run of bale finds it.
+// run of brrito finds it.
 func withEngine(t *testing.T, f *host.Fake) (*Engine, *host.Fake, *state.Repo) {
 	t.Helper()
 

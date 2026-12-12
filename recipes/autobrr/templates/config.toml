@@ -1,10 +1,10 @@
-# Written by bale when this instance was installed. bale does not touch the
+# Written by brrito when this instance was installed. brrito does not touch the
 # file again, so it is yours and autobrr's from here.
 #
-# Host and port are not in here. bale sets them on the service, and they win
+# Host and port are not in here. brrito sets them on the service, and they win
 # over this file. So does the base URL for as long as nginx serves this
-# instance: bale sets it to where the route is. To change the host or the port:
+# instance: brrito sets it to where the route is. To change the host or the port:
 #
-#   bale install autobrr --owner {{owner}} --name {{instance}} --set port=7475
+#   brrito install autobrr --owner {{owner}} --name {{instance}} --set port=7475
 #
 # Every option: https://autobrr.com/configuration/autobrr

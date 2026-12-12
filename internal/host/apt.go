@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 	defaultAptStates = "/var/lib/apt/extended_states"
 )
 
-// aptEnv has apt and dpkg ask nothing, and answer in the words bale reads.
+// aptEnv has apt and dpkg ask nothing, and answer in the words brrito reads.
 var aptEnv = []string{
 	"LC_ALL=C",
 	"DEBIAN_FRONTEND=noninteractive",

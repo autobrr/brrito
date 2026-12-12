@@ -4,22 +4,22 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testPath = "/etc/bale/bale.toml"
-	testLock = "/var/lib/bale/desired.lock"
+	testPath = "/etc/brrito/brrito.toml"
+	testLock = "/var/lib/brrito/desired.lock"
 )
 
 func TestRepo(t *testing.T) {
 	f := host.NewFake()
 	repo := NewRepo(f, testPath, testLock)
 
-	// A machine bale never wrote the file on has none.
+	// A machine brrito never wrote the file on has none.
 	_, err := repo.Read()
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
@@ -39,17 +39,17 @@ func TestRepo_ReadFrom(t *testing.T) {
 	f := host.NewFake()
 	repo := NewRepo(f, testPath, testLock)
 
-	_, err := repo.ReadFrom("/root/bale.toml")
-	require.ErrorContains(t, err, "could not read /root/bale.toml")
+	_, err := repo.ReadFrom("/root/brrito.toml")
+	require.ErrorContains(t, err, "could not read /root/brrito.toml")
 
 	require.NoError(t, f.MkdirAll("/root", 0o700))
-	require.NoError(t, f.WriteFile("/root/bale.toml", []byte("schema = 1\n[[instance]]\nowner = \"ze0s\"\n"), 0o600))
+	require.NoError(t, f.WriteFile("/root/brrito.toml", []byte("schema = 1\n[[instance]]\nowner = \"ze0s\"\n"), 0o600))
 
-	_, err = repo.ReadFrom("/root/bale.toml")
-	require.EqualError(t, err, "invalid /root/bale.toml: invalid instance 1: no recipe")
+	_, err = repo.ReadFrom("/root/brrito.toml")
+	require.EqualError(t, err, "invalid /root/brrito.toml: invalid instance 1: no recipe")
 }
 
-// bale applies the file as root, so it reads one that root alone can
+// brrito applies the file as root, so it reads one that root alone can
 // change, and that is no link it would replace at the next write.
 func TestRepo_Read_Owner(t *testing.T) {
 	tests := []struct {
@@ -60,29 +60,29 @@ func TestRepo_Read_Owner(t *testing.T) {
 		{
 			name:  "other_owner",
 			setup: func(t *testing.T, f *host.Fake) { t.Helper(); require.NoError(t, f.Chown(testPath, 1000, 0)) },
-			want:  "/etc/bale/bale.toml can be changed by others than root, and bale applies it as root: make it root's, mode 600",
+			want:  "/etc/brrito/brrito.toml can be changed by others than root, and brrito applies it as root: make it root's, mode 600",
 		},
 		{
 			name:  "group_writable",
 			setup: func(t *testing.T, f *host.Fake) { t.Helper(); require.NoError(t, f.Chmod(testPath, 0o620)) },
-			want:  "/etc/bale/bale.toml can be changed by others than root, and bale applies it as root: make it root's, mode 600",
+			want:  "/etc/brrito/brrito.toml can be changed by others than root, and brrito applies it as root: make it root's, mode 600",
 		},
 		{
 			name: "symlink",
 			setup: func(t *testing.T, f *host.Fake) {
 				t.Helper()
-				require.NoError(t, f.WriteFile("/root/bale.toml", []byte("schema = 1\n"), 0o600))
+				require.NoError(t, f.WriteFile("/root/brrito.toml", []byte("schema = 1\n"), 0o600))
 				require.NoError(t, f.Remove(testPath))
-				require.NoError(t, f.Symlink("/root/bale.toml", testPath))
+				require.NoError(t, f.Symlink("/root/brrito.toml", testPath))
 			},
-			want: "/etc/bale/bale.toml is a symlink, and bale writes the file itself: put the file there",
+			want: "/etc/brrito/brrito.toml is a symlink, and brrito writes the file itself: put the file there",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := host.NewFake()
-			require.NoError(t, f.MkdirAll("/etc/bale", 0o755))
+			require.NoError(t, f.MkdirAll("/etc/brrito", 0o755))
 			require.NoError(t, f.MkdirAll("/root", 0o700))
 			require.NoError(t, f.WriteFile(testPath, []byte("schema = 1\n"), 0o600))
 			tt.setup(t, f)
@@ -112,11 +112,11 @@ func TestRepo_ReadFrom_NotAFile(t *testing.T) {
 
 func TestRepo_Read_Broken(t *testing.T) {
 	f := host.NewFake()
-	require.NoError(t, f.MkdirAll("/etc/bale", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/brrito", 0o755))
 	require.NoError(t, f.WriteFile(testPath, []byte("schema = 2\n"), 0o600))
 
 	_, err := NewRepo(f, testPath, testLock).Read()
-	require.EqualError(t, err, "/etc/bale/bale.toml has schema 2, and this bale reads 1")
+	require.EqualError(t, err, "/etc/brrito/brrito.toml has schema 2, and this brrito reads 1")
 }
 
 func TestRepo_Write_Invalid(t *testing.T) {

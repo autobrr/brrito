@@ -139,12 +139,12 @@ func TestParse_Apt_Errors(t *testing.T) {
 		{
 			name:    "release_missing",
 			apt:     strings.Replace(testApt, `"ubuntu-22.04" = ["libicu70"]`, "", 1),
-			wantErr: "apt.release does not name ubuntu-22.04, and has to name every release bale supports: debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04",
+			wantErr: "apt.release does not name ubuntu-22.04, and has to name every release brrito supports: debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04",
 		},
 		{
 			name:    "release_unknown",
 			apt:     strings.Replace(testApt, `debian-12      = ["libicu72"]`, "debian-12 = [\"libicu72\"]\ndebian-11 = [\"libicu67\"]", 1),
-			wantErr: "apt.release names 'debian-11', which is not a release bale supports",
+			wantErr: "apt.release names 'debian-11', which is not a release brrito supports",
 		},
 		{
 			name:    "release_invalid_name",

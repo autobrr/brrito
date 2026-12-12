@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,8 +13,8 @@ import (
 
 const (
 	testDomain = "box.example.com"
-	testChain  = "/var/lib/bale/certificates/" + testDomain + "/fullchain.pem"
-	testKey    = "/var/lib/bale/certificates/" + testDomain + "/privkey.pem"
+	testChain  = "/var/lib/brrito/certificates/" + testDomain + "/fullchain.pem"
+	testKey    = "/var/lib/brrito/certificates/" + testDomain + "/privkey.pem"
 )
 
 func TestRenew(t *testing.T) {
@@ -27,8 +27,8 @@ func TestRenew(t *testing.T) {
 
 	out := mustRun(t, a, "install", "shield", "--set", "domain="+testDomain)
 	assert.Contains(t, out, "create certificate "+testDomain+"\n")
-	assert.Contains(t, out, "create timer bale-renew.timer\n")
-	assert.Contains(t, readFile(t, f, "/etc/systemd/system/bale-renew.service"), "ExecStart=/usr/local/bin/bale renew\n")
+	assert.Contains(t, out, "create timer brrito-renew.timer\n")
+	assert.Contains(t, readFile(t, f, "/etc/systemd/system/brrito-renew.service"), "ExecStart=/usr/local/bin/brrito renew\n")
 
 	assert.Equal(t, "no certificate is due\n", mustRun(t, a, "renew"))
 	assert.JSONEq(t, "[]", mustRun(t, a, "renew", "-o", "json"))
@@ -73,7 +73,7 @@ func TestRenew_Fails(t *testing.T) {
 	require.NoError(t, f.Remove(testChain))
 	require.NoError(t, f.Remove(testKey))
 
-	// nginx refuses its config over a file of the admin's own, so bale
+	// nginx refuses its config over a file of the admin's own, so brrito
 	// asks for no certificate.
 	f.OnRun(func(cmd host.Command) (host.Result, error) {
 		if cmd.Name != "/usr/sbin/nginx" {

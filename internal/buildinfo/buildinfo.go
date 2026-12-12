@@ -4,7 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // Set at build time with -ldflags.

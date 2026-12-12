@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/go-acme/lego/v5/acme"
 	"github.com/go-acme/lego/v5/certcrypto"
@@ -54,14 +54,14 @@ type Client struct {
 // path answers gives, where the proxy serves /.well-known/acme-challenge/
 // from.
 func NewClient(f files, client *http.Client, answers func(token string) string, userAgent string) *Client {
-	// lego logs each step it takes to the process's standard error. bale
+	// lego logs each step it takes to the process's standard error. brrito
 	// says what it does itself, and reports what lego returns.
 	legolog.SetDefault(slog.New(slog.DiscardHandler))
 
 	return &Client{files: f, http: client, answers: answers, userAgent: userAgent}
 }
 
-// account is bale's account with one authority, as its file keeps it.
+// account is brrito's account with one authority, as its file keeps it.
 type account struct {
 	Server string `json:"server"`
 	Email  string `json:"email,omitzero"`
@@ -200,7 +200,7 @@ func (c *Client) account(accountPath, server, email string) (*account, error) {
 		kept := &account{}
 
 		if err := json.Unmarshal(data, kept); err != nil {
-			return nil, errors.Wrap(err, "could not read the account with the certificate authority, which bale makes anew once the file is gone: %s", accountPath)
+			return nil, errors.Wrap(err, "could not read the account with the certificate authority, which brrito makes anew once the file is gone: %s", accountPath)
 		}
 
 		if kept.Server != server || kept.Email != email {
@@ -208,7 +208,7 @@ func (c *Client) account(accountPath, server, email string) (*account, error) {
 		}
 
 		if kept.key, err = parseKey(kept.Key); err != nil {
-			return nil, errors.Wrap(err, "could not read the account with the certificate authority, which bale makes anew once the file is gone: %s", accountPath)
+			return nil, errors.Wrap(err, "could not read the account with the certificate authority, which brrito makes anew once the file is gone: %s", accountPath)
 		}
 
 		return kept, nil

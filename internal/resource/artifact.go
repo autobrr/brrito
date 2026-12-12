@@ -8,9 +8,9 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindArtifact = "artifact"
@@ -193,7 +193,7 @@ func (a *Artifact) point(target string) error {
 	return nil
 }
 
-// Stays is always false: the link is bale's own and holds nothing of the
+// Stays is always false: the link is brrito's own and holds nothing of the
 // user's.
 func (a *Artifact) Stays(_ bool) bool {
 	return false

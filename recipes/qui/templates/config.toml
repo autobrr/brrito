@@ -1,10 +1,10 @@
-# Written by bale when this instance was installed. bale does not touch the
+# Written by brrito when this instance was installed. brrito does not touch the
 # file again, so it is yours and qui's from here.
 #
-# Host and port are not in here. bale sets them on the service, and they win
+# Host and port are not in here. brrito sets them on the service, and they win
 # over this file. To change one:
 #
-#   bale install qui --owner {{owner}} --name {{instance}} --set port=7477
+#   brrito install qui --owner {{owner}} --name {{instance}} --set port=7477
 #
 # Every option: https://getqui.com/docs/configuration/reference
 

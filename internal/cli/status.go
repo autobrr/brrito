@@ -8,7 +8,7 @@ func CommandStatus(a *app) *cobra.Command {
 	var command = &cobra.Command{
 		Use:     "status <name>",
 		Short:   "Show an installed app and whether it is up",
-		Example: "  bale status autobrr\n  bale status autobrr --output=json",
+		Example: "  brrito status autobrr\n  brrito status autobrr --output=json",
 		Args:    cobra.ExactArgs(1),
 	}
 
@@ -47,7 +47,7 @@ func CommandList(a *app) *cobra.Command {
 	var command = &cobra.Command{
 		Use:     "list",
 		Short:   "List installed apps",
-		Example: "  bale list\n  bale list --output=json",
+		Example: "  brrito list\n  brrito list --output=json",
 		Args:    cobra.NoArgs,
 	}
 

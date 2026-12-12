@@ -4,15 +4,15 @@ import (
 	"context"
 	"io/fs"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
-	desiredPath = "/etc/bale/bale.toml"
+	desiredPath = "/etc/brrito/brrito.toml"
 	desiredLock = stateDir + "/desired.lock"
 )
 
@@ -28,7 +28,7 @@ type desiredRepo interface {
 
 // lockDesired takes the lock on the file, which a command holds from reading
 // it until its apply ends. A dry run writes nothing, so it takes none, and
-// leaves a machine bale never ran on as it was.
+// leaves a machine brrito never ran on as it was.
 func (a *app) lockDesired(dryRun bool) (func(), error) {
 	if dryRun {
 		return func() {}, nil
@@ -67,7 +67,7 @@ func (a *app) desiredFile(ctx context.Context, e engineService) (*desired.File, 
 	for _, status := range statuses {
 		instances = append(instances, status.Instance)
 
-		// A recipe this bale no longer ships leaves the entry all it has.
+		// A recipe this brrito no longer ships leaves the entry all it has.
 		if r, err := e.Recipe(status.Instance.Recipe); err == nil {
 			recipes[r.Name] = r
 		}
@@ -103,7 +103,7 @@ func request(entry desired.Instance, secrets, secretEnv map[string]string) engin
 	}
 }
 
-// asked is the entry the flags of bale install stand for.
+// asked is the entry the flags of brrito install stand for.
 func asked(req engine.Request) desired.Instance {
 	return desired.Instance{
 		Recipe:  req.Recipe,

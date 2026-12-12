@@ -8,27 +8,27 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/proxy"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/proxy"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
 	// certificatesDir holds a directory per name the machine has a
 	// certificate for. The keys in it are root's alone.
-	certificatesDir                   = "/var/lib/bale/certificates"
+	certificatesDir                   = "/var/lib/brrito/certificates"
 	certificatesDirPerm resource.Perm = 0o700
 
 	// The authority and the proxy's workers read the answer to the
 	// authority's question.
 	challengeDirPerm resource.Perm = 0o755
 
-	// accountPath keeps bale's account with the certificate authority.
-	accountPath = "/var/lib/bale/acme/account.json"
+	// accountPath keeps brrito's account with the certificate authority.
+	accountPath = "/var/lib/brrito/acme/account.json"
 
-	renewTimer = "bale-renew.timer"
+	renewTimer = "brrito-renew.timer"
 )
 
 // certificateIssuer asks a certificate authority for a certificate.
@@ -37,11 +37,11 @@ type certificateIssuer interface {
 }
 
 // SetCertificates gives the engine what a proxy with a domain needs: the
-// way to ask a certificate authority, and the path of the bale that the
+// way to ask a certificate authority, and the path of the brrito that the
 // renewal timer runs.
-func (e *Engine) SetCertificates(issuer certificateIssuer, bale string) {
+func (e *Engine) SetCertificates(issuer certificateIssuer, brrito string) {
 	e.issuer = issuer
-	e.bale = bale
+	e.brrito = brrito
 }
 
 // checkTLS checks what a proxy is told about https. Each value goes into the
@@ -65,7 +65,7 @@ func checkTLS(inputs map[string]string) error {
 		}
 	}
 
-	// A URL with a login in it would go into state and bale.toml as it is.
+	// A URL with a login in it would go into state and brrito.toml as it is.
 	server := inputs[recipe.ProxyServerInput]
 	if parsed, err := url.Parse(server); err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || strings.ContainsFunc(server, unicode.IsSpace) {
 		return errors.Invalid("invalid %s '%s': must be an https URL", recipe.ProxyServerInput, server)
@@ -79,7 +79,7 @@ func checkTLS(inputs map[string]string) error {
 }
 
 // tlsConfig builds what a proxy that serves https with a certificate of
-// bale's has on top of proxyConfig. A proxy that gets its own certificate
+// brrito's has on top of proxyConfig. A proxy that gets its own certificate
 // has none of it: its server says all there is, and it keeps what the
 // authority gave it with its own data.
 //
@@ -156,11 +156,11 @@ func (e *Engine) tlsConfig(i *instance) ([]managed, error) {
 }
 
 // The timer runs twice a day, at a time of its own, so that the machines
-// bale is on do not all ask the authority in the same minute. Persistent
+// brrito is on do not all ask the authority in the same minute. Persistent
 // has a machine that was off at the time run it once it is up.
-const renewTimerUnit = `# Written by bale, which writes it again on every apply. A change made here is lost.
+const renewTimerUnit = `# Written by brrito, which writes it again on every apply. A change made here is lost.
 [Unit]
-Description=Renew the certificates bale keeps, twice a day
+Description=Renew the certificates brrito keeps, twice a day
 
 [Timer]
 OnCalendar=*-*-* 00,12:00:00
@@ -172,15 +172,15 @@ WantedBy=timers.target
 `
 
 func (e *Engine) renewService() string {
-	return `# Written by bale, which writes it again on every apply. A change made here is lost.
+	return `# Written by brrito, which writes it again on every apply. A change made here is lost.
 [Unit]
-Description=Renew the certificates bale keeps
+Description=Renew the certificates brrito keeps
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=` + execProgram(e.bale) + ` renew
+ExecStart=` + execProgram(e.brrito) + ` renew
 `
 }
 

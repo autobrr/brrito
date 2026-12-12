@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +34,7 @@ sha256 = "abc"
 `
 
 func TestParse(t *testing.T) {
-	f, err := Parse("bale.toml", []byte(testFile))
+	f, err := Parse("brrito.toml", []byte(testFile))
 	require.NoError(t, err)
 
 	assert.Equal(t, []Instance{
@@ -52,7 +52,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestParse_Empty(t *testing.T) {
-	f, err := Parse("bale.toml", []byte("schema = 1\n"))
+	f, err := Parse("brrito.toml", []byte("schema = 1\n"))
 	require.NoError(t, err)
 	assert.Empty(t, f.Instances)
 }
@@ -63,11 +63,11 @@ func TestParse_Errors(t *testing.T) {
 		data string
 		want string
 	}{
-		{name: "no_schema", data: "", want: "bale.toml has no schema, and this bale reads schema = 1"},
-		{name: "newer_schema", data: "schema = 2", want: "bale.toml has schema 2, and this bale reads 1"},
-		{name: "syntax", data: "schema = 1\n[[instance]\n", want: "could not parse bale.toml"},
-		{name: "unknown_key", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nport = 7474\n", want: "could not parse bale.toml: unknown key"},
-		{name: "upper_case_key", data: "schema = 1\n[[instance]]\nRecipe = \"autobrr\"\nowner = \"ze0s\"\n", want: "could not parse bale.toml: unknown key 'Recipe' in instance 1, and keys are lower case"},
+		{name: "no_schema", data: "", want: "brrito.toml has no schema, and this brrito reads schema = 1"},
+		{name: "newer_schema", data: "schema = 2", want: "brrito.toml has schema 2, and this brrito reads 1"},
+		{name: "syntax", data: "schema = 1\n[[instance]\n", want: "could not parse brrito.toml"},
+		{name: "unknown_key", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nport = 7474\n", want: "could not parse brrito.toml: unknown key"},
+		{name: "upper_case_key", data: "schema = 1\n[[instance]]\nRecipe = \"autobrr\"\nowner = \"ze0s\"\n", want: "could not parse brrito.toml: unknown key 'Recipe' in instance 1, and keys are lower case"},
 		{
 			// The decoder would read both as recipe, and keep the last.
 			name: "key_in_two_cases",
@@ -76,11 +76,11 @@ func TestParse_Errors(t *testing.T) {
 		},
 		{name: "upper_case_set", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\n[instance.SET]\nport = 1\n", want: "unknown key 'SET' in instance 1"},
 		{name: "upper_case_top", data: "Schema = 1\n", want: "unknown key 'Schema', and keys are lower case"},
-		{name: "single_table", data: "schema = 1\n[instance]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\n", want: "could not parse bale.toml: each instance is an [[instance]] table"},
-		{name: "set_float", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { port = 74.74 }\n", want: "invalid instance 1 in bale.toml: set port must be a string, a whole number or a boolean"},
+		{name: "single_table", data: "schema = 1\n[instance]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\n", want: "could not parse brrito.toml: each instance is an [[instance]] table"},
+		{name: "set_float", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { port = 74.74 }\n", want: "invalid instance 1 in brrito.toml: set port must be a string, a whole number or a boolean"},
 		{name: "set_array", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { port = [1] }\n", want: "set port must be a string"},
 		{name: "set_no_name", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nset = { \"\" = 1 }\n", want: "invalid instance 1: a value is set with no name"},
-		{name: "no_recipe", data: "schema = 1\n[[instance]]\nowner = \"ze0s\"\n", want: "invalid bale.toml: invalid instance 1: no recipe"},
+		{name: "no_recipe", data: "schema = 1\n[[instance]]\nowner = \"ze0s\"\n", want: "invalid brrito.toml: invalid instance 1: no recipe"},
 		{name: "bad_owner", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"../root\"\n", want: "invalid instance owner '../root'"},
 		{name: "bad_name", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nname = \"Autobrr\"\n", want: "invalid instance name 'Autobrr'"},
 		{name: "sha256_alone", data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nsha256 = \"abc\"\n", want: "a sha256 pins the build at a url, and no url was given"},
@@ -88,7 +88,7 @@ func TestParse_Errors(t *testing.T) {
 			// The engine uses a name once on a machine, whoever owns it.
 			name: "name_twice",
 			data: "schema = 1\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"anna\"\n",
-			want: "invalid bale.toml: two instances are named autobrr",
+			want: "invalid brrito.toml: two instances are named autobrr",
 		},
 		{
 			name: "name_twice_by_default",
@@ -99,7 +99,7 @@ func TestParse_Errors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse("bale.toml", []byte(tt.data))
+			_, err := Parse("brrito.toml", []byte(tt.data))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 		})
@@ -141,8 +141,8 @@ ssl = true
 zero = '0123'
 `, string(data))
 
-	// What bale writes, it reads back as it was.
-	back, err := Parse("bale.toml", data)
+	// What brrito writes, it reads back as it was.
+	back, err := Parse("brrito.toml", data)
 	require.NoError(t, err)
 	assert.Equal(t, f, back)
 }
@@ -151,7 +151,7 @@ func TestEncode_Empty(t *testing.T) {
 	data, err := (&File{}).Encode()
 	require.NoError(t, err)
 
-	back, err := Parse("bale.toml", data)
+	back, err := Parse("brrito.toml", data)
 	require.NoError(t, err)
 	assert.Empty(t, back.Instances)
 }
@@ -196,7 +196,7 @@ func TestFile_Ask(t *testing.T) {
 			want:  Instance{Recipe: "qbittorrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"port": "8080"}},
 		},
 		{
-			// A url without a version names the build as bale install does:
+			// A url without a version names the build as brrito install does:
 			// the engine keeps the name the instance's custom build has.
 			name:  "url_replaces_build",
 			entry: &custom,
@@ -310,7 +310,7 @@ func TestFromState(t *testing.T) {
 			Variants: map[string]string{"libtorrent": "2.1"},
 		},
 		{
-			// A recipe this bale no longer ships keeps all.
+			// A recipe this brrito no longer ships keeps all.
 			Owner: "ze0s", Name: "gone",
 			Recipe: "gone", Version: "1.0.0",
 			Inputs: map[string]string{"port": "9000"},
@@ -365,7 +365,7 @@ owner = 'ze0s'
 recipe = 'nginx'
 `, string(data))
 
-	back, err := Parse("bale.toml", data)
+	back, err := Parse("brrito.toml", data)
 	require.NoError(t, err)
 	assert.Equal(t, f, back)
 
@@ -379,11 +379,11 @@ recipe = 'nginx'
 	assert.Equal(t, []Instance{{Recipe: "autobrr", Owner: "ze0s"}}, back.Instances)
 
 	// An owner written as empty is none.
-	back, err = Parse("bale.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"nginx\"\nowner = \"\"\n"))
+	back, err = Parse("brrito.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"nginx\"\nowner = \"\"\n"))
 	require.NoError(t, err)
 	assert.Equal(t, []Instance{{Recipe: "nginx"}}, back.Instances)
 
-	_, err = Parse("bale.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"nginx\"\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nname = \"nginx\"\n"))
+	_, err = Parse("brrito.toml", []byte("schema = 1\n[[instance]]\nrecipe = \"nginx\"\n[[instance]]\nrecipe = \"autobrr\"\nowner = \"ze0s\"\nname = \"nginx\"\n"))
 	require.ErrorContains(t, err, "two instances are named nginx")
 }
 
@@ -419,7 +419,7 @@ func TestFile_CheckRecipes(t *testing.T) {
 		{name: "each_as_its_recipe_says", entries: []Instance{{Recipe: "autobrr", Owner: "ze0s"}, {Recipe: "nginx"}}},
 		{
 			// The engine refuses it alone, and applies the others.
-			name:    "recipe_bale_does_not_have",
+			name:    "recipe_brrito_does_not_have",
 			entries: []Instance{{Recipe: "gone"}, {Recipe: "gone", Owner: "ze0s", Name: "gone2"}},
 		},
 		{
@@ -568,7 +568,7 @@ func TestOrdered(t *testing.T) {
 			wantErr: "ze0s/two, ze0s/three each need what another of them provides, so none can go first",
 		},
 		{
-			name:    "a_recipe_bale_does_not_have",
+			name:    "a_recipe_brrito_does_not_have",
 			entries: []Instance{{Recipe: "gone", Owner: "ze0s"}, {Recipe: "site", Owner: "ze0s"}, {Recipe: "nginx"}},
 			want:    []string{"ze0s/gone", "nginx", "ze0s/site"},
 		},

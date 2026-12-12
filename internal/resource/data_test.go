@@ -8,15 +8,15 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testDataDir = "/var/lib/bale/instances/ze0s/autobrr/data"
+	testDataDir = "/var/lib/brrito/instances/ze0s/autobrr/data"
 	testDB      = testConfigDir + "/autobrr.db"
 	testWAL     = testConfigDir + "/autobrr.db-wal"
 )

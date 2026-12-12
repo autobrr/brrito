@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testUserRecipe is a proxy that bale downloads, and that runs as a user of
+// testUserRecipe is a proxy that brrito downloads, and that runs as a user of
 // its own.
 const testUserRecipe = `schema      = 1
 name        = "caddy"
@@ -18,7 +18,7 @@ provides    = ["proxy"]
 
 [inputs.user]
 type    = "string"
-default = "bale"
+default = "brrito"
 
 [secrets.password]
 form = "bcrypt"
@@ -102,7 +102,7 @@ func TestParse_User_Errors(t *testing.T) {
 		{name: "a_home_that_is_var_lib", from: `home = "/var/lib/caddy"`, to: `home = "/var/lib"`, wantErr: "invalid user home '/var/lib'"},
 		{name: "a_home_below_another", from: `home = "/var/lib/caddy"`, to: `home = "/var/lib/caddy/data"`, wantErr: "invalid user home '/var/lib/caddy/data'"},
 		{name: "a_home_that_leads_up", from: `home = "/var/lib/caddy"`, to: `home = "/var/lib/.."`, wantErr: "invalid user home '/var/lib/..'"},
-		{name: "the_home_of_bale", from: `home = "/var/lib/caddy"`, to: `home = "/var/lib/bale"`, wantErr: "invalid user home '/var/lib/bale'"},
+		{name: "the_home_of_brrito", from: `home = "/var/lib/caddy"`, to: `home = "/var/lib/brrito"`, wantErr: "invalid user home '/var/lib/brrito'"},
 		{name: "a_home_with_a_variable", from: `home = "/var/lib/caddy"`, to: `home = "/var/lib/{{instance}}"`, wantErr: "invalid user home '/var/lib/{{instance}}'"},
 		{name: "a_package", from: "default = \"prebuilt\"\n\n[source.prebuilt]\nbins = [\"caddy\"]\n", to: "default = \"package\"\n\n[source.package]\nname = \"caddy\"\n", wantErr: "user does not go with source.package, whose package brings its own user"},
 		{name: "a_variant", from: "[source]", to: "[variants.flavor]\nvalues = [\"core\", \"full\"]\ndefault = \"core\"\n\n[source]", wantErr: "user does not go with variants: the app has no owner, and keeps what it writes in its user's home"},
@@ -114,9 +114,9 @@ func TestParse_User_Errors(t *testing.T) {
 		{name: "a_reload_of_two_lines", from: "caddy reload --config", to: `caddy reload\n--config`, wantErr: "service reload must be one line and not blank"},
 		{name: "a_blank_reload", from: `"{{bin}}/caddy reload --config /etc/caddy/Caddyfile --force"`, to: `" "`, wantErr: "service reload must be one line and not blank"},
 		{name: "a_secret_in_the_reload", from: "caddy reload --config", to: "caddy reload {{secrets.password}} --config", wantErr: "service reload: variable 'secrets.password' is a secret"},
-		{name: "a_capability_bale_does_not_give", from: `["CAP_NET_BIND_SERVICE"]`, to: `["CAP_SYS_ADMIN"]`, wantErr: "service capability 'CAP_SYS_ADMIN' is not one a recipe can give: CAP_NET_BIND_SERVICE"},
+		{name: "a_capability_brrito_does_not_give", from: `["CAP_NET_BIND_SERVICE"]`, to: `["CAP_SYS_ADMIN"]`, wantErr: "service capability 'CAP_SYS_ADMIN' is not one a recipe can give: CAP_NET_BIND_SERVICE"},
 		{name: "a_capability_twice", from: `["CAP_NET_BIND_SERVICE"]`, to: `["CAP_NET_BIND_SERVICE", "CAP_NET_BIND_SERVICE"]`, wantErr: "service capabilities list 'CAP_NET_BIND_SERVICE' twice"},
-		{name: "a_proxy_without_reload", from: "reload       = \"{{bin}}/caddy reload --config /etc/caddy/Caddyfile --force\"\n", to: "", wantErr: "proxy of type caddy needs a [user] and a service with reload and notify, which bale has it read its config with"},
+		{name: "a_proxy_without_reload", from: "reload       = \"{{bin}}/caddy reload --config /etc/caddy/Caddyfile --force\"\n", to: "", wantErr: "proxy of type caddy needs a [user] and a service with reload and notify, which brrito has it read its config with"},
 		{name: "a_proxy_without_notify", from: "notify       = true\n", to: "", wantErr: "proxy of type caddy needs a [user] and a service with reload and notify"},
 		{name: "a_proxy_without_a_user", from: userTable, to: "", wantErr: "service capabilities are for an app with a [user] of its own"},
 		{name: "the_proxy_of_a_package", from: `type = "caddy"`, to: `type = "nginx"`, wantErr: "proxy needs source.package and the unit its package ships"},

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,7 +65,7 @@ func newBareEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo, *certStore) 
 	return e, f, repo, artifacts
 }
 
-// bale installs the CA certificates it checks a download against, for a
+// brrito installs the CA certificates it checks a download against, for a
 // recipe that lists no package at all, and before the download.
 func TestInstall_CACertificates(t *testing.T) {
 	e, f, repo, artifacts := newBareEngine(t)
@@ -76,10 +76,10 @@ func TestInstall_CACertificates(t *testing.T) {
 	assert.Equal(t, []string{"create package ca-certificates", "create artifact " + demoLink}, summary(plan)[:2])
 	assert.Equal(t, 1, artifacts.adds)
 	assert.Equal(t, map[string]string{caCertificates: "manual", "openssl": "auto"}, marks(t, f, caCertificates, "openssl"))
-	assert.Equal(t, map[string]string{caCertificates: `{"installed_by_bale":true}`}, packageAttrs(t, repo, demoKey))
+	assert.Equal(t, map[string]string{caCertificates: `{"installed_by_brrito":true}`}, packageAttrs(t, repo, demoKey))
 
 	// The next instance of the same run finds them there, and knows from
-	// the first that bale installed them.
+	// the first that brrito installed them.
 	plan, err = e.Install(t.Context(), demo2Request)
 	require.NoError(t, err)
 
@@ -131,9 +131,9 @@ func TestInstall_CACertificates_NotOnTheMirrors(t *testing.T) {
 	assertNotInstalled(t, f, repo)
 }
 
-// An instance that an older bale installed has no record of the package.
+// An instance that an older brrito installed has no record of the package.
 // The next apply records it, and leaves the app running.
-func TestInstall_CACertificates_FromOlderBale(t *testing.T) {
+func TestInstall_CACertificates_FromOlderBrrito(t *testing.T) {
 	tests := []struct {
 		name string
 		// auto has apt hold the package for another's sake, as on a
@@ -145,7 +145,7 @@ func TestInstall_CACertificates_FromOlderBale(t *testing.T) {
 		wantChanges bool
 	}{
 		{name: "installed_by_hand", wantStep: "none package ca-certificates", wantAttrs: `{}`},
-		{name: "held_auto", auto: true, wantStep: "update package ca-certificates", wantAttrs: `{"installed_by_bale":true}`, wantChanges: true},
+		{name: "held_auto", auto: true, wantStep: "update package ca-certificates", wantAttrs: `{"installed_by_brrito":true}`, wantChanges: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,7 +163,7 @@ func TestInstall_CACertificates_FromOlderBale(t *testing.T) {
 			require.NoError(t, repo.Store(instance))
 
 			// The install above took a package held auto over, which the
-			// older bale did not.
+			// older brrito did not.
 			f.PutPackage(caCertificates, tt.auto)
 
 			plan, err := e.Install(t.Context(), demoRequest)

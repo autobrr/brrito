@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // File is one file of a proxy's config: where it goes and what it holds.
@@ -49,7 +49,7 @@ var rxpDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z
 
 // CheckDomain reports whether a name can be the one a machine has a
 // certificate for. A certificate authority gives none for an address, and
-// one for *.example.com takes a proof this bale cannot give.
+// one for *.example.com takes a proof this brrito cannot give.
 func CheckDomain(domain string) error {
 	if len(domain) > 253 || !rxpDomain.MatchString(domain) {
 		return errors.New("invalid domain '%s': must be a name such as box.example.com, in lower case, and no address", domain)

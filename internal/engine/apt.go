@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // osRelease names the machine's distro and its release.
@@ -24,7 +24,7 @@ var rxpReleasePart = regexp.MustCompile(`^[a-z0-9._-]+$`)
 // recipe lists them. The package that is the app itself comes last, so that
 // what it needs beside it is there when its scripts start it.
 //
-// A package another instance records as installed by bale stays so here,
+// A package another instance records as installed by brrito stays so here,
 // though it is installed by hand by now. The last instance that needs it
 // then hands it back, whichever installed it. handOver covers an instance
 // planned before another installed the package.
@@ -59,8 +59,8 @@ func (e *Engine) packages(i *instance) ([]managed, error) {
 
 // packageNames lists the apt packages the instance needs on this machine.
 //
-// The first is bale's own: the CA certificates it checks a server against,
-// for an instance bale fetches something for. A minimal image comes without
+// The first is brrito's own: the CA certificates it checks a server against,
+// for an instance brrito fetches something for. A minimal image comes without
 // them, and the download or the request to a certificate authority would
 // fail. It is a package of the instance like the recipe's, so the last
 // instance that needs it hands it back. A recipe that lists it for its app
@@ -84,7 +84,7 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 	return names, nil
 }
 
-// fetches reports whether bale itself asks a server over https for the
+// fetches reports whether brrito itself asks a server over https for the
 // instance: for the build it runs, or for its certificate. It goes by what
 // the instance is and not by what this apply has left to fetch, so the
 // package stays the instance's from one apply to the next.
@@ -144,15 +144,15 @@ func (e *Engine) release() (string, error) {
 
 	// Debian's testing and unstable name no VERSION_ID.
 	if !rxpReleasePart.MatchString(id) || !rxpReleasePart.MatchString(version) {
-		return "", errors.New("could not read the machine's release: %s names no ID and VERSION_ID that bale can use", osRelease)
+		return "", errors.New("could not read the machine's release: %s names no ID and VERSION_ID that brrito can use", osRelease)
 	}
 
 	return id + "-" + version, nil
 }
 
 // otherPackages reads the apt packages every other instance records, each
-// with whether bale installed it. A package in it is one another instance
-// needs. There is no state for the whole machine, so this is how bale counts
+// with whether brrito installed it. A package in it is one another instance
+// needs. There is no state for the whole machine, so this is how brrito counts
 // the instances that need a package.
 func (e *Engine) otherPackages(key state.Key) (map[string]bool, error) {
 	keys, err := e.state.List()
@@ -180,8 +180,8 @@ func (e *Engine) otherPackages(key state.Key) (map[string]bool, error) {
 			return nil, err
 		}
 
-		for name, installedByBale := range recorded {
-			others[name] = others[name] || installedByBale
+		for name, installedByBrrito := range recorded {
+			others[name] = others[name] || installedByBrrito
 		}
 	}
 
@@ -189,7 +189,7 @@ func (e *Engine) otherPackages(key state.Key) (map[string]bool, error) {
 }
 
 // recordedPackages reads the apt packages an instance records, each with
-// whether bale installed it.
+// whether brrito installed it.
 func (e *Engine) recordedPackages(instance *state.Instance) (map[string]bool, error) {
 	recorded := make(map[string]bool)
 
@@ -203,7 +203,7 @@ func (e *Engine) recordedPackages(instance *state.Instance) (map[string]bool, er
 			return nil, errors.Wrap(err, "could not read state of instance: %s", instance.Key)
 		}
 
-		recorded[r.ID] = p.InstalledByBale
+		recorded[r.ID] = p.InstalledByBrrito
 	}
 
 	return recorded, nil
@@ -237,29 +237,29 @@ func (e *Engine) sharePackages(key state.Key, resources []managed) error {
 	return nil
 }
 
-// recordsBalePackage says whether recorded holds an apt package that bale
+// recordsBrritoPackage says whether recorded holds an apt package that brrito
 // installed. Only such a package is handed back, so only its remove needs to
-// know which packages the other instances need. Every instance bale
+// know which packages the other instances need. Every instance brrito
 // downloads for records the CA certificates, which most machines had before
-// bale: reading the others for those would let one unreadable instance
+// brrito: reading the others for those would let one unreadable instance
 // block the remove of every app.
-func recordsBalePackage(recorded []state.Resource) bool {
+func recordsBrritoPackage(recorded []state.Resource) bool {
 	return slices.ContainsFunc(recorded, func(r state.Resource) bool {
 		if r.Kind != resource.KindPackage {
 			return false
 		}
 
 		var attrs struct {
-			InstalledByBale bool `json:"installed_by_bale"`
+			InstalledByBrrito bool `json:"installed_by_brrito"`
 		}
 
-		// A record that cannot be read counts as bale's, so the remove
+		// A record that cannot be read counts as brrito's, so the remove
 		// reads the others as it did before.
 		if err := json.Unmarshal(r.Attrs, &attrs); err != nil {
 			return true
 		}
 
-		return attrs.InstalledByBale
+		return attrs.InstalledByBrrito
 	})
 }
 
@@ -277,17 +277,17 @@ func isPackage(r managed) bool {
 	return ok
 }
 
-// handOver passes on that bale installed a package to the other instances
+// handOver passes on that brrito installed a package to the other instances
 // that record it, when this one lets go of the package. Their records may
 // say the package was there before them: someone removed it since, or held
-// it for another's sake, and bale installed it again. The last of them then
+// it for another's sake, and brrito installed it again. The last of them then
 // hands it back.
 //
 // It writes the other instances' state outside the journal. What it writes
 // holds whatever becomes of this apply or remove.
 func (e *Engine) handOver(key state.Key, r managed) error {
 	p, ok := r.(*resource.Package)
-	if !ok || !p.InstalledByBale {
+	if !ok || !p.InstalledByBrrito {
 		return nil
 	}
 
@@ -319,7 +319,7 @@ func (e *Engine) handOver(key state.Key, r managed) error {
 		}
 
 		// record writes nothing for one that says so already.
-		theirs.InstalledByBale = true
+		theirs.InstalledByBrrito = true
 
 		attrs, err := theirs.Attrs()
 		if err != nil {

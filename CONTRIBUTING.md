@@ -1,6 +1,6 @@
-# Contributing to bale
+# Contributing to brrito
 
-bale is a seedbox app installer for Debian and Ubuntu. This guide covers how to build, test and submit changes. [AGENTS.md](AGENTS.md) holds the code style, and it applies to people as much as to agents.
+brrito is a seedbox app installer for Debian and Ubuntu. This guide covers how to build, test and submit changes. [AGENTS.md](AGENTS.md) holds the code style, and it applies to people as much as to agents.
 
 ## Before you start
 
@@ -8,11 +8,11 @@ Open an issue first for anything beyond a small fix, so the approach is agreed b
 
 ## Development setup
 
-You need the Go version named in `go.mod`, and `make`. bale is pure Go and builds with `CGO_ENABLED=0`.
+You need the Go version named in `go.mod`, and `make`. brrito is pure Go and builds with `CGO_ENABLED=0`.
 
 | Command | What it does |
 |---|---|
-| `make build` | Build the binary to `bin/bale` |
+| `make build` | Build the binary to `bin/brrito` |
 | `make test` | Run the tests with the race detector |
 | `make lint` | Run golangci-lint. `make lint-fix` applies its fixes |
 | `make fmt` | Format with gofmt and gci |
@@ -26,7 +26,7 @@ You need the Go version named in `go.mod`, and `make`. bale is pure Go and build
 
 ## End-to-end tests
 
-The e2e suite in `test/e2e` runs bale on real machines. Each test launches a throwaway [Incus](https://linuxcontainers.org/incus/) instance, pushes the binary into it and runs it there. You need Incus [installed and initialized](https://linuxcontainers.org/incus/docs/main/installing/), and your user in the `incus-admin` group.
+The e2e suite in `test/e2e` runs brrito on real machines. Each test launches a throwaway [Incus](https://linuxcontainers.org/incus/) instance, pushes the binary into it and runs it there. You need Incus [installed and initialized](https://linuxcontainers.org/incus/docs/main/installing/), and your user in the `incus-admin` group.
 
 | Command | What it does |
 |---|---|
@@ -37,7 +37,7 @@ The e2e suite in `test/e2e` runs bale on real machines. Each test launches a thr
 
 A test that installs an app downloads its release, so instances need a way out to the internet. On a host that also runs Docker they have none until Docker's firewall rules let them through, which the Incus docs [describe](https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker).
 
-Set `BALE_E2E_KEEP=1` to keep the instance of a failed test. Its name is in the test log, and `incus exec <name> -- bash` opens a shell in it.
+Set `BRRITO_E2E_KEEP=1` to keep the instance of a failed test. Its name is in the test log, and `incus exec <name> -- bash` opens a shell in it.
 
 ## Submitting a change
 

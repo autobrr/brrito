@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,11 +20,11 @@ func TestRemove(t *testing.T) {
 		{
 			name: "keeps_config",
 			args: []string{"remove", "demo"},
-			want: `delete unit bale-demo.service
+			want: `delete unit brrito-demo.service
 delete file /home/ze0s/.config/demo/managed.conf
 keep file /home/ze0s/.config/demo/config.toml
 keep dir /home/ze0s/.config/demo
-delete artifact /var/lib/bale/instances/ze0s/demo/current
+delete artifact /var/lib/brrito/instances/ze0s/demo/current
 keep package ca-certificates
 ze0s/demo is removed
 `,
@@ -33,11 +33,11 @@ ze0s/demo is removed
 		{
 			name: "purge",
 			args: []string{"remove", "demo", "--purge"},
-			want: `delete unit bale-demo.service
+			want: `delete unit brrito-demo.service
 delete file /home/ze0s/.config/demo/managed.conf
 delete file /home/ze0s/.config/demo/config.toml
 delete dir /home/ze0s/.config/demo
-delete artifact /var/lib/bale/instances/ze0s/demo/current
+delete artifact /var/lib/brrito/instances/ze0s/demo/current
 keep package ca-certificates
 ze0s/demo is removed
 `,
@@ -45,16 +45,16 @@ ze0s/demo is removed
 		{
 			name: "json",
 			args: []string{"remove", "demo", "--purge", "--output=json"},
-			want: `{"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"unit","id":"bale-demo.service"}
-{"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"unit","id":"bale-demo.service"}
+			want: `{"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"unit","id":"brrito-demo.service"}
+{"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"unit","id":"brrito-demo.service"}
 {"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"file","id":"/home/ze0s/.config/demo/managed.conf"}
 {"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"file","id":"/home/ze0s/.config/demo/managed.conf"}
 {"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"file","id":"/home/ze0s/.config/demo/config.toml"}
 {"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"file","id":"/home/ze0s/.config/demo/config.toml"}
 {"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"dir","id":"/home/ze0s/.config/demo"}
 {"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"dir","id":"/home/ze0s/.config/demo"}
-{"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"artifact","id":"/var/lib/bale/instances/ze0s/demo/current"}
-{"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"artifact","id":"/var/lib/bale/instances/ze0s/demo/current"}
+{"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"artifact","id":"/var/lib/brrito/instances/ze0s/demo/current"}
+{"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"artifact","id":"/var/lib/brrito/instances/ze0s/demo/current"}
 {"type":"step","owner":"ze0s","name":"demo","action":"keep","kind":"package","id":"ca-certificates"}
 {"type":"step_done","owner":"ze0s","name":"demo","action":"keep","kind":"package","id":"ca-certificates"}
 `,

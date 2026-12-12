@@ -6,14 +6,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// drift changes a file bale manages, deletes the unit and stops the app.
+// drift changes a file brrito manages, deletes the unit and stops the app.
 func drift(t *testing.T, f *host.Fake) {
 	t.Helper()
 
@@ -44,7 +44,7 @@ func TestDoctor(t *testing.T) {
 	assert.Equal(t, `ze0s/demo: needs repair
   file /home/ze0s/.config/demo/managed.conf is changed
     sha256: 1d59d7dc5bca04823bcaff04ea3b53f55be3c135343f903782d5d1eebdd64d0b, and should be 6db9b92caeb7616185d384fede9115cb18fae5140fbbdd46ae6d658d84f861c3
-  unit bale-demo.service is missing
+  unit brrito-demo.service is missing
   unhealthy, could not reach: http://127.0.0.1:7474/healthz: connection refused
 ze0s/second: ok
 `, out)
@@ -62,7 +62,7 @@ ze0s/second: ok
 		"changes": true,
 		"steps": [
 			{"action": "none", "kind": "package", "id": "ca-certificates"},
-			{"action": "none", "kind": "artifact", "id": "/var/lib/bale/instances/ze0s/demo/current"},
+			{"action": "none", "kind": "artifact", "id": "/var/lib/brrito/instances/ze0s/demo/current"},
 			{"action": "none", "kind": "dir", "id": "/home/ze0s/.config/demo"},
 			{"action": "none", "kind": "file", "id": "/home/ze0s/.config/demo/config.toml"},
 			{
@@ -75,7 +75,7 @@ ze0s/second: ok
 					"want": "6db9b92caeb7616185d384fede9115cb18fae5140fbbdd46ae6d658d84f861c3"
 				}]
 			},
-			{"action": "create", "kind": "unit", "id": "bale-demo.service"}
+			{"action": "create", "kind": "unit", "id": "brrito-demo.service"}
 		],
 		"health_check": {
 			"url": "http://127.0.0.1:7474/healthz",
@@ -91,7 +91,7 @@ func TestDoctor_Unhealthy(t *testing.T) {
 
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
 
-	// All bale installed is in place, and the app hangs.
+	// All brrito installed is in place, and the app hangs.
 	f.OnHTTP(func(string) (int, error) { return 503, nil })
 
 	out, err := run(t, a, "doctor")
@@ -99,7 +99,7 @@ func TestDoctor_Unhealthy(t *testing.T) {
 	assert.Equal(t, "ze0s/demo: needs repair\n  unhealthy, answered 503\n", out)
 }
 
-// The app answers and a file bale manages was changed. The plan alone finds
+// The app answers and a file brrito manages was changed. The plan alone finds
 // that.
 func TestDoctor_Changed(t *testing.T) {
 	a, f := newTestApp(t)
@@ -118,7 +118,7 @@ func TestDoctor_Changed(t *testing.T) {
 }
 
 // A file an older recipe seeded and this one no longer has stays with the
-// user, and doctor says so until a repair lets bale forget it.
+// user, and doctor says so until a repair lets brrito forget it.
 func TestDoctor_NoLongerNeeded(t *testing.T) {
 	a, f := newTestApp(t)
 
@@ -144,7 +144,7 @@ func TestDoctor_NoLongerNeeded(t *testing.T) {
 	assert.Equal(t, "ze0s/demo: ok\n", mustRun(t, a, "doctor"))
 }
 
-// An instance doctor cannot check, here one whose recipe this bale no longer
+// An instance doctor cannot check, here one whose recipe this brrito no longer
 // has, is a problem of its own, and the others are still checked.
 func TestDoctor_CannotCheck(t *testing.T) {
 	a, f := newTestApp(t)
@@ -212,7 +212,7 @@ ze0s/demo needs no repair
 	drift(t, f)
 
 	assert.Equal(t, `update file /home/ze0s/.config/demo/managed.conf
-create unit bale-demo.service
+create unit brrito-demo.service
 wait up to 1m for http://127.0.0.1:7474/healthz
 ze0s/demo is repaired
 `, mustRun(t, a, "repair", "demo"))
@@ -230,8 +230,8 @@ ze0s/demo needs no repair
 	assert.Equal(t, []string{
 		`{"type":"step","owner":"ze0s","name":"demo","action":"update","kind":"file","id":"/home/ze0s/.config/demo/managed.conf"}`,
 		`{"type":"step_done","owner":"ze0s","name":"demo","action":"update","kind":"file","id":"/home/ze0s/.config/demo/managed.conf"}`,
-		`{"type":"step","owner":"ze0s","name":"demo","action":"create","kind":"unit","id":"bale-demo.service"}`,
-		`{"type":"step_done","owner":"ze0s","name":"demo","action":"create","kind":"unit","id":"bale-demo.service"}`,
+		`{"type":"step","owner":"ze0s","name":"demo","action":"create","kind":"unit","id":"brrito-demo.service"}`,
+		`{"type":"step_done","owner":"ze0s","name":"demo","action":"create","kind":"unit","id":"brrito-demo.service"}`,
 		`{"type":"health_wait","owner":"ze0s","name":"demo","url":"http://127.0.0.1:7474/healthz"}`,
 		`{"type":"healthy","owner":"ze0s","name":"demo","url":"http://127.0.0.1:7474/healthz"}`,
 	}, lines(mustRun(t, a, "repair", "demo", "--output=json")))

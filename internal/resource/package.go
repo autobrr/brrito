@@ -5,8 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindPackage = "package"
@@ -51,22 +51,22 @@ func (l *PackageLists) update(ctx context.Context) error {
 // beside its app. It is installed and marked as installed by hand, so that
 // apt autoremove leaves it.
 //
-// bale never removes a package. One that bale installed goes back to apt as
+// brrito never removes a package. One that brrito installed goes back to apt as
 // installed for another's sake once no instance needs it, and apt autoremove
 // takes it when nothing else depends on it.
 type Package struct {
 	Name string `json:"-"`
-	// InstalledByBale says bale installed the package. That covers one that
-	// apt held for another package's sake, which bale installs by name and
+	// InstalledByBrrito says brrito installed the package. That covers one that
+	// apt held for another package's sake, which brrito installs by name and
 	// so marks as installed by hand. A package that was installed by hand
-	// before bale is left as it is.
+	// before brrito is left as it is.
 	//
 	// Diff sets it when it finds the package missing or held for another's
 	// sake, since Apply then installs it.
-	InstalledByBale bool `json:"installed_by_bale,omitzero"`
+	InstalledByBrrito bool `json:"installed_by_brrito,omitzero"`
 
 	// known is what the records said of the package before Diff: whether
-	// bale installed it. Apply goes back to it when someone installed the
+	// brrito installed it. Apply goes back to it when someone installed the
 	// package by hand since Diff.
 	known bool
 	// shared says another instance needs the package too, which keeps
@@ -79,13 +79,13 @@ type Package struct {
 	apt      apt
 }
 
-func NewPackage(apt apt, lists *PackageLists, name string, installedByBale bool) *Package {
+func NewPackage(apt apt, lists *PackageLists, name string, installedByBrrito bool) *Package {
 	return &Package{
-		Name:            name,
-		InstalledByBale: installedByBale,
-		known:           installedByBale,
-		lists:           lists,
-		apt:             apt,
+		Name:              name,
+		InstalledByBrrito: installedByBrrito,
+		known:             installedByBrrito,
+		lists:             lists,
+		apt:               apt,
 	}
 }
 
@@ -141,13 +141,13 @@ func (p *Package) Diff(ctx context.Context) (Change, error) {
 
 	switch {
 	case !found.Installed:
-		p.InstalledByBale = true
+		p.InstalledByBrrito = true
 
 		return Change{Action: ActionCreate}, nil
 
 	case found.Auto:
 		// apt autoremove would take it once what pulled it in goes.
-		p.InstalledByBale = true
+		p.InstalledByBrrito = true
 
 		return update([]Difference{{Field: "mark", Have: "auto", Want: "manual"}}), nil
 	}
@@ -160,7 +160,7 @@ func (p *Package) Diff(ctx context.Context) (Change, error) {
 // sake.
 //
 // A package that someone installed by hand since Diff is left as it is, and
-// is no longer bale's, so Attrs changes. The window between the check here
+// is no longer brrito's, so Attrs changes. The window between the check here
 // and apt's run stays open.
 func (p *Package) Apply(ctx context.Context) error {
 	if p.recorded {
@@ -173,7 +173,7 @@ func (p *Package) Apply(ctx context.Context) error {
 	}
 
 	if found.Installed && !found.Auto {
-		p.InstalledByBale = p.known
+		p.InstalledByBrrito = p.known
 
 		return nil
 	}
@@ -191,18 +191,18 @@ func (p *Package) Apply(ctx context.Context) error {
 	return nil
 }
 
-// Stays is always true: bale never removes a package, and Delete hands one
-// that bale installed back to apt.
+// Stays is always true: brrito never removes a package, and Delete hands one
+// that brrito installed back to apt.
 func (p *Package) Stays(_ bool) bool {
 	return true
 }
 
-// Delete marks a package that bale installed as installed for another's sake,
+// Delete marks a package that brrito installed as installed for another's sake,
 // unless another instance needs it. apt autoremove takes it once nothing
 // depends on it. A purge does the same, and so does nothing to a package that
-// someone installed by hand before bale.
+// someone installed by hand before brrito.
 func (p *Package) Delete(ctx context.Context, _ bool) error {
-	if !p.InstalledByBale || p.shared {
+	if !p.InstalledByBrrito || p.shared {
 		return nil
 	}
 
@@ -241,7 +241,7 @@ func (p *Package) Snapshot(ctx context.Context) (jsontext.Value, error) {
 	return data, nil
 }
 
-// Restore puts back the mark the package had. bale never removes a package,
+// Restore puts back the mark the package had. brrito never removes a package,
 // so one that was missing or held for another's sake goes back to apt as
 // held for another's sake, which is as close to missing as apt autoremove
 // makes it. One that another instance needs by now stays as it is, as in

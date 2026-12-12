@@ -26,11 +26,11 @@ func TestCaddyPaths(t *testing.T) {
 	c := Caddy{}
 
 	assert.Equal(t, "/etc/caddy/Caddyfile", c.ServerPath())
-	assert.Equal(t, []string{"/etc/caddy", "/etc/caddy/bale", "/etc/caddy/bale/routes"}, c.Dirs())
+	assert.Equal(t, []string{"/etc/caddy", "/etc/caddy/brrito", "/etc/caddy/brrito/routes"}, c.Dirs())
 	assert.Equal(t, "caddy", c.User())
 	assert.Equal(t,
-		"/var/lib/bale/instances/@machine/caddy/current/bin/caddy validate --config /etc/caddy/Caddyfile",
-		c.Check("/var/lib/bale/instances/@machine/caddy/current/bin").String())
+		"/var/lib/brrito/instances/@machine/caddy/current/bin/caddy validate --config /etc/caddy/Caddyfile",
+		c.Check("/var/lib/brrito/instances/@machine/caddy/current/bin").String())
 
 	server, err := c.Server(Site{})
 	require.NoError(t, err)
@@ -38,11 +38,11 @@ func TestCaddyPaths(t *testing.T) {
 
 	logins, err := c.Logins("ze0s", testHash)
 	require.NoError(t, err)
-	assert.Equal(t, "/etc/caddy/bale/login", logins.Path)
+	assert.Equal(t, "/etc/caddy/brrito/login", logins.Path)
 
 	route, err := c.Route(Route{Instance: "autobrr", Port: "7474"})
 	require.NoError(t, err)
-	assert.Equal(t, "/etc/caddy/bale/routes/autobrr.caddy", route.Path)
+	assert.Equal(t, "/etc/caddy/brrito/routes/autobrr.caddy", route.Path)
 	assert.Equal(t, route.Path, c.RoutePath("autobrr"))
 }
 
@@ -50,16 +50,16 @@ func TestCaddyServer(t *testing.T) {
 	got, err := caddyServer(Site{})
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 {
 	# Caddy takes its config from this file alone. caddy reload hands it
 	# over through a socket that only Caddy's user and root open.
-	admin unix//run/bale-caddy/admin.sock
+	admin unix//run/brrito-caddy/admin.sock
 	persist_config off
 }
 
-(bale_routes) {
-	import /etc/caddy/bale/routes/*.caddy
+(brrito_routes) {
+	import /etc/caddy/brrito/routes/*.caddy
 
 	handle {
 		respond 404
@@ -67,7 +67,7 @@ func TestCaddyServer(t *testing.T) {
 }
 
 :80 {
-	import bale_routes
+	import brrito_routes
 }
 `, got)
 
@@ -87,11 +87,11 @@ func TestCaddyServer_Domain(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 {
 	# Caddy takes its config from this file alone. caddy reload hands it
 	# over through a socket that only Caddy's user and root open.
-	admin unix//run/bale-caddy/admin.sock
+	admin unix//run/brrito-caddy/admin.sock
 	persist_config off
 
 	# The authority may write here about the certificate.
@@ -101,8 +101,8 @@ func TestCaddyServer_Domain(t *testing.T) {
 	auto_https disable_redirects
 }
 
-(bale_routes) {
-	import /etc/caddy/bale/routes/*.caddy
+(brrito_routes) {
+	import /etc/caddy/brrito/routes/*.caddy
 
 	handle {
 		respond 404
@@ -110,7 +110,7 @@ func TestCaddyServer_Domain(t *testing.T) {
 }
 
 box.example.com {
-	import bale_routes
+	import brrito_routes
 }
 
 :80 {
@@ -129,11 +129,11 @@ func TestCaddyServer_NoRedirect(t *testing.T) {
 	assert.NotContains(t, got, "redir ")
 	assert.True(t, strings.HasSuffix(got, `
 box.example.com {
-	import bale_routes
+	import brrito_routes
 }
 
 :80 {
-	import bale_routes
+	import brrito_routes
 }
 `), got)
 }
@@ -171,9 +171,9 @@ func TestCaddyLogins(t *testing.T) {
 	file, err := Caddy{}.Logins("ze0s", testHash)
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
-basic_auth bcrypt bale {
+basic_auth bcrypt brrito {
 	ze0s `+testHash+`
 }
 `, file.Content)
@@ -192,11 +192,11 @@ func TestCaddyRoute(t *testing.T) {
 	got, err := caddyRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true})
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 handle /sonarr {
 	route {
-		import /etc/caddy/bale/login
+		import /etc/caddy/brrito/login
 		redir * /sonarr/{?query} 301
 	}
 }
@@ -204,7 +204,7 @@ handle /sonarr {
 handle /sonarr/* {
 	handle {
 		route {
-			import /etc/caddy/bale/login
+			import /etc/caddy/brrito/login
 			# The login is the proxy's, and the app has no use for it.
 			request_header -Authorization
 			reverse_proxy 127.0.0.1:8989 {
@@ -224,7 +224,7 @@ func TestCaddyRoute_NoLogin(t *testing.T) {
 	got, err := caddyRoute(Route{Instance: "autobrr", Port: "7474", Strip: true, SkipAuth: []string{"/api"}})
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 handle /autobrr {
 	route {
@@ -254,11 +254,11 @@ func TestCaddyRoute_SkipAuth(t *testing.T) {
 	got, err := caddyRoute(Route{Instance: "my.app", Port: "7474", BasicAuth: true, Strip: true, SkipAuth: []string{"/api", "/feed.v1"}})
 	require.NoError(t, err)
 
-	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
+	assert.Equal(t, `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
 handle /my.app {
 	route {
-		import /etc/caddy/bale/login
+		import /etc/caddy/brrito/login
 		redir * /my.app/{?query} 301
 	}
 }
@@ -312,7 +312,7 @@ handle /my.app/* {
 
 	handle {
 		route {
-			import /etc/caddy/bale/login
+			import /etc/caddy/brrito/login
 			# The login is the proxy's, and the app has no use for it.
 			request_header -Authorization
 			uri strip_prefix /my.app
@@ -356,9 +356,9 @@ func TestCaddyRefusal(t *testing.T) {
 
 	// What caddy validate prints for a directive it does not know.
 	output := `{"level":"info","ts":1797087324.2792087,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}
-{"level":"error","ts":1797087324.2793171,"msg":"adapting config using caddyfile: /etc/caddy/bale/routes/autobrr.caddy:2: unrecognized directive: bogus"}
+{"level":"error","ts":1797087324.2793171,"msg":"adapting config using caddyfile: /etc/caddy/brrito/routes/autobrr.caddy:2: unrecognized directive: bogus"}
 `
-	assert.Equal(t, "adapting config using caddyfile: /etc/caddy/bale/routes/autobrr.caddy:2: unrecognized directive: bogus", c.Refusal(output))
+	assert.Equal(t, "adapting config using caddyfile: /etc/caddy/brrito/routes/autobrr.caddy:2: unrecognized directive: bogus", c.Refusal(output))
 
 	// Anything else it says is passed on whole.
 	assert.Equal(t, "Error: no such file", c.Refusal("Error: no such file\n"))

@@ -7,13 +7,13 @@ import (
 func CommandRepair(a *app) *cobra.Command {
 	var command = &cobra.Command{
 		Use:   "repair <name>",
-		Short: "Put an installed app back the way bale installed it",
-		Long: `Put an installed app back the way bale installed it.
+		Short: "Put an installed app back the way brrito installed it",
+		Long: `Put an installed app back the way brrito installed it.
 
 A repair keeps the version, the variants and the inputs of the app, and a
 custom build. It writes again what was deleted or changed, and starts the app
 if it is stopped. To see what a repair would do, run doctor.`,
-		Example: "  bale repair autobrr",
+		Example: "  brrito repair autobrr",
 		Args:    cobra.ExactArgs(1),
 	}
 

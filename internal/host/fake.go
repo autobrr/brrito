@@ -12,7 +12,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // maxSymlinks is how many symlinks one lookup follows before it gives up, as
@@ -26,7 +26,7 @@ const maxSymlinks = 40
 // dpkg starts with no package installed, and its apt with no lists fetched.
 //
 // The conformance tests in this package hold it to the behavior of Local, with
-// one deliberate difference. Local resolves a relative path against bale's
+// one deliberate difference. Local resolves a relative path against brrito's
 // working directory, which no engine code may rely on, so Fake refuses one.
 type Fake struct {
 	m sync.Mutex

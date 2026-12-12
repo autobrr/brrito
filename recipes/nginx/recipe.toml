@@ -4,15 +4,15 @@ description = "Web server and reverse proxy"
 homepage    = "https://nginx.org"
 provides    = ["proxy"]
 
-# One login for the machine, in front of every app nginx serves. bale secret
-# nginx prints the password. bale init asks for the inputs marked ask.
+# One login for the machine, in front of every app nginx serves. brrito secret
+# nginx prints the password. brrito init asks for the inputs marked ask.
 [inputs.user]
 type        = "string"
 description = "User of the login in front of the apps"
-default     = "bale"
+default     = "brrito"
 ask         = true
 
-# With a domain, bale gets a certificate for it from the certificate
+# With a domain, brrito gets a certificate for it from the certificate
 # authority, serves the apps over https on port 443, and sends port 80 there.
 # The authority asks the machine on port 80 under that name, so the name has
 # to lead to this machine and port 80 has to be open to the internet. Setting
@@ -61,7 +61,7 @@ name = "nginx"
 [service]
 unit = "nginx.service"
 
-# bale's server takes the requests on port 80 that no other site names, in
+# brrito's server takes the requests on port 80 that no other site names, in
 # place of the package's default site, and serves each app that has a route
 # under /<instance>/. With a domain, a second server does the same on port
 # 443.

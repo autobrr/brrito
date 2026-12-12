@@ -3,7 +3,7 @@ package engine
 import (
 	"time"
 
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/state"
 )
 
 type EventType string

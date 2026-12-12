@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/incus"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/recipes"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/incus"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,17 +79,17 @@ func settled(t *testing.T, instance *incus.Instance, name string) {
 
 	sh(t, instance, `
 for try in $(seq 120); do
-	if bale status `+name+` --output=json | grep --quiet '"ok":true'; then exit 0; fi
+	if brrito status `+name+` --output=json | grep --quiet '"ok":true'; then exit 0; fi
 	sleep 1
 done
-bale status `+name+`
+brrito status `+name+`
 exit 1
 `)
 }
 
 // TestUpgrade takes every app whose lock has a version before its newest
 // from that version to the newest: held by the version it was installed
-// with, moved by bale upgrade once the entry allows it, and put back, data
+// with, moved by brrito upgrade once the entry allows it, and put back, data
 // and all, when the next build fails.
 func TestUpgrade(t *testing.T) {
 	c, err := catalog.NewCatalog(recipes.FS)
@@ -130,22 +130,22 @@ func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newes
 
 	name := r.Name
 	key := owner + "/" + name
-	dir := "/var/lib/bale/instances/" + key
+	dir := "/var/lib/brrito/instances/" + key
 
-	bale(t, instance, "install", name, "--owner", owner, "--version", previous)
+	brrito(t, instance, "install", name, "--owner", owner, "--version", previous)
 	assertUp(t, instance, name)
 	require.Equal(t, previous, status(t, instance, name).Version)
 
 	// The version of the install holds the app, and the upgrade says so.
-	out := bale(t, instance, "upgrade", name)
+	out := brrito(t, instance, "upgrade", name)
 	assert.Contains(t, out, key+" is up to date on "+previous+"\n")
-	assert.Contains(t, out, key+" is held from "+newest+" by its version in /etc/bale/bale.toml\n")
+	assert.Contains(t, out, key+" is held from "+newest+" by its version in /etc/brrito/brrito.toml\n")
 
 	// No install moves an app to a newer version its entry allows.
-	bale(t, instance, "install", name, "--owner", owner, "--version", "latest")
+	brrito(t, instance, "install", name, "--owner", owner, "--version", "latest")
 	require.Equal(t, previous, status(t, instance, name).Version)
 
-	out = bale(t, instance, "upgrade", name)
+	out = brrito(t, instance, "upgrade", name)
 	assert.Contains(t, out, key+" is moved from "+previous+" to "+newest+"\n")
 	assert.Equal(t, r.Data != nil, strings.Contains(out, "keep data "+dir+"/data\n"), out)
 
@@ -155,8 +155,8 @@ func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newes
 	// Neither the copy of the data nor the journal outlives the upgrade,
 	// and nothing is left to repair.
 	sh(t, instance, "[ ! -e "+dir+"/data ] && [ ! -e "+dir+"/journal.json ]")
-	bale(t, instance, "doctor", name)
-	assert.Contains(t, bale(t, instance, "upgrade", name), key+" is up to date on "+newest+"\n")
+	brrito(t, instance, "doctor", name)
+	assert.Contains(t, brrito(t, instance, "upgrade", name), key+" is up to date on "+newest+"\n")
 
 	if r.Data == nil {
 		return
@@ -168,7 +168,7 @@ func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newes
 
 	build, sum := brokenBuild(t, instance, r, name)
 
-	res, err := instance.Exec(t.Context(), "bale", "install", name, "--owner", owner, "--url", build, "--sha256", sum)
+	res, err := instance.Exec(t.Context(), "brrito", "install", name, "--owner", owner, "--url", build, "--sha256", sum)
 	require.Error(t, err, "stdout: %s", res.Stdout)
 	assert.Contains(t, res.Stdout, "keep data "+dir+"/data\n")
 	assert.Contains(t, res.Stdout, "failed, undoing the changes\n")
@@ -181,5 +181,5 @@ func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newes
 	settled(t, instance, name)
 	assertUp(t, instance, name)
 	assert.Equal(t, newest, status(t, instance, name).Version)
-	bale(t, instance, "doctor", name)
+	brrito(t, instance, "doctor", name)
 }

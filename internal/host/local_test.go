@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,12 +49,12 @@ func TestLocal_Run(t *testing.T) {
 		},
 		{
 			name: "env_is_added",
-			args: args{cmd: Command{Name: "sh", Args: []string{"-c", `echo "$BALE_TEST_VALUE"`}, Env: []string{"BALE_TEST_VALUE=set"}}},
+			args: args{cmd: Command{Name: "sh", Args: []string{"-c", `echo "$BRRITO_TEST_VALUE"`}, Env: []string{"BRRITO_TEST_VALUE=set"}}},
 			want: Result{Stdout: "set\n"},
 		},
 		{
 			name: "own_environment_is_kept",
-			args: args{cmd: Command{Name: "sh", Args: []string{"-c", `test -n "$PATH"`}, Env: []string{"BALE_TEST_VALUE=set"}}},
+			args: args{cmd: Command{Name: "sh", Args: []string{"-c", `test -n "$PATH"`}, Env: []string{"BRRITO_TEST_VALUE=set"}}},
 		},
 		{
 			name: "dir",
@@ -63,8 +63,8 @@ func TestLocal_Run(t *testing.T) {
 		},
 		{
 			name: "user_gets_env_alone",
-			args: args{cmd: Command{Name: "/usr/bin/env", User: currentUser(t), Env: []string{"BALE_TEST_VALUE=set"}}},
-			want: Result{Stdout: "BALE_TEST_VALUE=set\n"},
+			args: args{cmd: Command{Name: "/usr/bin/env", User: currentUser(t), Env: []string{"BRRITO_TEST_VALUE=set"}}},
+			want: Result{Stdout: "BRRITO_TEST_VALUE=set\n"},
 		},
 		{
 			name: "user_with_no_env_gets_none",
@@ -72,12 +72,12 @@ func TestLocal_Run(t *testing.T) {
 		},
 		{
 			name:    "unknown_user",
-			args:    args{cmd: Command{Name: "true", User: "bale-test-no-such-user"}},
+			args:    args{cmd: Command{Name: "true", User: "brrito-test-no-such-user"}},
 			wantErr: true,
 		},
 		{
 			name:    "command_not_found",
-			args:    args{cmd: Command{Name: "bale-test-no-such-command"}},
+			args:    args{cmd: Command{Name: "brrito-test-no-such-command"}},
 			wantErr: true,
 		},
 	}
@@ -110,11 +110,11 @@ func currentUser(t *testing.T) string {
 }
 
 // testUser is the user a test of a command run as a user switches to:
-// BALE_TEST_USER, which CI sets for its run as root, or bale's own.
+// BRRITO_TEST_USER, which CI sets for its run as root, or brrito's own.
 func testUser(t *testing.T) string {
 	t.Helper()
 
-	if name := os.Getenv("BALE_TEST_USER"); name != "" {
+	if name := os.Getenv("BRRITO_TEST_USER"); name != "" {
 		return name
 	}
 
@@ -125,8 +125,8 @@ func testUser(t *testing.T) string {
 func sharedDir(t *testing.T) string {
 	t.Helper()
 
-	// t.TempDir is in a directory only bale's own user can enter.
-	dir, err := os.MkdirTemp("", "bale-host-test-")
+	// t.TempDir is in a directory only brrito's own user can enter.
+	dir, err := os.MkdirTemp("", "brrito-host-test-")
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -137,13 +137,13 @@ func sharedDir(t *testing.T) string {
 	return dir
 }
 
-// A user other than bale's own needs root to switch to. CI runs this test as
-// root, with BALE_TEST_USER naming a user it made with a group besides its
+// A user other than brrito's own needs root to switch to. CI runs this test as
+// root, with BRRITO_TEST_USER naming a user it made with a group besides its
 // own.
 func TestLocal_Run_OtherUser(t *testing.T) {
-	name := os.Getenv("BALE_TEST_USER")
+	name := os.Getenv("BRRITO_TEST_USER")
 	if os.Geteuid() != 0 || name == "" {
-		t.Skip("needs root and BALE_TEST_USER to switch users")
+		t.Skip("needs root and BRRITO_TEST_USER to switch users")
 	}
 
 	other, err := user.Lookup(name)
@@ -152,7 +152,7 @@ func TestLocal_Run_OtherUser(t *testing.T) {
 	groups, err := other.GroupIds()
 	require.NoError(t, err)
 	require.NotEmpty(t, slices.DeleteFunc(slices.Clone(groups), func(g string) bool { return g == other.Gid }),
-		"BALE_TEST_USER needs a group besides its own")
+		"BRRITO_TEST_USER needs a group besides its own")
 
 	l := NewLocal()
 
@@ -221,11 +221,11 @@ func TestLocal_Run_UserLeftovers(t *testing.T) {
 	assertGone(t, marker)
 }
 
-// A kill of bale kills a command it runs as a user. The test runs itself
-// again as the bale to kill, with BALE_TEST_DIES_WITH naming the file for
+// A kill of brrito kills a command it runs as a user. The test runs itself
+// again as the brrito to kill, with BRRITO_TEST_DIES_WITH naming the file for
 // the command's pid.
-func TestLocal_Run_DiesWithBale(t *testing.T) {
-	if marker := os.Getenv("BALE_TEST_DIES_WITH"); marker != "" {
+func TestLocal_Run_DiesWithBrrito(t *testing.T) {
+	if marker := os.Getenv("BRRITO_TEST_DIES_WITH"); marker != "" {
 		_, _ = NewLocal().Run(t.Context(), Command{
 			Name: "/bin/sh",
 			Args: []string{"-c", "echo $$ > " + marker + "; sleep 30"},
@@ -239,9 +239,9 @@ func TestLocal_Run_DiesWithBale(t *testing.T) {
 	marker := filepath.Join(sharedDir(t), "command")
 
 	//nolint:gosec // G204: the test binary runs itself.
-	bale := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLocal_Run_DiesWithBale$")
-	bale.Env = append(os.Environ(), "BALE_TEST_DIES_WITH="+marker)
-	require.NoError(t, bale.Start())
+	brrito := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLocal_Run_DiesWithBrrito$")
+	brrito.Env = append(os.Environ(), "BRRITO_TEST_DIES_WITH="+marker)
+	require.NoError(t, brrito.Start())
 
 	require.Eventually(t, func() bool {
 		data, err := os.ReadFile(marker)
@@ -249,8 +249,8 @@ func TestLocal_Run_DiesWithBale(t *testing.T) {
 		return err == nil && strings.HasSuffix(string(data), "\n")
 	}, 10*time.Second, 20*time.Millisecond)
 
-	require.NoError(t, bale.Process.Kill())
-	_ = bale.Wait()
+	require.NoError(t, brrito.Process.Kill())
+	_ = brrito.Wait()
 
 	assertGone(t, marker)
 
@@ -312,7 +312,7 @@ func TestLocal_LookupUser(t *testing.T) {
 	assert.Equal(t, current.Username, got.Name)
 	assert.Equal(t, current.HomeDir, got.Home)
 
-	_, err = l.LookupUser("bale-test-no-such-user")
+	_, err = l.LookupUser("brrito-test-no-such-user")
 	assert.ErrorIs(t, err, ErrUserNotFound)
 }
 
@@ -339,7 +339,7 @@ func TestLocal_Lock_NamesHolder(t *testing.T) {
 	assert.Empty(t, data)
 }
 
-// A holder writes its pid after it takes the lock, so a second bale can come
+// A holder writes its pid after it takes the lock, so a second brrito can come
 // in between and finds no pid yet.
 func TestLocal_Lock_HolderUnknown(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "lock")

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/brrito/internal/incus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,18 +18,18 @@ const (
 	owner     = "seedbox"
 	ownerHome = "/home/" + owner
 
-	autobrrDir     = "/var/lib/bale/instances/" + owner + "/autobrr"
+	autobrrDir     = "/var/lib/brrito/instances/" + owner + "/autobrr"
 	autobrrState   = autobrrDir + "/state.json"
 	autobrrJournal = autobrrDir + "/journal.json"
 	autobrrConfig  = ownerHome + "/.config/autobrr"
 
-	autobrr2Dir     = "/var/lib/bale/instances/" + owner + "/autobrr2"
+	autobrr2Dir     = "/var/lib/brrito/instances/" + owner + "/autobrr2"
 	autobrr2Journal = autobrr2Dir + "/journal.json"
 	autobrr2Config  = ownerHome + "/.config/autobrr2"
-	autobrr2Unit    = "/etc/systemd/system/bale-autobrr2.service"
+	autobrr2Unit    = "/etc/systemd/system/brrito-autobrr2.service"
 )
 
-// instanceStatus is the part of `bale status` and `bale list` the tests read.
+// instanceStatus is the part of `brrito status` and `brrito list` the tests read.
 type instanceStatus struct {
 	Name    string            `json:"name"`
 	Owner   string            `json:"owner"`
@@ -44,7 +44,7 @@ type instanceStatus struct {
 	} `json:"health"`
 }
 
-// doctorReport is the part of `bale doctor` the tests read.
+// doctorReport is the part of `brrito doctor` the tests read.
 type doctorReport struct {
 	Name  string       `json:"name"`
 	OK    bool         `json:"ok"`
@@ -68,12 +68,12 @@ func sh(t *testing.T, instance *incus.Instance, script string) string {
 	return strings.TrimSpace(res.Stdout)
 }
 
-// bale runs a bale command in the instance that has to succeed, and returns
+// brrito runs a brrito command in the instance that has to succeed, and returns
 // what it printed.
-func bale(t *testing.T, instance *incus.Instance, args ...string) string {
+func brrito(t *testing.T, instance *incus.Instance, args ...string) string {
 	t.Helper()
 
-	res, err := instance.Exec(t.Context(), append([]string{"bale"}, args...)...)
+	res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
 	require.NoError(t, err, "stdout: %s", res.Stdout)
 
 	return res.Stdout
@@ -83,7 +83,7 @@ func status(t *testing.T, instance *incus.Instance, name string) instanceStatus 
 	t.Helper()
 
 	var got instanceStatus
-	require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "status", name, "--output=json")), &got))
+	require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "status", name, "--output=json")), &got))
 
 	return got
 }
@@ -102,31 +102,31 @@ func assertUp(t *testing.T, instance *incus.Instance, name string) {
 	}
 }
 
-// killMidApply runs bale with args in the background and kills it with
+// killMidApply runs brrito with args in the background and kills it with
 // SIGKILL as soon as the shell test until holds. An apply removes its journal
 // when it commits, so a journal that is still there after the kill shows the
 // kill came in the middle of the apply.
 func killMidApply(t *testing.T, instance *incus.Instance, until, journal string, args ...string) {
 	t.Helper()
 
-	// bale's output goes to a file, so that the test log says why when bale
+	// brrito's output goes to a file, so that the test log says why when brrito
 	// ends on its own.
 	sh(t, instance, `
 log=$(mktemp)
 
-bale `+strings.Join(args, " ")+` >"$log" 2>&1 &
+brrito `+strings.Join(args, " ")+` >"$log" 2>&1 &
 pid=$!
 
 until `+until+`; do
-	kill -0 "$pid" 2>/dev/null || { echo "bale ended before it could be killed:" >&2; cat "$log" >&2; exit 3; }
+	kill -0 "$pid" 2>/dev/null || { echo "brrito ended before it could be killed:" >&2; cat "$log" >&2; exit 3; }
 	sleep 0.01
 done
 
-kill -KILL "$pid" || { echo "bale ended before it could be killed" >&2; exit 4; }
+kill -KILL "$pid" || { echo "brrito ended before it could be killed" >&2; exit 4; }
 wait "$pid"
-[ "$?" -eq 137 ] || { echo "bale was not killed" >&2; exit 5; }
+[ "$?" -eq 137 ] || { echo "brrito was not killed" >&2; exit 5; }
 
-[ -e `+journal+` ] || { echo "bale committed before it was killed:" >&2; cat "$log" >&2; exit 6; }
+[ -e `+journal+` ] || { echo "brrito committed before it was killed:" >&2; cat "$log" >&2; exit 6; }
 
 rm -f "$log"
 `)
@@ -138,7 +138,7 @@ func files(t *testing.T, instance *incus.Instance) []string {
 
 	// A directory that is missing makes find fail, and what it found is
 	// still the answer.
-	out := sh(t, instance, "find /etc /home /opt /root /srv /usr/local /var/lib/bale -xdev 2>/dev/null | sort; true")
+	out := sh(t, instance, "find /etc /home /opt /root /srv /usr/local /var/lib/brrito -xdev 2>/dev/null | sort; true")
 
 	return strings.Split(out, "\n")
 }
@@ -174,35 +174,35 @@ func TestAutobrr(t *testing.T) {
 
 		// The half of an install is on record, so it shows and can be removed.
 		var list []instanceStatus
-		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "list", "--output=json")), &list))
+		require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "list", "--output=json")), &list))
 		require.Len(t, list, 1)
 		assert.Equal(t, "autobrr", list[0].Name)
 	})
 
 	step(t, "install_converges", func(t *testing.T) {
-		bale(t, instance, "install", "autobrr", "--owner", owner)
+		brrito(t, instance, "install", "autobrr", "--owner", owner)
 
 		assertUp(t, instance, "autobrr")
 
 		sh(t, instance, "! test -e "+autobrrJournal)
 
 		// The app runs as its owner, and only the owner reads its config.
-		assert.Equal(t, owner, sh(t, instance, "systemctl show bale-autobrr.service --property=User --value"))
+		assert.Equal(t, owner, sh(t, instance, "systemctl show brrito-autobrr.service --property=User --value"))
 		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+autobrrConfig))
 		assert.Equal(t, owner+" 600", sh(t, instance, "stat --format='%U %a' "+autobrrConfig+"/config.toml"))
-		assert.Equal(t, owner, sh(t, instance, `ps -o user= -p "$(systemctl show bale-autobrr.service --property=MainPID --value)"`))
+		assert.Equal(t, owner, sh(t, instance, `ps -o user= -p "$(systemctl show brrito-autobrr.service --property=MainPID --value)"`))
 
 		// What the app writes reaches the journal, and logs reads it back.
-		assert.Contains(t, bale(t, instance, "logs", "autobrr", "--lines=1000"), "starting api server")
+		assert.Contains(t, brrito(t, instance, "logs", "autobrr", "--lines=1000"), "starting api server")
 
 		// A second run finds nothing to do.
-		assert.Contains(t, bale(t, instance, "install", "autobrr", "--owner", owner), "is up to date")
+		assert.Contains(t, brrito(t, instance, "install", "autobrr", "--owner", owner), "is up to date")
 
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "second_instance", func(t *testing.T) {
-		bale(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2")
+		brrito(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2")
 
 		assertUp(t, instance, "autobrr")
 		assertUp(t, instance, "autobrr2")
@@ -213,16 +213,16 @@ func TestAutobrr(t *testing.T) {
 	})
 
 	step(t, "changed_input", func(t *testing.T) {
-		// The config is seeded: bale wrote it once and leaves it alone. A new
+		// The config is seeded: brrito wrote it once and leaves it alone. A new
 		// port reaches autobrr all the same, through its service, and the
 		// health check asks on the port that is on record.
 		config := sh(t, instance, "sha256sum "+autobrr2Config+"/config.toml")
 
-		bale(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2", "--set", "port=7480")
+		brrito(t, instance, "install", "autobrr", "--owner", owner, "--name", "autobrr2", "--set", "port=7480")
 
 		assertUp(t, instance, "autobrr2")
 		assert.Equal(t, "7480", status(t, instance, "autobrr2").Inputs["port"])
-		assert.Contains(t, sh(t, instance, "systemctl show bale-autobrr2.service --property=Environment --value"), "AUTOBRR__PORT=7480")
+		assert.Contains(t, sh(t, instance, "systemctl show brrito-autobrr2.service --property=Environment --value"), "AUTOBRR__PORT=7480")
 		assert.Equal(t, config, sh(t, instance, "sha256sum "+autobrr2Config+"/config.toml"), "the seeded config changed")
 
 		// The first instance is where it was.
@@ -239,23 +239,23 @@ func TestAutobrr(t *testing.T) {
 
 		killMidApply(t, instance, "grep -qs AUTOBRR__PORT=7481 "+autobrr2Unit, autobrr2Journal, change...)
 
-		res, err := instance.Exec(t.Context(), "bale", "doctor")
+		res, err := instance.Exec(t.Context(), "brrito", "doctor")
 		require.Error(t, err, "doctor finds nothing wrong after the kill: %s", res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 
 		// Running the same command again finishes the change.
-		bale(t, instance, change...)
+		brrito(t, instance, change...)
 
 		assertUp(t, instance, "autobrr2")
 		assert.Equal(t, "7481", status(t, instance, "autobrr2").Inputs["port"])
 		sh(t, instance, "! test -e "+autobrr2Journal)
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "doctor_and_repair", func(t *testing.T) {
 		sh(t, instance, "rm "+autobrr2Unit)
 
-		res, err := instance.Exec(t.Context(), "bale", "doctor", "--output=json")
+		res, err := instance.Exec(t.Context(), "brrito", "doctor", "--output=json")
 		require.Error(t, err)
 		assert.Equal(t, 1, res.ExitCode)
 
@@ -278,40 +278,40 @@ func TestAutobrr(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, []doctorStep{{Action: "create", Kind: "unit", ID: "bale-autobrr2.service"}}, problems)
+		assert.Equal(t, []doctorStep{{Action: "create", Kind: "unit", ID: "brrito-autobrr2.service"}}, problems)
 
-		bale(t, instance, "repair", "autobrr2")
+		brrito(t, instance, "repair", "autobrr2")
 
 		sh(t, instance, "test -e "+autobrr2Unit)
 		assertUp(t, instance, "autobrr2")
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "unit_not_reloaded", func(t *testing.T) {
 		property := func(name string) string {
-			return sh(t, instance, "systemctl show bale-autobrr2.service --value --property="+name)
+			return sh(t, instance, "systemctl show brrito-autobrr2.service --value --property="+name)
 		}
 
-		// A unit file newer than what systemd read is what a bale leaves
+		// A unit file newer than what systemd read is what a brrito leaves
 		// that was killed between the write and the reload. The file is
 		// right, and systemd would still start what the old one said.
 		sh(t, instance, "touch "+autobrr2Unit)
 		assert.Equal(t, "yes", property("NeedDaemonReload"))
 
-		res, err := instance.Exec(t.Context(), "bale", "doctor")
+		res, err := instance.Exec(t.Context(), "brrito", "doctor")
 		require.Error(t, err)
 		assert.Equal(t, 1, res.ExitCode)
 
 		started := property("ExecMainStartTimestampMonotonic")
 
-		bale(t, instance, "repair", "autobrr2")
+		brrito(t, instance, "repair", "autobrr2")
 
 		// The repair had systemd read the file, and started the app over.
 		assert.Equal(t, "no", property("NeedDaemonReload"))
 		assert.NotEqual(t, started, property("ExecMainStartTimestampMonotonic"))
 
 		assertUp(t, instance, "autobrr2")
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "remove", func(t *testing.T) {
@@ -320,31 +320,31 @@ func TestAutobrr(t *testing.T) {
 		// and the link that makes it do so is still there. A remove takes
 		// the app and the link.
 		sh(t, instance, "rm "+autobrr2Unit+" && systemctl daemon-reload")
-		sh(t, instance, "test -L /etc/systemd/system/multi-user.target.wants/bale-autobrr2.service")
+		sh(t, instance, "test -L /etc/systemd/system/multi-user.target.wants/brrito-autobrr2.service")
 
 		// Without a purge the config stays for a later install.
-		bale(t, instance, "remove", "autobrr2")
+		brrito(t, instance, "remove", "autobrr2")
 		sh(t, instance, "test -e "+autobrr2Config+"/config.toml")
 
-		bale(t, instance, "remove", "autobrr", "--purge")
+		brrito(t, instance, "remove", "autobrr", "--purge")
 		sh(t, instance, "! test -e "+autobrrConfig)
 
-		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
+		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 
-		// systemd knows of no unit of bale's any more, loaded or on disk,
+		// systemd knows of no unit of brrito's any more, loaded or on disk,
 		// and no link to one is left dangling.
-		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'bale-*'"))
+		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'brrito-*'"))
 		// Listing unit files exits 1 when none matches, so the output is the
 		// answer, and an error message counts as output.
-		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'bale-*' 2>&1 || true"))
+		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'brrito-*' 2>&1 || true"))
 		assert.Equal(t, brokenLinks, sh(t, instance, "find /etc/systemd/system -xtype l | sort"))
 
-		// What bale keeps for itself: the locks, the place for instances,
-		// downloads and artifacts for the next install, and a bale.toml that
+		// What brrito keeps for itself: the locks, the place for instances,
+		// downloads and artifacts for the next install, and a brrito.toml that
 		// lists no app.
-		assert.Equal(t, "cache\ndesired.lock\ninstances\nlock", sh(t, instance, "ls -A /var/lib/bale"))
-		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/instances"))
-		assert.Equal(t, "0", sh(t, instance, "grep --count --fixed-strings '[[instance]]' /etc/bale/bale.toml || true"))
+		assert.Equal(t, "cache\ndesired.lock\ninstances\nlock", sh(t, instance, "ls -A /var/lib/brrito"))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/instances"))
+		assert.Equal(t, "0", sh(t, instance, "grep --count --fixed-strings '[[instance]]' /etc/brrito/brrito.toml || true"))
 
 		assertNoStrays(t, before, files(t, instance))
 	})
@@ -360,9 +360,9 @@ func assertNoStrays(t *testing.T, before, after []string) {
 	}
 
 	kept := func(name string) bool {
-		// bale's own directories are checked on their own.
-		return under(name, "/opt/bale") || under(name, "/var/lib/bale") || under(name, "/etc/bale") ||
-			// The directory above an app's config is the owner's, and bale
+		// brrito's own directories are checked on their own.
+		return under(name, "/opt/brrito") || under(name, "/var/lib/brrito") || under(name, "/etc/brrito") ||
+			// The directory above an app's config is the owner's, and brrito
 			// leaves it once it made it.
 			name == ownerHome+"/.config" ||
 			// The remove without a purge kept this one on purpose.

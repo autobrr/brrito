@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // unitTemplate is the service every native instance runs as.
@@ -17,14 +17,14 @@ import (
 // Type=exec makes a start fail when the program cannot be run at all, where
 // the default would report success and fail a moment later. An app that
 // tells systemd when it is ready gets Type=notify, and its start fails when
-// it gives up before that. The app runs as its owner, or as the user bale
+// it gives up before that. The app runs as its owner, or as the user brrito
 // made for it, and never as root.
 //
 // Restart=always starts the app again after it exits on its own, a clean
 // exit included. Sonarr 4 restarts from its web UI by starting a copy of
 // itself and exiting 0, and systemd stops the copy with the rest of the unit.
-// A stop from systemctl or bale is not restarted.
-const unitTemplate = `# Written by bale. A change made here is undone by the next apply.
+// A stop from systemctl or brrito is not restarted.
+const unitTemplate = `# Written by brrito. A change made here is undone by the next apply.
 [Unit]
 Description={{description}} ({{instance}})
 After=network-online.target

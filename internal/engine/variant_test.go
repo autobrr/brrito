@@ -4,8 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"testing"
 
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,9 +100,9 @@ func TestInstall_Variants_Recorded(t *testing.T) {
 	assert.Equal(t, "https://example.com/5.3.0_v2.1/torrent", plannedArtifact(t, plan).URL)
 	assert.Equal(t, []string{
 		"none package ca-certificates",
-		"update artifact /var/lib/bale/instances/ze0s/torrent/current",
+		"update artifact /var/lib/brrito/instances/ze0s/torrent/current",
 		"update file /home/ze0s/.config/torrent/build.conf",
-		"none unit bale-torrent.service",
+		"none unit brrito-torrent.service",
 	}, summary(plan))
 
 	// Both store directories are 5.3.0, so the variant says what changes.
@@ -198,9 +198,9 @@ func runningUnlistedTorrent() *state.Instance {
 		Variants: map[string]string{"libtorrent": "1.2"},
 		Resources: []state.Resource{{
 			Kind: "artifact",
-			ID:   "/var/lib/bale/instances/ze0s/torrent/current",
+			ID:   "/var/lib/brrito/instances/ze0s/torrent/current",
 			Attrs: jsontext.Value(`{"app":"torrent","version":"5.2.0","url":"https://example.com/5.2.0_v1.2/torrent",` +
-				`"sha256":"` + testSHA256 + `","bins":["torrent"],"dir":"/opt/bale/store/torrent/5.2.0"}`),
+				`"sha256":"` + testSHA256 + `","bins":["torrent"],"dir":"/opt/brrito/store/torrent/5.2.0"}`),
 		}},
 	}
 }
@@ -257,9 +257,9 @@ func TestPlan_Variants_RecipeChanged(t *testing.T) {
 			Variants: map[string]string{"libtorrent": "1.2"},
 			Resources: []state.Resource{{
 				Kind: "artifact",
-				ID:   "/var/lib/bale/instances/ze0s/demo/current",
+				ID:   "/var/lib/brrito/instances/ze0s/demo/current",
 				Attrs: jsontext.Value(`{"app":"demo","version":"0.9.0","url":"https://example.com/demo_0.9.0_v1.2.tar.gz",` +
-					`"sha256":"` + testSHA256 + `","bins":["demo"],"dir":"/opt/bale/store/demo/0.9.0"}`),
+					`"sha256":"` + testSHA256 + `","bins":["demo"],"dir":"/opt/brrito/store/demo/0.9.0"}`),
 			}},
 		}
 	}

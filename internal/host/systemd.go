@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // What systemd calls the states a unit rests in. It has more, for a unit on

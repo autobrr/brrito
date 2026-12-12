@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // What apt says when it gives up on a lock: on dpkg's once it waited its

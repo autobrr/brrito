@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,7 +21,7 @@ func TestStatus(t *testing.T) {
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
 Version:  2.0.0
-Unit:     bale-demo.service, active, enabled
+Unit:     brrito-demo.service, active, enabled
 Health:   healthy at http://127.0.0.1:7474/healthz
 Inputs:
   port = 7474
@@ -33,7 +33,7 @@ Inputs:
 		"recipe": "demo",
 		"version": "2.0.0",
 		"inputs": {"port": "7474"},
-		"unit": "bale-demo.service",
+		"unit": "brrito-demo.service",
 		"enabled": true,
 		"active": "active",
 		"health": {"url": "http://127.0.0.1:7474/healthz", "ok": true}
@@ -45,7 +45,7 @@ Inputs:
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
 Version:  2.0.0
-Unit:     bale-demo.service, inactive, enabled
+Unit:     brrito-demo.service, inactive, enabled
 Health:   unhealthy, could not reach: http://127.0.0.1:7474/healthz: connection refused
 Inputs:
   port = 7474
@@ -57,7 +57,7 @@ Inputs:
 		"recipe": "demo",
 		"version": "2.0.0",
 		"inputs": {"port": "7474"},
-		"unit": "bale-demo.service",
+		"unit": "brrito-demo.service",
 		"enabled": true,
 		"active": "inactive",
 		"health": {
@@ -71,7 +71,7 @@ Inputs:
 	require.EqualError(t, err, "unsupported output 'yaml': must be text or json")
 }
 
-// The status of an app that bale stopped from starting at boot, with more
+// The status of an app that brrito stopped from starting at boot, with more
 // than one input.
 func TestPrinter_Status(t *testing.T) {
 	var out bytes.Buffer
@@ -89,14 +89,14 @@ func TestPrinter_Status(t *testing.T) {
 			Inputs:   map[string]string{"port": "7474", "host": "127.0.0.1", "user": "ze0s", "peer_port": "51413"},
 			Variants: map[string]string{"libtorrent": "1.2", "crypto": "openssl"},
 		},
-		Unit:   "bale-demo.service",
+		Unit:   "brrito-demo.service",
 		Active: host.UnitInactive,
 	}))
 
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
 Version:  2.0.0
-Unit:     bale-demo.service, inactive, disabled
+Unit:     brrito-demo.service, inactive, disabled
 Variants:
   crypto = openssl
   libtorrent = 1.2
@@ -151,14 +151,14 @@ autobrr      ze0s   autobrr      1.60.0                active
 		Steps: []engine.Step{{
 			Action: engine.ActionUpdate,
 			Kind:   "artifact",
-			ID:     "/var/lib/bale/instances/ze0s/qbittorrent/current",
+			ID:     "/var/lib/brrito/instances/ze0s/qbittorrent/current",
 			Differences: []resource.Difference{
 				{Field: "variants.libtorrent", Have: "2.1", Want: "1.2"},
 				{Field: "artifact", Have: "5.3.0-9a2621b84b25", Want: "5.3.0-1cc428e6e557"},
 			},
 		}},
 	}))
-	assert.Equal(t, `update artifact /var/lib/bale/instances/ze0s/qbittorrent/current
+	assert.Equal(t, `update artifact /var/lib/brrito/instances/ze0s/qbittorrent/current
   variants.libtorrent: 2.1 -> 1.2
   artifact: 5.3.0-9a2621b84b25 -> 5.3.0-1cc428e6e557
 `, out.String())
@@ -219,7 +219,7 @@ func TestList(t *testing.T) {
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
 	mustRun(t, a, "install", "demo", "--owner=ze0s", "--name=second")
 
-	require.NoError(t, f.StopUnit(t.Context(), "bale-second.service"))
+	require.NoError(t, f.StopUnit(t.Context(), "brrito-second.service"))
 
 	assert.Equal(t, `NAME    OWNER  RECIPE  VERSION  STATE
 demo    ze0s   demo    2.0.0    active
@@ -234,7 +234,7 @@ second  ze0s   demo    2.0.0    inactive
 			"recipe": "demo",
 			"version": "2.0.0",
 			"inputs": {"port": "7474"},
-			"unit": "bale-demo.service",
+			"unit": "brrito-demo.service",
 			"enabled": true,
 			"active": "active"
 		},
@@ -244,7 +244,7 @@ second  ze0s   demo    2.0.0    inactive
 			"recipe": "demo",
 			"version": "2.0.0",
 			"inputs": {"port": "7475"},
-			"unit": "bale-second.service",
+			"unit": "brrito-second.service",
 			"enabled": true,
 			"active": "inactive"
 		}
@@ -263,8 +263,8 @@ func TestLogs(t *testing.T) {
 		return host.Result{Stdout: "asked: " + cmd.String() + "\n"}, nil
 	})
 
-	assert.Equal(t, "asked: journalctl --unit=bale-demo.service --lines=100 --no-pager\n", mustRun(t, a, "logs", "demo"))
-	assert.Equal(t, "asked: journalctl --unit=bale-demo.service --lines=5 --no-pager\n", mustRun(t, a, "logs", "demo", "-n", "5"))
+	assert.Equal(t, "asked: journalctl --unit=brrito-demo.service --lines=100 --no-pager\n", mustRun(t, a, "logs", "demo"))
+	assert.Equal(t, "asked: journalctl --unit=brrito-demo.service --lines=5 --no-pager\n", mustRun(t, a, "logs", "demo", "-n", "5"))
 
 	_, err := run(t, a, "logs", "demo", "--lines=0")
 	require.EqualError(t, err, "invalid --lines 0: must be at least 1")

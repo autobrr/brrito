@@ -18,15 +18,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"golang.org/x/sys/unix"
 )
 
-// Local acts on the machine bale runs on.
+// Local acts on the machine brrito runs on.
 type Local struct {
 	// aptLockWait is how long apt waits for another apt run to finish, and
-	// aptRetry how often bale asks again for a lock that apt does not wait
+	// aptRetry how often brrito asks again for a lock that apt does not wait
 	// for.
 	aptLockWait time.Duration
 	aptRetry    time.Duration
@@ -136,7 +136,7 @@ func (l *Local) OpenRegular(name string) (io.ReadCloser, FileInfo, error) {
 //
 // The data goes to a temporary file that is renamed over name, so a reader
 // or a crash never sees half a file. The file is replaced and not rewritten:
-// it comes out owned by bale's own user, and a symlink at name is replaced
+// it comes out owned by brrito's own user, and a symlink at name is replaced
 // too.
 func (l *Local) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	if err := writeFileAtomic(name, data, perm); err != nil {
@@ -484,11 +484,11 @@ const defaultGroupWaitDelay = 5 * time.Second
 
 // ownGroup runs c in a process group of its own, which ends with it. A
 // command run as a user is a recipe's script, and what it starts in its group
-// goes when it ends or runs out of time: it then holds neither bale nor the
+// goes when it ends or runs out of time: it then holds neither brrito nor the
 // machine. A process that leaves the group, through setsid or a shell's job
-// control, runs on, but holds bale no longer than WaitDelay.
+// control, runs on, but holds brrito no longer than WaitDelay.
 //
-// A kill of bale kills the command too. A program the command started then
+// A kill of brrito kills the command too. A program the command started then
 // runs on until it ends by itself.
 func ownGroup(c *exec.Cmd, waitDelay time.Duration) {
 	if c.SysProcAttr == nil {
@@ -506,8 +506,8 @@ func ownGroup(c *exec.Cmd, waitDelay time.Duration) {
 
 // runAs makes c run as the command's user, with the user's groups.
 //
-// The command gets its Env alone. bale's own environment is root's, and can
-// hold the secrets of any instance, given as BALE_SECRET_*.
+// The command gets its Env alone. brrito's own environment is root's, and can
+// hold the secrets of any instance, given as BRRITO_SECRET_*.
 func runAs(c *exec.Cmd, cmd Command) error {
 	u, err := user.Lookup(cmd.User)
 	if err != nil {
@@ -518,7 +518,7 @@ func runAs(c *exec.Cmd, cmd Command) error {
 		return errors.Wrap(err, "could not run command %s as user: %s", cmd.Name, cmd.User)
 	}
 
-	// A nil Env would hand over bale's own.
+	// A nil Env would hand over brrito's own.
 	c.Env = append([]string{}, cmd.Env...)
 
 	groups, err := u.GroupIds()
@@ -538,7 +538,7 @@ func runAs(c *exec.Cmd, cmd Command) error {
 		numbers = append(numbers, uint32(n))
 	}
 
-	// bale's own user needs no switch, and one that is not root could not
+	// brrito's own user needs no switch, and one that is not root could not
 	// set its groups.
 	if int(numbers[0]) == os.Getuid() {
 		return nil
@@ -560,7 +560,7 @@ func runAs(c *exec.Cmd, cmd Command) error {
 // the lock back. Between taking the lock and writing, the error says unknown,
 // or names an earlier holder that was killed before it could clear its pid.
 //
-// The kernel drops the lock when the holder dies, so a killed bale never
+// The kernel drops the lock when the holder dies, so a killed brrito never
 // leaves a stale one. The file itself stays.
 func (l *Local) Lock(name string) (func() error, error) {
 	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)

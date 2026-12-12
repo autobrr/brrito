@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const KindCertificate = "certificate"
@@ -48,7 +48,7 @@ type certificateFiles interface {
 }
 
 // Certificate is the certificate a machine serves https with, for one name,
-// and the key that goes with it. bale asks a certificate authority for it,
+// and the key that goes with it. brrito asks a certificate authority for it,
 // and for the next one when a third of its time is left.
 //
 // What is on the machine is the record: a certificate that is there, is for
@@ -60,7 +60,7 @@ type Certificate struct {
 	Domain string `json:"-"`
 	// Dir holds the certificate and its key, and nothing else.
 	Dir string `json:"dir"`
-	// Account is the file that keeps bale's account with the authority.
+	// Account is the file that keeps brrito's account with the authority.
 	// It is outside Dir and no part of what an apply undoes: an apply that
 	// fails keeps the account for the next try, since an authority lets
 	// an address make only so many.
@@ -153,7 +153,7 @@ func (c *Certificate) Reread() {
 
 // Diff reports a certificate that is missing, that the proxy could not
 // serve the name with, that has a third of its time or less left, or that
-// bale got from another authority than the one it is to ask now. The
+// brrito got from another authority than the one it is to ask now. The
 // authority is not asked: Diff reads the machine alone.
 //
 // A certificate with no note of its authority is one that someone else put
@@ -247,10 +247,10 @@ func (c *Certificate) Apply(ctx context.Context) error {
 	}
 
 	if c.issuer == nil {
-		return errors.New("could not get a certificate for %s: this bale has no way to ask for one", c.Domain)
+		return errors.New("could not get a certificate for %s: this brrito has no way to ask for one", c.Domain)
 	}
 
-	if err := checkConfig(ctx, c.server, c.check, "what is there now, so bale asks for no certificate"); err != nil && !c.refusedForItself(err) {
+	if err := checkConfig(ctx, c.server, c.check, "what is there now, so brrito asks for no certificate"); err != nil && !c.refusedForItself(err) {
 		return err
 	}
 

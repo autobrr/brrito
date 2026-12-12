@@ -97,7 +97,7 @@ func TestVariables(t *testing.T) {
 
 func TestRender(t *testing.T) {
 	values := map[string]string{
-		"bin":         "/var/lib/bale/instances/ze0s/autobrr/current/bin",
+		"bin":         "/var/lib/brrito/instances/ze0s/autobrr/current/bin",
 		"config_dir":  "/home/ze0s/.config/autobrr",
 		"inputs.port": "7474",
 		"inputs.host": "",
@@ -120,7 +120,7 @@ func TestRender(t *testing.T) {
 		{
 			name: "several",
 			args: args{text: "{{bin}}/autobrr --config={{ config_dir }}"},
-			want: "/var/lib/bale/instances/ze0s/autobrr/current/bin/autobrr --config=/home/ze0s/.config/autobrr",
+			want: "/var/lib/brrito/instances/ze0s/autobrr/current/bin/autobrr --config=/home/ze0s/.config/autobrr",
 		},
 		{
 			name: "repeated",

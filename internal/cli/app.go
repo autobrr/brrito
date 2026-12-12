@@ -7,23 +7,23 @@ import (
 	"os"
 	"time"
 
-	"github.com/autobrr/bale/internal/acme"
-	"github.com/autobrr/bale/internal/buildinfo"
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/proxy"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
-	"github.com/autobrr/bale/recipes"
+	"github.com/autobrr/brrito/internal/acme"
+	"github.com/autobrr/brrito/internal/buildinfo"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
+	"github.com/autobrr/brrito/recipes"
 )
 
 const (
-	stateDir = "/var/lib/bale"
-	storeDir = "/opt/bale/store"
+	stateDir = "/var/lib/brrito"
+	storeDir = "/opt/brrito/store"
 	cacheDir = stateDir + "/cache"
 
 	// A download may take as long as it needs. A server that accepts the
@@ -60,20 +60,20 @@ type app struct {
 	// engine builds the engine when a command first needs it. A command
 	// that needs none, such as version, then runs as any user.
 	engine func() (engineService, error)
-	// desired is bale.toml. A command that reads it builds the engine
+	// desired is brrito.toml. A command that reads it builds the engine
 	// first, which checks for root.
 	desired desiredRepo
-	// sudoUser is who ran bale through sudo, empty when nobody did.
+	// sudoUser is who ran brrito through sudo, empty when nobody did.
 	sudoUser string
-	// environ is the environment bale runs in, which can give secrets.
+	// environ is the environment brrito runs in, which can give secrets.
 	environ []string
-	// machine answers what bale init asks of the machine itself.
+	// machine answers what brrito init asks of the machine itself.
 	machine machine
 	// terminal reports whether a command has a terminal to ask on.
 	terminal func(in io.Reader, out io.Writer) bool
 }
 
-// machine is the host as bale init uses it: for the owner its form checks,
+// machine is the host as brrito init uses it: for the owner its form checks,
 // and the address it names the apps at.
 type machine interface {
 	LookupUser(name string) (host.User, error)
@@ -93,10 +93,10 @@ func newApp() *app {
 	}
 }
 
-// newEngine builds the engine for the machine bale runs on.
+// newEngine builds the engine for the machine brrito runs on.
 func newEngine() (engineService, error) {
 	if os.Geteuid() != 0 {
-		return nil, errors.Invalid("bale manages system services and has to run as root, so run it with sudo")
+		return nil, errors.Invalid("brrito manages system services and has to run as root, so run it with sudo")
 	}
 
 	recipeCatalog, err := catalog.NewCatalog(recipes.FS)
@@ -112,13 +112,13 @@ func newEngine() (engineService, error) {
 
 	e := engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts)
 
-	// The timer that renews a certificate runs this bale, from where it is.
+	// The timer that renews a certificate runs this brrito, from where it is.
 	self, err := os.Executable()
 	if err != nil {
-		return nil, errors.Wrap(err, "could not find the path of bale")
+		return nil, errors.Wrap(err, "could not find the path of brrito")
 	}
 
-	e.SetCertificates(acme.NewClient(local, nil, proxy.ChallengeFile, "bale/"+buildinfo.Version), self)
+	e.SetCertificates(acme.NewClient(local, nil, proxy.ChallengeFile, "brrito/"+buildinfo.Version), self)
 
 	return e, nil
 }

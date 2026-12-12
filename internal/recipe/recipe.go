@@ -15,11 +15,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/secret"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/secret"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
-// SchemaVersion is the recipe format this bale reads.
+// SchemaVersion is the recipe format this brrito reads.
 const SchemaVersion = 1
 
 const (
@@ -55,11 +55,11 @@ var (
 	rxpUnitName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,240}\.service$`)
 )
 
-// bale's own units start with this, so a package's unit may not.
-const ownUnitPrefix = "bale-"
+// brrito's own units start with this, so a package's unit may not.
+const ownUnitPrefix = "brrito-"
 
 var (
-	// The name of a user bale makes: what useradd takes without a word,
+	// The name of a user brrito makes: what useradd takes without a word,
 	// and a recipe's name fits.
 	rxpUserName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 	// The home of such a user is a directory of its own in /var/lib, where
@@ -67,8 +67,8 @@ var (
 	rxpUserHome = regexp.MustCompile(`^/var/lib/[a-z0-9][a-z0-9_.-]{0,62}$`)
 )
 
-// userHomeTaken is bale's own directory in /var/lib.
-const userHomeTaken = "/var/lib/bale"
+// userHomeTaken is brrito's own directory in /var/lib.
+const userHomeTaken = "/var/lib/brrito"
 
 // capabilities are the Linux capabilities a recipe can give its service.
 // The list is short on purpose: each one is a part of root's power.
@@ -97,14 +97,14 @@ type Recipe struct {
 	// Variants are build options the user chooses, such as the libtorrent
 	// line of a torrent client. Each value picks another artifact.
 	Variants map[string]Variant `toml:"variants"`
-	// Secrets are values bale generates at the first install and keeps for
+	// Secrets are values brrito generates at the first install and keeps for
 	// root alone, such as the password of the app's web UI.
 	Secrets map[string]Secret `toml:"secrets"`
 	// Apt lists the packages from the distro's repos that the app needs.
 	Apt    *Apt   `toml:"apt"`
 	Source Source `toml:"source"`
-	// User makes the app one of the machine's that bale downloads: it has
-	// no owner, and runs as a user of its own that bale makes.
+	// User makes the app one of the machine's that brrito downloads: it has
+	// no owner, and runs as a user of its own that brrito makes.
 	User    *User    `toml:"user"`
 	Dirs    []Dir    `toml:"dir"`
 	Files   []File   `toml:"file"`
@@ -148,8 +148,8 @@ type Input struct {
 	// For a port the default is a preference, and the engine takes the next
 	// free port when it is taken.
 	Default any `toml:"default"`
-	// Ask marks an input bale init asks for. Every other input keeps its
-	// default there, and takes --set or bale.toml to change.
+	// Ask marks an input brrito init asks for. Every other input keeps its
+	// default there, and takes --set or brrito.toml to change.
 	Ask bool `toml:"ask"`
 }
 
@@ -177,7 +177,7 @@ type Variant struct {
 	Default string `toml:"default"`
 }
 
-// Secret is a value bale generates at the first install, or the user gives
+// Secret is a value brrito generates at the first install, or the user gives
 // it, and that the instance then keeps. A template gets it in the form the
 // app reads, such as the hash of a password, so the value itself need never
 // be in a file the app's user can read.
@@ -186,7 +186,7 @@ type Secret struct {
 	// Form is what a template gets. Parse fills in plain when the recipe
 	// names none.
 	Form secret.Form `toml:"form"`
-	// Length is how many characters bale generates, for an app that wants a
+	// Length is how many characters brrito generates, for an app that wants a
 	// longer value than secret.DefaultLength. A value the user gives is not
 	// held to it. An instance keeps its value, so a secret generated past
 	// secret.MaxBcryptLength cannot move to the bcrypt form later. It is a
@@ -252,7 +252,7 @@ type Package struct {
 }
 
 // User is the system user an app runs as when it belongs to nobody on the
-// machine, such as a proxy bale downloads. bale makes the user, with no
+// machine, such as a proxy brrito downloads. brrito makes the user, with no
 // password and no shell to log in with, and its home, which is the user's
 // alone.
 //
@@ -276,10 +276,10 @@ type Dir struct {
 
 // Data names what an app keeps that a newer version may change so that the
 // version before cannot read it, such as a database it migrates at its first
-// start. bale copies these before it changes the version of an instance, and
+// start. brrito copies these before it changes the version of an instance, and
 // puts them back when the change fails.
 type Data struct {
-	// Files are files of the app's own making, which bale does not write. One
+	// Files are files of the app's own making, which brrito does not write. One
 	// that is not there is fine: a database's journal comes and goes.
 	Files []string `toml:"files"`
 }
@@ -310,11 +310,11 @@ type File struct {
 }
 
 type Service struct {
-	// Exec is the command line that starts the app in the foreground. bale
+	// Exec is the command line that starts the app in the foreground. brrito
 	// writes a unit around it.
 	Exec string `toml:"exec"`
 	// Unit names the unit an app from a package ships, such as
-	// nginx.service, in place of Exec. bale starts it and has it start at
+	// nginx.service, in place of Exec. brrito starts it and has it start at
 	// boot, and never writes its file.
 	Unit string `toml:"unit"`
 	// Env is the environment the app starts with. An input goes here or into
@@ -376,7 +376,7 @@ type Route struct {
 	SkipAuth []string `toml:"skip_auth"`
 }
 
-// ProxyType is a kind of proxy bale can write the config of.
+// ProxyType is a kind of proxy brrito can write the config of.
 type ProxyType string
 
 const (
@@ -688,9 +688,9 @@ func (i Input) validate() error {
 		return errors.New("default must be a string or a whole number")
 	}
 
-	// bale init shows the description as the question's help.
+	// brrito init shows the description as the question's help.
 	if i.Ask && (strings.TrimSpace(i.Description) == "" || strings.ContainsAny(i.Description, "\r\n")) {
-		return errors.New("ask needs a description of one line, which bale init shows with the question")
+		return errors.New("ask needs a description of one line, which brrito init shows with the question")
 	}
 
 	switch i.Type {
@@ -783,7 +783,7 @@ func (r *Recipe) validateSecrets() error {
 		}
 
 		// Fewer characters than the default would hold fewer random bits
-		// than every other secret bale makes. The bcrypt bound comes first,
+		// than every other secret brrito makes. The bcrypt bound comes first,
 		// as the one a bcrypt secret past both has to meet.
 		switch {
 		case *s.Length < secret.DefaultLength:
@@ -991,7 +991,7 @@ func (r *Recipe) validateData() error {
 	}
 
 	if r.Source.Prebuilt == nil {
-		return errors.New("data is for an app bale changes the version of, and apt changes this one's")
+		return errors.New("data is for an app brrito changes the version of, and apt changes this one's")
 	}
 
 	if len(r.Data.Files) == 0 {
@@ -1046,7 +1046,7 @@ func (r *Recipe) validateFileTemplate(file File) error {
 	switch file.Format {
 	case FileFormatTOML, FileFormatXML, FileFormatQtINI:
 	case "":
-		return errors.New("file '%s' needs a format, since bale takes one only from .toml and .xml: toml, xml or qt-ini", file.Path)
+		return errors.New("file '%s' needs a format, since brrito takes one only from .toml and .xml: toml, xml or qt-ini", file.Path)
 	default:
 		return errors.New("file '%s' has format '%s': must be toml, xml or qt-ini", file.Path, file.Format)
 	}
@@ -1163,10 +1163,10 @@ func (r *Recipe) validateServiceEnv() error {
 }
 
 // validateUnit checks the service of an app from a package: the name of the
-// unit the package ships, and nothing that would go into a unit bale writes.
+// unit the package ships, and nothing that would go into a unit brrito writes.
 func (r *Recipe) validateUnit() error {
 	if r.Service.Exec != "" || len(r.Service.Env) > 0 || r.Service.Reload != "" || r.Service.Notify || len(r.Service.Capabilities) > 0 {
-		return errors.New("service exec, env, reload, notify and capabilities go into a unit bale writes, and source.package brings its own: name it with unit")
+		return errors.New("service exec, env, reload, notify and capabilities go into a unit brrito writes, and source.package brings its own: name it with unit")
 	}
 
 	unit := r.Service.Unit
@@ -1179,7 +1179,7 @@ func (r *Recipe) validateUnit() error {
 	}
 
 	if strings.HasPrefix(unit, ownUnitPrefix) {
-		return errors.New("service unit '%s' starts with %s, which names the units bale writes", unit, ownUnitPrefix)
+		return errors.New("service unit '%s' starts with %s, which names the units brrito writes", unit, ownUnitPrefix)
 	}
 
 	return nil
@@ -1187,7 +1187,7 @@ func (r *Recipe) validateUnit() error {
 
 // validateServiceCapabilities checks the capabilities a service starts
 // with. Only an app with a user of its own has any: an owner's app is the
-// owner's to run, and bale gives a person's programs no part of root.
+// owner's to run, and brrito gives a person's programs no part of root.
 func (r *Recipe) validateServiceCapabilities() error {
 	if len(r.Service.Capabilities) > 0 && r.User == nil {
 		return errors.New("service capabilities are for an app with a [user] of its own")
@@ -1328,18 +1328,18 @@ func (r *Recipe) validateProxy() error {
 }
 
 // validateProxyType checks that the recipe runs its kind of proxy the way
-// bale drives that kind.
+// brrito drives that kind.
 func (r *Recipe) validateProxyType() error {
 	switch r.Proxy.Type {
 	case ProxyNginx:
 		if !r.Packaged() || r.Service == nil {
-			return errors.New("proxy needs source.package and the unit its package ships, which bale reloads")
+			return errors.New("proxy needs source.package and the unit its package ships, which brrito reloads")
 		}
 	case ProxyCaddy:
-		// bale writes Caddy's config and has Caddy read it again, and a
+		// brrito writes Caddy's config and has Caddy read it again, and a
 		// Caddy that cannot load its config has to fail its start.
 		if r.User == nil || r.Service == nil || r.Service.Reload == "" || !r.Service.Notify {
-			return errors.New("proxy of type %s needs a [user] and a service with reload and notify, which bale has it read its config with", ProxyCaddy)
+			return errors.New("proxy of type %s needs a [user] and a service with reload and notify, which brrito has it read its config with", ProxyCaddy)
 		}
 	default:
 		return errors.New("invalid proxy type '%s': must be %s or %s", r.Proxy.Type, ProxyNginx, ProxyCaddy)
@@ -1363,7 +1363,7 @@ func (r *Recipe) validateProxyTLS() error {
 	}
 
 	if value, _ := r.Inputs[ProxyServerInput].DefaultString(); value == "" {
-		return errors.New("proxy input '%s' needs a default, the certificate authority bale asks", ProxyServerInput)
+		return errors.New("proxy input '%s' needs a default, the certificate authority brrito asks", ProxyServerInput)
 	}
 
 	if value, _ := r.Inputs[ProxyRedirectInput].DefaultString(); value != "true" && value != "false" {
@@ -1385,7 +1385,7 @@ func (r *Recipe) validateHealth() error {
 	// An app that is told its base URL answers under it, so the path of a
 	// recipe with a route may start with the variable, and with nothing else.
 	//
-	// One whose route strips the base URL answers at the root, where bale
+	// One whose route strips the base URL answers at the root, where brrito
 	// asks it: the check goes to the app's port and not through the proxy.
 	path := r.Health.HTTP
 	underBaseURL := r.Route != nil && !r.Route.Strip
@@ -1449,7 +1449,7 @@ func (r *Recipe) validateHooks() error {
 		}
 
 		if !strings.HasPrefix(r.Scripts[hook.Script], hookShebang) {
-			return errors.New("hook %s: script %s must start with #!/bin/bash, since bale runs it with bash", name, hook.Script)
+			return errors.New("hook %s: script %s must start with #!/bin/bash, since brrito runs it with bash", name, hook.Script)
 		}
 
 		if err := r.validateHookEnv(name, hook); err != nil {
@@ -1467,7 +1467,7 @@ func (r *Recipe) validateHookEnv(name string, hook *Hook) error {
 		}
 
 		if slices.Contains(hookEnvSet, env) {
-			return errors.New("hook %s env %s is one bale sets", name, env)
+			return errors.New("hook %s env %s is one brrito sets", name, env)
 		}
 
 		value := hook.Env[env]

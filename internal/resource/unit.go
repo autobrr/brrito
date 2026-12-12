@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 const (
 	KindUnit = "unit"
 
-	// unitDir holds the units a machine's admin adds, which is what bale is
+	// unitDir holds the units a machine's admin adds, which is what brrito is
 	// here. Packages put theirs elsewhere.
 	unitDir = "/etc/systemd/system"
 
@@ -25,7 +25,7 @@ const (
 
 	// unitStandIn is the unit file a remove writes when the unit has none.
 	// It must not be empty, which systemd reads as a masked unit.
-	unitStandIn = "# Written by bale for the moment it takes to remove this unit.\n[Unit]\n"
+	unitStandIn = "# Written by brrito for the moment it takes to remove this unit.\n[Unit]\n"
 )
 
 type unitFiles interface {
@@ -48,14 +48,14 @@ type systemd interface {
 // Unit is the systemd service an instance runs as: its unit file, started at
 // boot and running now.
 type Unit struct {
-	// Name is the unit's full name, such as bale-autobrr.service.
+	// Name is the unit's full name, such as brrito-autobrr.service.
 	Name string `json:"-"`
-	// SHA256 is the hash of the unit file bale writes. A packaged unit has
+	// SHA256 is the hash of the unit file brrito writes. A packaged unit has
 	// none.
 	SHA256 string `json:"sha256,omitzero"`
 	// Packaged marks a unit that a package ships, such as nginx.service.
-	// bale has it start at boot and keeps it running. Its file is the
-	// package's, and bale never writes, changes or removes it.
+	// brrito has it start at boot and keeps it running. Its file is the
+	// package's, and brrito never writes, changes or removes it.
 	Packaged bool `json:"packaged,omitzero"`
 
 	content []byte
@@ -142,7 +142,7 @@ func (u *Unit) Diff(ctx context.Context) (Change, error) {
 	}
 
 	// The file can be right while systemd holds what an older one said. A
-	// bale that was killed between the write and the reload leaves that.
+	// brrito that was killed between the write and the reload leaves that.
 	if state.NeedsReload {
 		differences = append(differences, Difference{Field: "loaded", Have: "false", Want: "true"})
 	}
@@ -267,7 +267,7 @@ func (u *Unit) Stop(ctx context.Context) error {
 }
 
 // Stays is always false: the unit holds nothing of the user's. A packaged
-// unit's file is not bale's to remove, and its Delete leaves the file.
+// unit's file is not brrito's to remove, and its Delete leaves the file.
 func (u *Unit) Stays(_ bool) bool {
 	return false
 }

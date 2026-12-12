@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,17 +109,17 @@ func TestInstance_Exec(t *testing.T) {
 	}{
 		{
 			name:      "ok",
-			args:      args{command: []string{"bale", "version"}},
+			args:      args{command: []string{"brrito", "version"}},
 			results:   []Result{{Stdout: "Version: dev\n"}},
 			want:      Result{Stdout: "Version: dev\n"},
-			wantCalls: [][]string{{"exec", "box", "--", "bale", "version"}},
+			wantCalls: [][]string{{"exec", "box", "--", "brrito", "version"}},
 		},
 		{
 			name:      "non_zero_exit_keeps_result",
-			args:      args{command: []string{"bale", "version", "--output=yaml"}},
+			args:      args{command: []string{"brrito", "version", "--output=yaml"}},
 			results:   []Result{{ExitCode: 1, Stderr: "Error: unsupported output\n"}},
 			want:      Result{ExitCode: 1, Stderr: "Error: unsupported output\n"},
-			wantCalls: [][]string{{"exec", "box", "--", "bale", "version", "--output=yaml"}},
+			wantCalls: [][]string{{"exec", "box", "--", "brrito", "version", "--output=yaml"}},
 			wantErr:   true,
 		},
 		{
@@ -162,29 +162,29 @@ func TestInstance_PushFile(t *testing.T) {
 	}{
 		{
 			name: "executable",
-			args: args{src: "bin/bale", dst: "/usr/local/bin/bale", mode: 0o755},
+			args: args{src: "bin/brrito", dst: "/usr/local/bin/brrito", mode: 0o755},
 			wantCalls: [][]string{
-				{"file", "push", "--create-dirs", "--uid=0", "--gid=0", "--mode=0755", "bin/bale", "box/usr/local/bin/bale"},
+				{"file", "push", "--create-dirs", "--uid=0", "--gid=0", "--mode=0755", "bin/brrito", "box/usr/local/bin/brrito"},
 			},
 		},
 		{
 			name: "config",
-			args: args{src: "bale.toml", dst: "/etc/bale/bale.toml", mode: 0o600},
+			args: args{src: "brrito.toml", dst: "/etc/brrito/brrito.toml", mode: 0o600},
 			wantCalls: [][]string{
-				{"file", "push", "--create-dirs", "--uid=0", "--gid=0", "--mode=0600", "bale.toml", "box/etc/bale/bale.toml"},
+				{"file", "push", "--create-dirs", "--uid=0", "--gid=0", "--mode=0600", "brrito.toml", "box/etc/brrito/brrito.toml"},
 			},
 		},
 		{
 			name:    "relative_destination",
-			args:    args{src: "bin/bale", dst: "usr/local/bin/bale", mode: 0o755},
+			args:    args{src: "bin/brrito", dst: "usr/local/bin/brrito", mode: 0o755},
 			wantErr: true,
 		},
 		{
 			name:    "push_fails",
-			args:    args{src: "bin/bale", dst: "/usr/local/bin/bale", mode: 0o755},
+			args:    args{src: "bin/brrito", dst: "/usr/local/bin/brrito", mode: 0o755},
 			results: []Result{{ExitCode: 1, Stderr: "Error: Instance is not running\n"}},
 			wantCalls: [][]string{
-				{"file", "push", "--create-dirs", "--uid=0", "--gid=0", "--mode=0755", "bin/bale", "box/usr/local/bin/bale"},
+				{"file", "push", "--create-dirs", "--uid=0", "--gid=0", "--mode=0755", "bin/brrito", "box/usr/local/bin/brrito"},
 			},
 			wantErr: true,
 		},

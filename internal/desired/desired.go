@@ -1,7 +1,7 @@
-// Package desired reads and writes bale.toml, the file that lists the
+// Package desired reads and writes brrito.toml, the file that lists the
 // instances a machine should have. An entry holds what the user asked for, the
-// flags of bale install as they were given, and never a secret. State keeps
-// what bale resolved from it, such as the port it picked.
+// flags of brrito install as they were given, and never a secret. State keeps
+// what brrito resolved from it, such as the port it picked.
 package desired
 
 import (
@@ -12,21 +12,21 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
-// SchemaVersion is the version of the file's layout this bale reads and
+// SchemaVersion is the version of the file's layout this brrito reads and
 // writes.
 const SchemaVersion = 1
 
-// header opens every file bale writes. The encoder writes the entries and
+// header opens every file brrito writes. The encoder writes the entries and
 // nothing else, so a comment the user added is gone after the next write.
-const header = `# The instances bale keeps on this machine, which bale apply makes it match.
-# bale init, bale install and bale remove write it again when they change it, and drop comments.
+const header = `# The instances brrito keeps on this machine, which brrito apply makes it match.
+# brrito init, brrito install and brrito remove write it again when they change it, and drop comments.
 
 `
 
@@ -96,9 +96,9 @@ func parse(name string, data []byte) (*File, error) {
 	switch head.Schema {
 	case SchemaVersion:
 	case 0:
-		return nil, errors.New("%s has no schema, and this bale reads schema = %d", name, SchemaVersion)
+		return nil, errors.New("%s has no schema, and this brrito reads schema = %d", name, SchemaVersion)
 	default:
-		return nil, errors.New("%s has schema %d, and this bale reads %d", name, head.Schema, SchemaVersion)
+		return nil, errors.New("%s has schema %d, and this brrito reads %d", name, head.Schema, SchemaVersion)
 	}
 
 	var raw fileTOML
@@ -148,7 +148,7 @@ func parse(name string, data []byte) (*File, error) {
 // instanceKeys are the keys of an [[instance]] table.
 var instanceKeys = []string{"recipe", "owner", "name", "version", "url", "sha256", "set"}
 
-// checkKeys holds a file to its keys as bale writes them. The decoder takes a
+// checkKeys holds a file to its keys as brrito writes them. The decoder takes a
 // key in any case, so it reads `Recipe` as `recipe`, and of the two in one
 // table the last wins without a word. It also takes [instance] for
 // [[instance]].
@@ -299,7 +299,7 @@ func Ordered(entries []Instance, find func(name string) (*recipe.Recipe, error))
 }
 
 // ordering is the state of one run of Ordered: the entries, the recipe of
-// each, nil for one bale does not have, and which of them have a place.
+// each, nil for one brrito does not have, and which of them have a place.
 type ordering struct {
 	entries []Instance
 	recipes []*recipe.Recipe
@@ -420,7 +420,7 @@ func (i Instance) validate() error {
 	return nil
 }
 
-// Encode writes the file as bale.toml holds it.
+// Encode writes the file as brrito.toml holds it.
 func (f *File) Encode() ([]byte, error) {
 	raw := fileTOML{
 		Schema:    SchemaVersion,
@@ -504,7 +504,7 @@ func (f *File) index(key state.Key) int {
 	})
 }
 
-// Ask folds what bale install asks for into the entry for its instance, or
+// Ask folds what brrito install asks for into the entry for its instance, or
 // adds one, and returns the entry as it now is. The flags change an entry as
 // they change an installed instance: a url moves it onto a custom build, a
 // version alone moves it off one, and each value set replaces the one before.
@@ -587,7 +587,7 @@ func (f *File) Delete(key state.Key) bool {
 }
 
 // FromState writes the file a machine has had so far: each instance as state
-// records it, with its custom build. A machine that bale set up before it
+// records it, with its custom build. A machine that brrito set up before it
 // kept the file then loses nothing at its first apply.
 //
 // The version an instance runs is left out, but for the name of a custom

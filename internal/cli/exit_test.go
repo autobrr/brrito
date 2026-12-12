@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,7 +60,7 @@ func TestExitCode(t *testing.T) {
 		{name: "completion_extra_argument", args: []string{"completion", "bash", "extra"}, want: exitInvalid, wantErr: `unknown command "extra"`},
 		{
 			name: "missing_secret_file",
-			args: []string{"install", "keeper", "--owner=ze0s", "--secret-file=password=/nonexistent/bale-secret"},
+			args: []string{"install", "keeper", "--owner=ze0s", "--secret-file=password=/nonexistent/brrito-secret"},
 			want: exitInvalid, wantErr: "no such file or directory",
 		},
 		{
@@ -182,5 +182,5 @@ func TestCompletion(t *testing.T) {
 		assert.Contains(t, out, "completion", shell)
 	}
 
-	assert.True(t, strings.HasPrefix(mustRun(t, a, "completion", "bash"), "# bash completion V2 for bale"))
+	assert.True(t, strings.HasPrefix(mustRun(t, a, "completion", "bash"), "# bash completion V2 for brrito"))
 }

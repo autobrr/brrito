@@ -4,8 +4,8 @@ import (
 	"context"
 	"io/fs"
 
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // Remove takes an instance off the machine. What the app wrote, its config
@@ -17,7 +17,7 @@ import (
 // is removed, and the hook comes back as a *HookError.
 func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err error) {
 	// Set as the first step starts. A step may fail on a read before it
-	// changes anything, which counts as touched all the same: bale cannot
+	// changes anything, which counts as touched all the same: brrito cannot
 	// tell that from a step that failed halfway.
 	touched := false
 
@@ -125,7 +125,7 @@ func withHooks(err error, hooks []error) error {
 // removal reads what a remove needs before its first step: the instance, and
 // the packages other instances need. Reading them first means a remove that
 // cannot read them leaves the app as it was. An instance with no package
-// that bale installed reads none of them.
+// that brrito installed reads none of them.
 func (e *Engine) removal(key state.Key) (*state.Instance, map[string]bool, error) {
 	instance, err := e.state.FindByKey(key)
 	if err != nil {
@@ -136,7 +136,7 @@ func (e *Engine) removal(key state.Key) (*state.Instance, map[string]bool, error
 		return nil, nil, err
 	}
 
-	if !recordsBalePackage(instance.Resources) {
+	if !recordsBrritoPackage(instance.Resources) {
 		return instance, nil, nil
 	}
 

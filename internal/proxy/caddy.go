@@ -7,43 +7,43 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
-// Caddy is Caddy as its project releases it: one program, which bale
+// Caddy is Caddy as its project releases it: one program, which brrito
 // downloads and runs as a user of its own. It gets and renews its own
-// certificate, so bale tells it the name and asks no authority itself.
+// certificate, so brrito tells it the name and asks no authority itself.
 type Caddy struct{}
 
-// Where bale's part of Caddy's config is. Caddy has no config of its own
-// on a machine it was downloaded to, so the whole of /etc/caddy is bale's.
+// Where brrito's part of Caddy's config is. Caddy has no config of its own
+// on a machine it was downloaded to, so the whole of /etc/caddy is brrito's.
 const (
 	// CaddyDir holds the config, and CaddyServerPath is the Caddyfile:
 	// the one file Caddy is started with, which reads the rest.
 	CaddyDir        = "/etc/caddy"
 	CaddyServerPath = CaddyDir + "/Caddyfile"
-	// CaddyBaleDir holds what the Caddyfile reads, CaddyLoginPath the
+	// CaddyBrritoDir holds what the Caddyfile reads, CaddyLoginPath the
 	// login in front of the routes and CaddyRoutesDir the routes.
-	CaddyBaleDir   = CaddyDir + "/bale"
-	CaddyLoginPath = CaddyBaleDir + "/login"
-	CaddyRoutesDir = CaddyBaleDir + "/routes"
+	CaddyBrritoDir = CaddyDir + "/brrito"
+	CaddyLoginPath = CaddyBrritoDir + "/login"
+	CaddyRoutesDir = CaddyBrritoDir + "/routes"
 	// CaddyUser is the user Caddy runs as, who reads the login.
 	CaddyUser = "caddy"
 	// CaddyAdminSocket is where Caddy takes a new config from `caddy
-	// reload`. It is in the runtime directory of the unit bale writes for
+	// reload`. It is in the runtime directory of the unit brrito writes for
 	// an instance named caddy, which only the unit's user and root open.
 	//
 	// Caddy's own default is a port on loopback, which every user of the
 	// machine can reach: anyone on a shared machine could read the config
 	// there, the hash of the login included, and change the routes.
-	CaddyAdminSocket = "/run/bale-caddy/admin.sock"
+	CaddyAdminSocket = "/run/brrito-caddy/admin.sock"
 )
 
-const caddyHeader = "# Written by bale, which writes it again on every apply. A change made here is lost.\n"
+const caddyHeader = "# Written by brrito, which writes it again on every apply. A change made here is lost.\n"
 
 // caddyRoutes names what every site of the Caddyfile serves.
-const caddyRoutes = "bale_routes"
+const caddyRoutes = "brrito_routes"
 
 // Check has Caddy read its whole config and say what is wrong with it. bin
 // is the directory the instance's caddy is in. Caddy makes the config ready
@@ -87,7 +87,7 @@ func (Caddy) User() string {
 // Dirs are the directories that hold the config, in the order they are
 // made.
 func (Caddy) Dirs() []string {
-	return []string{CaddyDir, CaddyBaleDir, CaddyRoutesDir}
+	return []string{CaddyDir, CaddyBrritoDir, CaddyRoutesDir}
 }
 
 // ServerPath is where the Caddyfile is.
@@ -127,7 +127,7 @@ func checkCaddyWord(what, value string) error {
 // authority on port 80 by itself, ahead of what the site there does.
 //
 // Caddy's own redirect is off since it would only send on the requests
-// made under the name, and bale's sends them all, as it does with nginx.
+// made under the name, and brrito's sends them all, as it does with nginx.
 func (Caddy) Server(site Site) (File, error) {
 	var b strings.Builder
 
@@ -206,7 +206,7 @@ func (Caddy) Logins(user, hash string) (File, error) {
 		return File{}, err
 	}
 
-	return File{Path: CaddyLoginPath, Content: caddyHeader + "\nbasic_auth bcrypt bale {\n\t" + user + " " + hash + "\n}\n"}, nil
+	return File{Path: CaddyLoginPath, Content: caddyHeader + "\nbasic_auth bcrypt brrito {\n\t" + user + " " + hash + "\n}\n"}, nil
 }
 
 // What a route sends on to the app. Caddy sends the Host the client named

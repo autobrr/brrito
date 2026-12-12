@@ -4,7 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,7 +86,7 @@ func TestPackagedUnit_Apply(t *testing.T) {
 		disabled   bool
 		wantStarts int
 	}{
-		// What a package leaves on most machines: nothing for bale to do.
+		// What a package leaves on most machines: nothing for brrito to do.
 		{name: "started_by_the_package", started: true, wantStarts: 1},
 		// A policy-rc.d forbade the start.
 		{name: "not_started", wantStarts: 1},
@@ -113,7 +113,7 @@ func TestPackagedUnit_Apply(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, Change{Action: ActionNone}, change)
 
-			// bale wrote no unit file of its own.
+			// brrito wrote no unit file of its own.
 			assertMissing(t, f, "/etc/systemd/system/"+testPackagedUnit)
 		})
 	}
@@ -194,7 +194,7 @@ func TestPackagedUnit_Delete_PackageGone(t *testing.T) {
 
 	require.NoError(t, NewPackagedUnit(f, testPackagedUnit).Delete(t.Context(), false))
 
-	// No stand-in for a unit file is left behind, as for a unit bale wrote.
+	// No stand-in for a unit file is left behind, as for a unit brrito wrote.
 	assertMissing(t, f, "/etc/systemd/system/"+testPackagedUnit)
 }
 
@@ -210,7 +210,7 @@ func TestPackagedUnit_Restore(t *testing.T) {
 		wantStarts   int
 	}{
 		{
-			// bale never removes a package, so the unit stays, stopped and
+			// brrito never removes a package, so the unit stays, stopped and
 			// out of the boot.
 			name:   "package_was_not_installed",
 			before: func(*testing.T, *host.Fake) {},
@@ -355,7 +355,7 @@ func TestPackagedUnit_State(t *testing.T) {
 
 	attrs, err := u.Attrs()
 	require.NoError(t, err)
-	// State files hold this, so the shape is a contract with every later bale.
+	// State files hold this, so the shape is a contract with every later brrito.
 	assert.JSONEq(t, `{"packaged":true}`, string(attrs))
 
 	loaded, err := LoadUnit(f, f, u.ID(), attrs)
@@ -373,7 +373,7 @@ func TestPackagedUnit_State(t *testing.T) {
 
 // The scripts of a package put its unit into the boot and start it. A
 // snapshot from before the package says the unit was not there, and a
-// restore from it survives a bale that was killed and built the unit again
+// restore from it survives a brrito that was killed and built the unit again
 // from state.
 func TestPackagedUnit_Restore_SnapshotBeforePackage(t *testing.T) {
 	f := newPackagedHost(t, true)

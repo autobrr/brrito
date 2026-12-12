@@ -1,6 +1,6 @@
 SHELL       := /usr/bin/env bash
-MODULE      := github.com/autobrr/bale
-BINARY      := bale
+MODULE      := github.com/autobrr/brrito
+BINARY      := brrito
 BIN_DIR     := bin
 PKG         := ./...
 
@@ -24,11 +24,11 @@ LDFLAGS     := -s -w \
 help:
 	@grep -E '^##' $(MAKEFILE_LIST) | sed -E 's/## //'
 
-## build: compile to bin/bale
+## build: compile to bin/brrito
 .PHONY: build
 build:
 	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/$(BINARY) ./cmd/bale
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/$(BINARY) ./cmd/brrito
 
 ## test: run the suite with the race detector
 .PHONY: test
@@ -45,14 +45,14 @@ vet:
 e2e: build
 	@for image in $(E2E_IMAGES); do \
 		echo "==> e2e on $$image"; \
-		BALE_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BALE_E2E_IMAGE="$$image" BALE_E2E_VM='$(E2E_VM)' \
+		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' \
 			go test -tags e2e -count=1 -timeout 30m -v ./test/e2e/... || exit 1; \
 	done
 
 ## e2e-clean: delete instances an interrupted e2e run left behind
 .PHONY: e2e-clean
 e2e-clean:
-	incus list --format csv --columns n | grep '^bale-e2e-' | xargs --no-run-if-empty incus delete --force
+	incus list --format csv --columns n | grep '^brrito-e2e-' | xargs --no-run-if-empty incus delete --force
 
 ## lint: run golangci-lint
 .PHONY: lint

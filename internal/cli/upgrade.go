@@ -4,36 +4,36 @@ import (
 	"context"
 	"slices"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
 
-const upgradeLong = `Move installed apps to the newest version this bale pins.
+const upgradeLong = `Move installed apps to the newest version this brrito pins.
 
-With no name every installed app that /etc/bale/bale.toml lists is upgraded,
+With no name every installed app that /etc/brrito/brrito.toml lists is upgraded,
 and with names only those. An app moves to the newest version its entry in
 the file allows, and never to an older one: an entry that would move the app
-down is refused, and bale install --version is what moves one down.
+down is refused, and brrito install --version is what moves one down.
 
 The entry's version is the limit. With none, or with latest, the app takes
 the newest version there is. A line such as 5.1 keeps it on the newest 5.1,
-and a full version such as 5.1.2 keeps it where it is. bale install --version
-changes the limit. A newer bale pins newer versions, and no other command
+and a full version such as 5.1.2 keeps it where it is. brrito install --version
+changes the limit. A newer brrito pins newer versions, and no other command
 moves an app to one: install, apply and repair keep the version an app runs
 while its entry allows it.
 
-The app stops while bale copies the files its recipe names as data, such as
-its database, and starts on the new version. When it does not come up, bale
+The app stops while brrito copies the files its recipe names as data, such as
+its database, and starts on the new version. When it does not come up, brrito
 puts back the version before and those files, as they were.
 
 An app that runs a build of your own, from --url, is left alone, and so is
 one that comes as a package, which apt upgrades. An app that fails is put
 back and the others still run. What else an app's entry asks for is applied
-with the upgrade, as bale apply does.
+with the upgrade, as brrito apply does.
 
 With --output=json the events of each app are followed by its plan, which
 names the version it ran and the one it runs now. An app the upgrade leaves
@@ -42,11 +42,11 @@ out has neither.`
 func CommandUpgrade(a *app) *cobra.Command {
 	var command = &cobra.Command{
 		Use:   "upgrade [name...]",
-		Short: "Move installed apps to the newest version bale pins",
+		Short: "Move installed apps to the newest version brrito pins",
 		Long:  upgradeLong,
-		Example: `  bale upgrade
-  bale upgrade sonarr autobrr
-  bale upgrade --dry-run`,
+		Example: `  brrito upgrade
+  brrito upgrade sonarr autobrr
+  brrito upgrade --dry-run`,
 	}
 
 	var (
@@ -210,7 +210,7 @@ func (a *app) upgradable(ctx context.Context, out *printer, e engineService, f *
 
 		switch r, err := e.Recipe(entry.Recipe); {
 		case !ok:
-			out.line("%s is not installed, and bale apply installs it", key)
+			out.line("%s is not installed, and brrito apply installs it", key)
 		case err == nil && r.Packaged():
 			out.line("%s comes as a package, which apt upgrades", key)
 		case instance.URL != "" || entry.URL != "":
@@ -250,7 +250,7 @@ func (a *app) named(e engineService, f *desired.File, names []string) ([]state.K
 		}
 
 		if _, listed := f.Find(key); !listed {
-			return nil, errors.Invalid("instance %s is not in %s: bale install adds it", key, a.desired.Path())
+			return nil, errors.Invalid("instance %s is not in %s: brrito install adds it", key, a.desired.Path())
 		}
 
 		keys = append(keys, key)

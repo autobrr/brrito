@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +29,7 @@ func TestUser_Apply(t *testing.T) {
 
 	got, err := f.LookupUser(testService)
 	require.NoError(t, err)
-	assert.Equal(t, host.User{Name: testService, UID: 999, GID: 999, Home: testServiceHome, Comment: "made by bale"}, got)
+	assert.Equal(t, host.User{Name: testService, UID: 999, GID: 999, Home: testServiceHome, Comment: "made by brrito"}, got)
 
 	// The home is another resource's to create.
 	_, err = f.Stat(testServiceHome)
@@ -63,7 +63,7 @@ func TestUser_GroupLeftBehind(t *testing.T) {
 	require.ErrorIs(t, err, host.ErrUserNotFound)
 
 	err = NewUser(f, f, testService, testServiceHome).Apply(t.Context())
-	require.EqualError(t, err, "could not create user caddy: the machine has a group caddy and no user of that name, and bale puts the user into no group that others may be in. See who is in it with `getent group caddy`, remove it with `groupdel caddy`, and install again")
+	require.EqualError(t, err, "could not create user caddy: the machine has a group caddy and no user of that name, and brrito puts the user into no group that others may be in. See who is in it with `getent group caddy`, remove it with `groupdel caddy`, and install again")
 
 	_, err = f.LookupUser(testService)
 	require.ErrorIs(t, err, host.ErrUserNotFound)
@@ -85,7 +85,7 @@ func TestUser_Existing(t *testing.T) {
 
 		require.NoError(t, u.Apply(t.Context()))
 
-		// It is not bale's, so it outlives a purge.
+		// It is not brrito's, so it outlives a purge.
 		assert.True(t, u.Stays(true))
 		require.NoError(t, u.Delete(t.Context(), true))
 
@@ -119,7 +119,7 @@ func TestUser_Delete(t *testing.T) {
 	_, err := f.LookupUser(testService)
 	require.NoError(t, err, "what the app wrote belongs to the user")
 
-	// It is still the one bale made, which a purge takes.
+	// It is still the one brrito made, which a purge takes.
 	loaded, err := LoadUser(f, f, testService, []byte(`{"home":"/var/lib/caddy"}`))
 	require.NoError(t, err)
 
@@ -176,7 +176,7 @@ func TestUser_Restore(t *testing.T) {
 
 	t.Run("leaves a user that was there", func(t *testing.T) {
 		f := host.NewFake()
-		f.AddUser(host.User{Name: testService, UID: 120, GID: 130, Home: testServiceHome, Comment: "made by bale"})
+		f.AddUser(host.User{Name: testService, UID: 120, GID: 130, Home: testServiceHome, Comment: "made by brrito"})
 
 		u := NewUser(f, f, testService, testServiceHome)
 
@@ -257,7 +257,7 @@ func TestDir_OwnedLater_LeftBehind(t *testing.T) {
 
 func TestFile_OwnedLater(t *testing.T) {
 	f := host.NewFake()
-	require.NoError(t, f.MkdirAll("/etc/caddy/bale", 0o755))
+	require.NoError(t, f.MkdirAll("/etc/caddy/brrito", 0o755))
 
 	// Root writes the file, and the group of the user reads it.
 	group := func() (Owner, error) {
@@ -266,19 +266,19 @@ func TestFile_OwnedLater(t *testing.T) {
 		return Owner{GID: owner.GID}, err
 	}
 
-	file := NewFile(f, "/etc/caddy/bale/login", []byte("basic_auth\n"), ModeManaged, 0o640, Owner{}).OwnedLater(group)
+	file := NewFile(f, "/etc/caddy/brrito/login", []byte("basic_auth\n"), ModeManaged, 0o640, Owner{}).OwnedLater(group)
 
 	change, err := file.Diff(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, Change{Action: ActionCreate}, change)
 
 	err = file.Apply(t.Context())
-	require.EqualError(t, err, "could not write file /etc/caddy/bale/login: the user it belongs to is not there")
+	require.EqualError(t, err, "could not write file /etc/caddy/brrito/login: the user it belongs to is not there")
 
 	require.NoError(t, NewUser(f, f, testService, testServiceHome).Apply(t.Context()))
 	require.NoError(t, file.Apply(t.Context()))
 
-	assertPath(t, f, "/etc/caddy/bale/login", 0o640, Owner{GID: 999})
+	assertPath(t, f, "/etc/caddy/brrito/login", 0o640, Owner{GID: 999})
 
 	change, err = file.Diff(t.Context())
 	require.NoError(t, err)

@@ -4,7 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,7 +143,7 @@ func TestFile_InTheWay(t *testing.T) {
 			prepare: func(t *testing.T, f *host.Fake) {
 				require.NoError(t, f.WriteFile(testConfig, make([]byte, maxFileSize+1), 0o600))
 			},
-			wantErr: "could not use " + testConfig + " as a file: what is there holds 8388609 bytes, more than the 8388608 bale keeps a copy of",
+			wantErr: "could not use " + testConfig + " as a file: what is there holds 8388609 bytes, more than the 8388608 brrito keeps a copy of",
 		},
 	}
 	for _, tt := range tests {
@@ -241,7 +241,7 @@ func TestFile_Snapshot_TooLarge(t *testing.T) {
 		file := NewFile(f, testConfig, []byte(testContent), mode, 0o600, testOwner)
 
 		_, err := file.Snapshot(t.Context())
-		require.EqualError(t, err, "could not keep a copy of file "+testConfig+": it holds 8388609 bytes, more than the 8388608 bale keeps", mode)
+		require.EqualError(t, err, "could not keep a copy of file "+testConfig+": it holds 8388609 bytes, more than the 8388608 brrito keeps", mode)
 	}
 
 	// A seeded file is never written over, so no copy of it is kept.
@@ -346,7 +346,7 @@ func TestFile_State(t *testing.T) {
 
 	attrs, err := file.Attrs()
 	require.NoError(t, err)
-	// State files hold this, so the shape is a contract with every later bale.
+	// State files hold this, so the shape is a contract with every later brrito.
 	assert.JSONEq(t, `{"mode":"seed","perm":"0600","owner":{"uid":1000,"gid":1000},"sha256":"`+testContentSum+`"}`, string(attrs))
 
 	loaded, err := LoadFile(f, file.ID(), attrs)
@@ -375,7 +375,7 @@ func TestFile_State(t *testing.T) {
 }
 
 // Delete takes a managed file on a plain remove and keeps a seeded one. A
-// mode from a later bale could mean either, so the file is not loaded.
+// mode from a later brrito could mean either, so the file is not loaded.
 func TestFile_Load_UnknownMode(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -385,12 +385,12 @@ func TestFile_Load_UnknownMode(t *testing.T) {
 		{
 			name:    "later_mode",
 			attrs:   `{"mode":"template","perm":"0600","owner":{"uid":1000,"gid":1000},"sha256":"` + testContentSum + `"}`,
-			wantErr: "state holds file " + testConfig + " in mode 'template', which this bale does not know",
+			wantErr: "state holds file " + testConfig + " in mode 'template', which this brrito does not know",
 		},
 		{
 			name:    "no_mode",
 			attrs:   `{"perm":"0600"}`,
-			wantErr: "state holds file " + testConfig + " in mode '', which this bale does not know",
+			wantErr: "state holds file " + testConfig + " in mode '', which this brrito does not know",
 		},
 	}
 	for _, tt := range tests {

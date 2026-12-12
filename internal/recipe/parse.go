@@ -7,8 +7,8 @@ import (
 	"path"
 	"slices"
 
-	"github.com/autobrr/bale/internal/secret"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/secret"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -139,7 +139,7 @@ func (r *Recipe) loadScripts(fsys fs.FS) error {
 // an error, so a typo in a recipe is caught and not silently ignored.
 //
 // The schema number is read on its own first. A file of a newer schema has
-// keys this bale does not know, and it is refused for its schema and not for
+// keys this brrito does not know, and it is refused for its schema and not for
 // the first of those keys.
 func decode(fsys fs.FS, name string, schema int, target any) error {
 	data, err := fs.ReadFile(fsys, name)
@@ -155,7 +155,7 @@ func decode(fsys fs.FS, name string, schema int, target any) error {
 	}
 
 	if header.Schema != schema {
-		return errors.New("%s has schema %d, and this bale reads %d", name, header.Schema, schema)
+		return errors.New("%s has schema %d, and this brrito reads %d", name, header.Schema, schema)
 	}
 
 	decoder := toml.NewDecoder(bytes.NewReader(data))

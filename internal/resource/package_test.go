@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/brrito/internal/host"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,7 +42,7 @@ func TestPackage_Apply_Missing(t *testing.T) {
 	change, err := p.Diff(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, Change{Action: ActionCreate}, change)
-	assert.True(t, p.InstalledByBale, "Apply installs it")
+	assert.True(t, p.InstalledByBrrito, "Apply installs it")
 
 	require.NoError(t, p.Apply(t.Context()))
 
@@ -106,7 +106,7 @@ func TestPackage_Apply_HeldForAnother(t *testing.T) {
 		Action:      ActionUpdate,
 		Differences: []Difference{{Field: "mark", Have: "auto", Want: "manual"}},
 	}, change)
-	assert.True(t, p.InstalledByBale, "Apply installs it by name")
+	assert.True(t, p.InstalledByBrrito, "Apply installs it by name")
 
 	// A package that is there needs no lists.
 	f.LockAptLists(true)
@@ -124,7 +124,7 @@ func TestPackage_Apply_InstalledByHand(t *testing.T) {
 	change, err := p.Diff(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, Change{Action: ActionNone}, change)
-	assert.False(t, p.InstalledByBale, "it was there before bale")
+	assert.False(t, p.InstalledByBrrito, "it was there before brrito")
 
 	// Nothing runs, so a held lock is no matter.
 	f.LockApt(true)
@@ -133,7 +133,7 @@ func TestPackage_Apply_InstalledByHand(t *testing.T) {
 }
 
 // A package that someone installs by hand between Diff and Apply is theirs,
-// unless the records say bale installed it before.
+// unless the records say brrito installed it before.
 func TestPackage_Apply_InstalledByHandSinceDiff(t *testing.T) {
 	for _, known := range []bool{false, true} {
 		t.Run("known_"+strconv.FormatBool(known), func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestPackage_Apply_InstalledByHandSinceDiff(t *testing.T) {
 			change, err := p.Diff(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, Change{Action: ActionCreate}, change)
-			assert.True(t, p.InstalledByBale)
+			assert.True(t, p.InstalledByBrrito)
 
 			f.PutPackage("jq", false)
 
@@ -151,7 +151,7 @@ func TestPackage_Apply_InstalledByHandSinceDiff(t *testing.T) {
 			f.LockApt(true)
 
 			require.NoError(t, p.Apply(t.Context()))
-			assert.Equal(t, known, p.InstalledByBale)
+			assert.Equal(t, known, p.InstalledByBrrito)
 			assert.Equal(t, host.Package{Name: "jq", Installed: true}, findPackage(t, f, "jq"))
 		})
 	}
@@ -160,7 +160,7 @@ func TestPackage_Apply_InstalledByHandSinceDiff(t *testing.T) {
 func TestPackage_Apply_Recorded(t *testing.T) {
 	f := newAptHost()
 
-	p, err := LoadPackage(f, "jq", jsontext.Value(`{"installed_by_bale":true}`))
+	p, err := LoadPackage(f, "jq", jsontext.Value(`{"installed_by_brrito":true}`))
 	require.NoError(t, err)
 
 	assert.ErrorContains(t, p.Apply(t.Context()), "could not install package jq: it is one state keeps, and no recipe asks for it")
@@ -172,20 +172,20 @@ func TestPackage_Attrs(t *testing.T) {
 
 	attrs, err := NewPackage(f, nil, "jq", true).Attrs()
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"installed_by_bale":true}`, string(attrs))
+	assert.JSONEq(t, `{"installed_by_brrito":true}`, string(attrs))
 
-	// One that was there before bale says nothing.
+	// One that was there before brrito says nothing.
 	attrs, err = NewPackage(f, nil, "jq", false).Attrs()
 	require.NoError(t, err)
 	assert.Equal(t, `{}`, string(attrs))
 
-	p, err := LoadPackage(f, "jq", jsontext.Value(`{"installed_by_bale":true}`))
+	p, err := LoadPackage(f, "jq", jsontext.Value(`{"installed_by_brrito":true}`))
 	require.NoError(t, err)
 	assert.Equal(t, "jq", p.ID())
 	assert.Equal(t, KindPackage, p.Kind())
-	assert.True(t, p.InstalledByBale)
+	assert.True(t, p.InstalledByBrrito)
 
-	_, err = LoadPackage(f, "jq", jsontext.Value(`{"installed_by_bale":"yes"}`))
+	_, err = LoadPackage(f, "jq", jsontext.Value(`{"installed_by_brrito":"yes"}`))
 	assert.ErrorContains(t, err, "could not read package from state: jq")
 }
 
@@ -194,41 +194,41 @@ func TestPackage_Delete(t *testing.T) {
 		name string
 		// put installs the package before the test, held for another's sake
 		// when auto is set.
-		put             bool
-		auto            bool
-		installedByBale bool
-		shared          bool
-		want            host.Package
+		put               bool
+		auto              bool
+		installedByBrrito bool
+		shared            bool
+		want              host.Package
 	}{
 		{
-			name:            "installed_by_bale",
-			put:             true,
-			installedByBale: true,
-			want:            host.Package{Name: "jq", Installed: true, Auto: true},
+			name:              "installed_by_brrito",
+			put:               true,
+			installedByBrrito: true,
+			want:              host.Package{Name: "jq", Installed: true, Auto: true},
 		},
 		{
-			name: "installed_before_bale",
+			name: "installed_before_brrito",
 			put:  true,
 			want: host.Package{Name: "jq", Installed: true},
 		},
 		{
-			name:            "another_instance_needs_it",
-			put:             true,
-			installedByBale: true,
-			shared:          true,
-			want:            host.Package{Name: "jq", Installed: true},
+			name:              "another_instance_needs_it",
+			put:               true,
+			installedByBrrito: true,
+			shared:            true,
+			want:              host.Package{Name: "jq", Installed: true},
 		},
 		{
-			name:            "marked_already",
-			put:             true,
-			auto:            true,
-			installedByBale: true,
-			want:            host.Package{Name: "jq", Installed: true, Auto: true},
+			name:              "marked_already",
+			put:               true,
+			auto:              true,
+			installedByBrrito: true,
+			want:              host.Package{Name: "jq", Installed: true, Auto: true},
 		},
 		{
-			name:            "gone",
-			installedByBale: true,
-			want:            host.Package{Name: "jq"},
+			name:              "gone",
+			installedByBrrito: true,
+			want:              host.Package{Name: "jq"},
 		},
 	}
 	for _, tt := range tests {
@@ -239,10 +239,10 @@ func TestPackage_Delete(t *testing.T) {
 					f.PutPackage("jq", tt.auto)
 				}
 
-				p := NewPackage(f, nil, "jq", tt.installedByBale)
+				p := NewPackage(f, nil, "jq", tt.installedByBrrito)
 				p.Share(tt.shared)
 
-				// bale never removes a package.
+				// brrito never removes a package.
 				assert.True(t, p.Stays(purge))
 
 				require.NoError(t, p.Delete(t.Context(), purge))
@@ -279,7 +279,7 @@ func TestPackage_Restore(t *testing.T) {
 		want   host.Package
 	}{
 		{
-			// bale cannot take away what it installed, and hands it back.
+			// brrito cannot take away what it installed, and hands it back.
 			name:   "installed",
 			before: func(*host.Fake) {},
 			change: func(t *testing.T, p *Package) { require.NoError(t, p.Apply(t.Context())) },

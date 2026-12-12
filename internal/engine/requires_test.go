@@ -5,10 +5,10 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,7 +148,7 @@ func TestInstall_Requires(t *testing.T) {
 	})
 
 	// What an installed instance requires was there at its install. When
-	// it is gone behind bale's back, bale still reports on the instance and
+	// it is gone behind brrito's back, brrito still reports on the instance and
 	// repairs it.
 	t.Run("an_installed_one_is_not_asked_again", func(t *testing.T) {
 		e, _, repo := newRequiresEngine(t)
@@ -326,7 +326,7 @@ func TestRemove_Required(t *testing.T) {
 		mustInstall(t, e, Request{Recipe: "client", Owner: "ze0s"})
 		mustInstall(t, e, Request{Recipe: "needy", Owner: "ze0s"})
 
-		// A bale that no longer ships needy knows nothing it requires.
+		// A brrito that no longer ships needy knows nothing it requires.
 		e, _, _ = withEngine(t, f)
 
 		c, err := catalog.NewCatalog(fstest.MapFS{

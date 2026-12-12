@@ -12,7 +12,7 @@ import (
 // envUserConformance runs the user conformance suite against Local as well.
 // The suite makes and removes a real user, so it is for a machine that it
 // may change, run as root. The e2e runs it in every distro it launches.
-const envUserConformance = "BALE_TEST_USERS"
+const envUserConformance = "BRRITO_TEST_USERS"
 
 // userMachine is the part of a host that makes users.
 type userMachine interface {
@@ -84,8 +84,8 @@ func TestConformance_SystemUser(t *testing.T) {
 		ctx := t.Context()
 
 		const (
-			name    = "bale-test-user"
-			home    = "/var/lib/bale-test-user"
+			name    = "brrito-test-user"
+			home    = "/var/lib/brrito-test-user"
 			comment = "made by a test"
 		)
 
@@ -162,16 +162,16 @@ func TestFake_CreateSystemUser(t *testing.T) {
 	f.AddUser(User{Name: "a", UID: 999, GID: 33, Home: "/"})
 	f.AddUser(User{Name: "b", UID: 1000, GID: 998, Home: "/"})
 
-	require.NoError(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "bale"))
+	require.NoError(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "brrito"))
 
 	got, err := f.LookupUser("caddy")
 	require.NoError(t, err)
-	assert.Equal(t, User{Name: "caddy", UID: 997, GID: 997, Home: "/var/lib/caddy", Comment: "bale"}, got)
+	assert.Equal(t, User{Name: "caddy", UID: 997, GID: 997, Home: "/var/lib/caddy", Comment: "brrito"}, got)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, f.CreateSystemUser(ctx, "other", "/var/lib/other", "bale"), context.Canceled)
+	require.ErrorIs(t, f.CreateSystemUser(ctx, "other", "/var/lib/other", "brrito"), context.Canceled)
 	require.ErrorIs(t, f.DeleteUser(ctx, "caddy"), context.Canceled)
 }
 
@@ -179,7 +179,7 @@ func TestFake_Groups(t *testing.T) {
 	f := NewFake()
 	f.AddUser(User{Name: "seedbox", UID: 1000, GID: 1000, Home: "/home/seedbox"})
 
-	require.NoError(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "bale"))
+	require.NoError(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "brrito"))
 
 	require.ErrorIs(t, f.JoinGroup("caddy", "nobody"), ErrUserNotFound)
 	require.ErrorContains(t, f.JoinGroup("www-data", "seedbox"), "no such group")
@@ -190,7 +190,7 @@ func TestFake_Groups(t *testing.T) {
 	require.NoError(t, f.DeleteUser(t.Context(), "caddy"))
 
 	// The group that stayed keeps its id, and the next user gets another.
-	require.NoError(t, f.CreateSystemUser(t.Context(), "other", "/var/lib/other", "bale"))
+	require.NoError(t, f.CreateSystemUser(t.Context(), "other", "/var/lib/other", "brrito"))
 
 	other, err := f.LookupUser("other")
 	require.NoError(t, err)
@@ -201,9 +201,9 @@ func TestFake_Groups(t *testing.T) {
 	require.NoError(t, f.JoinGroup("other", "seedbox"))
 	require.NoError(t, f.DeleteUser(t.Context(), "seedbox"))
 	require.NoError(t, f.DeleteUser(t.Context(), "other"))
-	require.NoError(t, f.CreateSystemUser(t.Context(), "other", "/var/lib/other", "bale"))
+	require.NoError(t, f.CreateSystemUser(t.Context(), "other", "/var/lib/other", "brrito"))
 
-	require.ErrorIs(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "bale"), ErrGroupExists)
+	require.ErrorIs(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "brrito"), ErrGroupExists)
 	require.NoError(t, f.DeleteGroup("caddy"))
-	require.NoError(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "bale"))
+	require.NoError(t, f.CreateSystemUser(t.Context(), "caddy", "/var/lib/caddy", "brrito"))
 }

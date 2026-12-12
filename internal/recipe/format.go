@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // FileFormat is the syntax of a file a recipe writes. It says how a value is
@@ -37,7 +37,7 @@ var formatByExtension = map[string]FileFormat{
 	".xml":  FileFormatXML,
 }
 
-// formatOf returns the format bale takes from the extension of a file's
+// formatOf returns the format brrito takes from the extension of a file's
 // path, and "" when the extension names none.
 func formatOf(filePath string) FileFormat {
 	return formatByExtension[path.Ext(filePath)]

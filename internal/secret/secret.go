@@ -13,13 +13,13 @@ import (
 	"encoding/json/v2"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
-// SchemaVersion is the format of the secrets file this bale writes. A file
-// with a higher one came from a newer bale and is refused, not guessed at.
+// SchemaVersion is the format of the secrets file this brrito writes. A file
+// with a higher one came from a newer brrito and is refused, not guessed at.
 const SchemaVersion = 1
 
 // Form is what a template gets of a secret.
@@ -49,7 +49,7 @@ func (f Form) String() string {
 	return string(f)
 }
 
-// Validate refuses a form this bale cannot make.
+// Validate refuses a form this brrito cannot make.
 func (f Form) Validate() error {
 	switch f {
 	case FormPlain, FormQBittorrentPBKDF2, FormBcrypt:
@@ -198,7 +198,7 @@ func Encode(secrets map[string]Secret) ([]byte, error) {
 // Decode reads the file that keeps secrets. An error may name a secret, and
 // never holds its value or its hash.
 func Decode(data []byte) (map[string]Secret, error) {
-	// The schema number is read on its own first, as for state: a newer bale
+	// The schema number is read on its own first, as for state: a newer brrito
 	// may give the other fields another shape.
 	var header struct {
 		Schema int `json:"schema"`
@@ -212,14 +212,14 @@ func Decode(data []byte) (map[string]Secret, error) {
 	}
 
 	if header.Schema > SchemaVersion {
-		return nil, errors.New("could not read secrets: schema %d is newer than this bale, which reads up to %d", header.Schema, SchemaVersion)
+		return nil, errors.New("could not read secrets: schema %d is newer than this brrito, which reads up to %d", header.Schema, SchemaVersion)
 	}
 
 	// A decode error quotes the part of the file it stopped at, which may be
 	// a value, so it is left out.
 	var f file
 	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, errors.New("could not parse secrets: the file is not as bale writes it")
+		return nil, errors.New("could not parse secrets: the file is not as brrito writes it")
 	}
 
 	for name, s := range f.Secrets {

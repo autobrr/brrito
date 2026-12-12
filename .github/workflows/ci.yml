@@ -39,10 +39,10 @@ jobs:
       # switches to a user made here with a group besides its own.
       - name: go test as root
         run: |
-          sudo useradd --groups users bale-test
+          sudo useradd --groups users brrito-test
           go test -c -o host.test ./internal/host
-          sudo env BALE_TEST_USER=bale-test ./host.test -test.run '^TestLocal_Run_(OtherUser|UserDeadline|UserLeftovers|DiesWithBale)$' -test.v -test.count=1 | tee root.out
-          for test in OtherUser UserDeadline UserLeftovers DiesWithBale; do
+          sudo env BRRITO_TEST_USER=brrito-test ./host.test -test.run '^TestLocal_Run_(OtherUser|UserDeadline|UserLeftovers|DiesWithBrrito)$' -test.v -test.count=1 | tee root.out
+          for test in OtherUser UserDeadline UserLeftovers DiesWithBrrito; do
             grep --quiet -- "--- PASS: TestLocal_Run_$test " root.out
           done
 

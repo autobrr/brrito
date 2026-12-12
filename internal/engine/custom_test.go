@@ -5,8 +5,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,7 +56,7 @@ func TestInstall_Custom(t *testing.T) {
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}})
 	require.EqualError(t, err, "instance ze0s/torrent runs a custom build: give the url of a build with libtorrent=1.2, or a version from the lock")
 
-	// So does the build it runs, named again as bale.toml names it.
+	// So does the build it runs, named again as brrito.toml names it.
 	_, err = e.Plan(t.Context(), Request{
 		Recipe: "torrent",
 		Owner:  "ze0s",
@@ -105,7 +105,7 @@ func TestPlan_Custom_Version(t *testing.T) {
 	plan, err := e.Install(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1-own", URL: ownURL, SHA256: ownSHA256})
 	require.NoError(t, err)
 	assert.Equal(t, "5.3.1-own", plan.Instance.Version)
-	assert.True(t, strings.HasPrefix(plannedArtifact(t, plan).Dir, "/opt/bale/store/torrent/5.3.1-own-"), "the store names the directory after it: %s", plannedArtifact(t, plan).Dir)
+	assert.True(t, strings.HasPrefix(plannedArtifact(t, plan).Dir, "/opt/brrito/store/torrent/5.3.1-own-"), "the store names the directory after it: %s", plannedArtifact(t, plan).Dir)
 
 	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", URL: ownURL + "-2", SHA256: ownSHA256})
 	require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestPlan_Custom_Errors(t *testing.T) {
 		{
 			name:    "no_sha256",
 			request: Request{URL: ownURL},
-			wantErr: "the build at " + ownURL + " needs its sha256, which bale checks the download against",
+			wantErr: "the build at " + ownURL + " needs its sha256, which brrito checks the download against",
 		},
 		{
 			name:    "sha256_without_url",

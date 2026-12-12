@@ -17,10 +17,10 @@ formatters:
     - gci
   settings:
     gci:
-      # stdlib, then bale's own packages, then third-party.
+      # stdlib, then brrito's own packages, then third-party.
       sections:
         - standard
-        - prefix(github.com/autobrr/bale)
+        - prefix(github.com/autobrr/brrito)
         - default
       custom-order: true
 
@@ -81,12 +81,12 @@ linters:
       ignore-sig-regexps:
         - \(\*github\.com/spf13/cobra\.Command\)\.Execute(Context)?C?\(
         # They create or mark an error, as errors.New and errors.Wrap do.
-        - github\.com/autobrr/bale/pkg/errors\.(Invalid|MarkInvalid|MarkFailed)\(
+        - github\.com/autobrr/brrito/pkg/errors\.(Invalid|MarkInvalid|MarkFailed)\(
       # A command hands the engine's error to cobra as it is. The engine words
       # it for the user, and a wrap would only repeat the command's name.
       ignore-interface-regexps:
         - \.engineService$
-        # So does bale.toml's repo, whose errors name the file.
+        # So does brrito.toml's repo, whose errors name the file.
         - \.desiredRepo$
     gosec:
       excludes:

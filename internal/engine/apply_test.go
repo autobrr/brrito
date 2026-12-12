@@ -11,12 +11,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/internal/store"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	demoUnit     = "bale-demo.service"
+	demoUnit     = "brrito-demo.service"
 	demoUnitPath = "/etc/systemd/system/" + demoUnit
 	demoDir      = testStateDir + "/instances/ze0s/demo"
 	demoLink     = demoDir + "/current"
@@ -49,13 +49,13 @@ func demoHome() map[string]string {
 	}
 }
 
-// emptyHome is the owner's home before bale did anything.
+// emptyHome is the owner's home before brrito did anything.
 func emptyHome() map[string]string {
 	return map[string]string{testHome: "dir 0755 1000:1000"}
 }
 
 // noInstances is the state directory with no instance in it. The lock file
-// and the directory for instances stay once bale made them.
+// and the directory for instances stay once brrito made them.
 func noInstances() map[string]string {
 	return map[string]string{
 		testStateDir:                "dir 0755 0:0",
@@ -446,7 +446,7 @@ func TestInstall_SecondInstance(t *testing.T) {
 
 	// Removing one leaves the other whole and running.
 	assert.Equal(t, second, picture(t, f, testHome+"/.config/demo2", testStateDir+"/instances/ze0s/demo2"))
-	assert.Equal(t, host.UnitActive, f.Unit("bale-demo2.service").Active)
+	assert.Equal(t, host.UnitActive, f.Unit("brrito-demo2.service").Active)
 	assert.Equal(t, host.UnitInactive, f.Unit(demoUnit).Active)
 
 	keys, err := repo.List()
@@ -617,7 +617,7 @@ func TestInstall_HealthWait(t *testing.T) {
 			start := time.Now()
 
 			_, err := e.Install(t.Context(), demoRequest)
-			require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service started it 4 times")
+			require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit brrito-demo.service started it 4 times")
 
 			// It gave up at the check after the third restart, and not at
 			// the deadline.
@@ -670,7 +670,7 @@ func TestInstall_HealthWait(t *testing.T) {
 			start := time.Now()
 
 			_, err := e.Install(t.Context(), demoRequest)
-			require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service started it 4 times")
+			require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit brrito-demo.service started it 4 times")
 
 			// Each check found another run, and the fourth ended the wait.
 			assert.Equal(t, 3*defaultHealthInterval, time.Since(start))
@@ -751,7 +751,7 @@ func TestInstall_HealthWait(t *testing.T) {
 					start := time.Now()
 
 					_, err := e.Install(t.Context(), demoRequest)
-					require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit bale-demo.service is "+active)
+					require.EqualError(t, err, "instance ze0s/demo stopped before it became healthy: unit brrito-demo.service is "+active)
 
 					// It gave up at the check after the stop, and not at the
 					// deadline.
@@ -1097,7 +1097,7 @@ func TestInstall_StaleResource(t *testing.T) {
 		steps := summary(plan)
 		assert.Equal(t, "keep file "+seeded, steps[len(steps)-1])
 
-		// bale forgot the file and left it, and nothing the app runs on
+		// brrito forgot the file and left it, and nothing the app runs on
 		// changed, so the app was left running too.
 		data, err := f.ReadFile(seeded)
 		require.NoError(t, err)
@@ -1120,7 +1120,7 @@ func TestInstall_StaleResource(t *testing.T) {
 	})
 }
 
-// dyingHost is a machine on which bale dies right after it wrote one file.
+// dyingHost is a machine on which brrito dies right after it wrote one file.
 type dyingHost struct {
 	*host.Fake
 
@@ -1233,7 +1233,7 @@ func TestInstall_Killed(t *testing.T) {
 	})
 }
 
-// restartDies is a machine on which bale dies when it restarts a unit, after
+// restartDies is a machine on which brrito dies when it restarts a unit, after
 // all else it had to write is written.
 type restartDies struct {
 	*host.Fake
@@ -1243,7 +1243,7 @@ func (h *restartDies) RestartUnit(context.Context, string) error {
 	panic("killed")
 }
 
-// A bale that dies between a write and the restart leaves an app that runs on
+// A brrito that dies between a write and the restart leaves an app that runs on
 // what was there before, and every resource as it should be. The journal it
 // left is what makes the next run restart the app.
 func TestInstall_Killed_BeforeRestart(t *testing.T) {
@@ -1380,7 +1380,7 @@ func TestInstall_Killed_Change(t *testing.T) {
 	assert.Equal(t, noInstances(), picture(t, f, testStateDir))
 }
 
-// removeDies is a machine on which bale dies just before it removes one path.
+// removeDies is a machine on which brrito dies just before it removes one path.
 type removeDies struct {
 	*host.Fake
 
@@ -1395,7 +1395,7 @@ func (h *removeDies) Remove(name string) error {
 	return h.Fake.Remove(name)
 }
 
-// A bale that dies at the end of a rollback leaves state as it was before the
+// A brrito that dies at the end of a rollback leaves state as it was before the
 // failed apply, so nothing asks for what failed again.
 func TestInstall_RolledBack_Killed(t *testing.T) {
 	e, f, repo := newEngine(t)
@@ -1610,7 +1610,7 @@ func TestRepair(t *testing.T) {
 
 	before := picture(t, f, testHome, testUnitDir, testStateDir)
 
-	// Someone edited a file bale manages, deleted the unit and stopped the app.
+	// Someone edited a file brrito manages, deleted the unit and stopped the app.
 	require.NoError(t, f.WriteFile(demoConfig+"/managed.conf", []byte("peer_port=1\n"), 0o600))
 	require.NoError(t, f.StopUnit(t.Context(), demoUnit))
 	require.NoError(t, f.Remove(demoUnitPath))
@@ -1658,7 +1658,7 @@ func TestRepair_NotInstalled(t *testing.T) {
 	require.ErrorIs(t, err, state.ErrNotFound)
 }
 
-// racingRepo is state on a machine where another bale gets in first: it runs
+// racingRepo is state on a machine where another brrito gets in first: it runs
 // once, just before this one takes the lock.
 type racingRepo struct {
 	*state.Repo
@@ -1708,8 +1708,8 @@ func TestRemove(t *testing.T) {
 		wantEvents []string
 	}{
 		{
-			// What the app and the user wrote stays. The file bale manages
-			// is bale's, and goes.
+			// What the app and the user wrote stays. The file brrito manages
+			// is brrito's, and goes.
 			name: "keeps_config_and_data",
 			want: map[string]string{
 				testHome:                    "dir 0755 1000:1000",

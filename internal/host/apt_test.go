@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +22,7 @@ import (
 // The suite installs and marks real packages, so it is for a Debian or Ubuntu
 // machine that it may change, run as root. The e2e runs it in every distro
 // it launches.
-const envAptConformance = "BALE_TEST_APT"
+const envAptConformance = "BRRITO_TEST_APT"
 
 // The locks apt takes, as another apt run holds them.
 const (
@@ -155,7 +155,7 @@ func TestConformance_Apt(t *testing.T) {
 			libjq1   = Package{Name: "libjq1"}
 			libonig5 = Package{Name: "libonig5"}
 			tree     = Package{Name: "tree"}
-			unknown  = Package{Name: "bale-no-such-package"}
+			unknown  = Package{Name: "brrito-no-such-package"}
 		)
 
 		// The suite has nothing to show on a machine that has them.
@@ -430,9 +430,9 @@ func TestLocal_Packages(t *testing.T) {
 
 	answer(t, dir, "dpkg", "amd64\n", "", 0)
 	answer(t, dir, "dpkg-query", "jq\tamd64\tinstalled\nlibjq1\tamd64\tinstalled\ntzdata\tall\tinstalled\nlibonig5\ti386\tinstalled\n"+
-		"libold\tamd64\tconfig-files\ntree\tamd64\tinstalled\n", "dpkg-query: no packages found matching bale-no-such\n", 1)
+		"libold\tamd64\tconfig-files\ntree\tamd64\tinstalled\n", "dpkg-query: no packages found matching brrito-no-such\n", 1)
 
-	got, err := testLocal(t, dir, aptStates).Packages(t.Context(), []string{"jq", "libjq1", "tzdata", "libonig5", "libold", "tree", "bale-no-such"})
+	got, err := testLocal(t, dir, aptStates).Packages(t.Context(), []string{"jq", "libjq1", "tzdata", "libonig5", "libold", "tree", "brrito-no-such"})
 	require.NoError(t, err)
 
 	// libonig5 is there for i386 alone. libold keeps the mark of an install
@@ -445,12 +445,12 @@ func TestLocal_Packages(t *testing.T) {
 		{Name: "libonig5"},
 		{Name: "libold"},
 		{Name: "tree", Installed: true},
-		{Name: "bale-no-such"},
+		{Name: "brrito-no-such"},
 	}, got)
 
 	assert.Equal(t, []string{
 		"dpkg --print-architecture LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none",
-		`dpkg-query --show --showformat=${Package}\t${Architecture}\t${db:Status-Status}\n -- jq libjq1 tzdata libonig5 libold tree bale-no-such LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none`,
+		`dpkg-query --show --showformat=${Package}\t${Architecture}\t${db:Status-Status}\n -- jq libjq1 tzdata libonig5 libold tree brrito-no-such LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none`,
 	}, calls())
 }
 
@@ -491,7 +491,7 @@ func TestLocal_Packages_Errors(t *testing.T) {
 			fail: func(t *testing.T, dir string, _ *Local) {
 				t.Helper()
 				//nolint:gosec // G306: a program has to be executable.
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/bale/no/such/shell\n"), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "dpkg-query"), []byte("#!/brrito/no/such/shell\n"), 0o700))
 			},
 			wantErr: "could not run command: dpkg-query",
 		},
@@ -628,10 +628,10 @@ func TestLocal_InstallPackages_Names(t *testing.T) {
 		},
 		{
 			name:    "none",
-			names:   []string{"tree+", "bale-no-such"},
+			names:   []string{"tree+", "brrito-no-such"},
 			stderr:  "N: Unable to locate package tree+\nE: No packages found\n",
 			code:    100,
-			wantErr: "apt has no package named tree+, bale-no-such,",
+			wantErr: "apt has no package named tree+, brrito-no-such,",
 		},
 		{
 			name:    "apt_cache_fails",
@@ -783,7 +783,7 @@ func TestLocal_AptGet_Wait(t *testing.T) {
 	assert.Contains(t, l.aptGet(-3*time.Second, "update").Args, "DPkg::Lock::Timeout=0")
 }
 
-// A caller that gives up while bale waits to try again ends the wait.
+// A caller that gives up while brrito waits to try again ends the wait.
 func TestLocal_Lock_Canceled(t *testing.T) {
 	calls := map[string]func(ctx context.Context, l *Local) error{
 		"update":  func(ctx context.Context, l *Local) error { return l.UpdatePackageLists(ctx) },

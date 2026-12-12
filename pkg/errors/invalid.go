@@ -6,7 +6,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// invalid marks an error as bad input: what bale was asked for has to change,
+// invalid marks an error as bad input: what brrito was asked for has to change,
 // and the machine does not. The CLI exits 2 for it.
 type invalid struct {
 	err error
@@ -49,7 +49,7 @@ func MarkInvalid(err error) error {
 }
 
 // MarkFailed marks err as a failure, though it may hold bad input: input that
-// bale made itself, such as a request from state, is none the user can fix.
+// brrito made itself, such as a request from state, is none the user can fix.
 // A nil err stays nil.
 func MarkFailed(err error) error {
 	if err == nil {

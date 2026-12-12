@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +75,7 @@ func TestInstall_Machine_Refuses(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 			assert.True(t, errors.IsInvalid(err))
 
-			// A machine bale never ran on gets no file from a refusal the
+			// A machine brrito never ran on gets no file from a refusal the
 			// recipe alone decides, which is every one but the --set.
 			if tt.name == "set" {
 				assert.Empty(t, readDesired(t, f))
@@ -106,7 +106,7 @@ func TestStatus_Machine(t *testing.T) {
 	mustRun(t, a, "install", "web")
 	mustRun(t, a, "install", "demo", "--owner=ze0s")
 
-	// bale records no version of a package, which apt upgrades on its own.
+	// brrito records no version of a package, which apt upgrades on its own.
 	assert.Equal(t, `Instance: web
 Recipe:   web
 Unit:     nginx.service, active, enabled
@@ -157,7 +157,7 @@ func TestApply_Machine(t *testing.T) {
 	mustRun(t, a, "apply")
 	assert.Equal(t, []string{"web", "demo"}, listed(t, a))
 
-	// The file bale makes from state lists the app as it was written.
+	// The file brrito makes from state lists the app as it was written.
 	require.NoError(t, f.Remove(desiredPath))
 	mustRun(t, a, "apply")
 	assert.Equal(t, []desired.Instance{{Recipe: "web"}, {Recipe: "demo", Owner: "ze0s"}}, readDesired(t, f))
@@ -181,30 +181,30 @@ func TestApply_Machine_Owners(t *testing.T) {
 		{
 			name:    "owner_on_the_machines_app",
 			file:    "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"web\"\nowner = \"ze0s\"\n",
-			wantErr: "invalid /root/bale.toml: invalid instance 2: recipe web is installed once for the machine, and takes no owner",
+			wantErr: "invalid /root/brrito.toml: invalid instance 2: recipe web is installed once for the machine, and takes no owner",
 		},
 		{
 			name:    "name_on_the_machines_app",
 			file:    "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"web\"\nname = \"web2\"\n",
-			wantErr: "invalid /root/bale.toml: invalid instance 2: recipe web is installed once for the machine, as web, and takes no other name",
+			wantErr: "invalid /root/brrito.toml: invalid instance 2: recipe web is installed once for the machine, as web, and takes no other name",
 		},
 		{
 			name:    "version_on_the_machines_app",
 			file:    "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"web\"\nversion = \"1.26.3\"\n",
-			wantErr: "invalid /root/bale.toml: invalid instance 2: recipe web installs the package nginx in the version this machine's release ships, and takes no version, url or sha256",
+			wantErr: "invalid /root/brrito.toml: invalid instance 2: recipe web installs the package nginx in the version this machine's release ships, and takes no version, url or sha256",
 		},
 		{
 			name:    "no_owner_on_a_users_app",
 			file:    "schema = 1\n\n[[instance]]\nrecipe = \"web\"\n\n[[instance]]\nrecipe = \"demo\"\n",
-			wantErr: "invalid /root/bale.toml: invalid instance 2: no owner",
+			wantErr: "invalid /root/brrito.toml: invalid instance 2: no owner",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			a, f := newTestApp(t)
-			writeDesired(t, f, "/root/bale.toml", tt.file)
+			writeDesired(t, f, "/root/brrito.toml", tt.file)
 
-			for _, args := range [][]string{{"apply", "--config=/root/bale.toml"}, {"apply", "--config=/root/bale.toml", "--dry-run"}} {
+			for _, args := range [][]string{{"apply", "--config=/root/brrito.toml"}, {"apply", "--config=/root/brrito.toml", "--dry-run"}} {
 				_, err := run(t, a, args...)
 				require.EqualError(t, err, tt.wantErr)
 				assert.True(t, errors.IsInvalid(err))
@@ -219,13 +219,13 @@ func TestApply_Machine_Owners(t *testing.T) {
 			writeDesired(t, f, desiredPath, tt.file)
 
 			_, err = run(t, a, "apply")
-			require.ErrorContains(t, err, "invalid /etc/bale/bale.toml: invalid instance 2")
+			require.ErrorContains(t, err, "invalid /etc/brrito/brrito.toml: invalid instance 2")
 			assert.Empty(t, listed(t, a))
 		})
 	}
 }
 
-// An entry whose recipe bale does not have fails alone, as before.
+// An entry whose recipe brrito does not have fails alone, as before.
 func TestApply_Machine_UnknownRecipe(t *testing.T) {
 	a, f := newTestApp(t)
 	writeDesired(t, f, desiredPath, "schema = 1\n\n[[instance]]\nrecipe = \"nope\"\n\n[[instance]]\nrecipe = \"web\"\n")

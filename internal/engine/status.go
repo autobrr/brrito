@@ -5,11 +5,11 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // Status is an instance as state holds it, and what it does right now.
@@ -33,19 +33,19 @@ type Health struct {
 	Detail string
 }
 
-// Recipe returns the recipe with a name, as this bale ships it.
+// Recipe returns the recipe with a name, as this brrito ships it.
 func (e *Engine) Recipe(name string) (*recipe.Recipe, error) {
 	return e.recipes.FindByName(name) //nolint:wrapcheck // The catalog names the recipe.
 }
 
-// Recipes returns every recipe this bale ships, sorted by name.
+// Recipes returns every recipe this brrito ships, sorted by name.
 func (e *Engine) Recipes() []*recipe.Recipe {
 	return e.recipes.List()
 }
 
 // Find returns the key of the instance with a name. A name is used once on
 // a machine, so it says which owner the instance belongs to. It also takes
-// owner/name, the way bale prints an instance, so what doctor reports can be
+// owner/name, the way brrito prints an instance, so what doctor reports can be
 // handed to repair as it is.
 func (e *Engine) Find(name string) (state.Key, error) {
 	keys, err := e.state.List()

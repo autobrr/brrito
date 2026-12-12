@@ -4,12 +4,12 @@ description = "Web server and reverse proxy that gets its own certificates"
 homepage    = "https://caddyserver.com"
 provides    = ["proxy"]
 
-# One login for the machine, in front of every app Caddy serves. bale secret
-# caddy prints the password. bale init asks for the inputs marked ask.
+# One login for the machine, in front of every app Caddy serves. brrito secret
+# caddy prints the password. brrito init asks for the inputs marked ask.
 [inputs.user]
 type        = "string"
 description = "User of the login in front of the apps"
-default     = "bale"
+default     = "brrito"
 ask         = true
 
 # With a domain, Caddy gets a certificate for it from the certificate
@@ -62,7 +62,7 @@ default = "prebuilt"
 bins = ["caddy"]
 
 # There is one Caddy on a machine, and it belongs to none of its users. It
-# runs as a user of its own, which bale makes, and keeps its certificates
+# runs as a user of its own, which brrito makes, and keeps its certificates
 # and its account with the authority in that user's home. A remove leaves
 # the home, so a later install has the certificate still, and a purge takes
 # it.
@@ -77,14 +77,14 @@ home = "/var/lib/caddy"
 #
 # The capability is what lets it listen on ports 80 and 443 without being
 # root. The reload hands Caddy the config again through its admin socket,
-# which bale's Caddyfile puts where only Caddy's user and root reach it.
+# which brrito's Caddyfile puts where only Caddy's user and root reach it.
 [service]
 exec         = "{{bin}}/caddy run --environ --config /etc/caddy/Caddyfile"
 reload       = "{{bin}}/caddy reload --config /etc/caddy/Caddyfile --force"
 notify       = true
 capabilities = ["CAP_NET_BIND_SERVICE"]
 
-# bale writes the Caddyfile, which takes the requests on port 80 and serves
+# brrito writes the Caddyfile, which takes the requests on port 80 and serves
 # each app that has a route under /<instance>/. With a domain, it serves them
 # on port 443 under that name.
 [proxy]

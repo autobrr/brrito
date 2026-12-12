@@ -5,17 +5,17 @@ import (
 	"io"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/store"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	testInstanceDir = "/var/lib/bale/instances/ze0s/autobrr"
+	testInstanceDir = "/var/lib/brrito/instances/ze0s/autobrr"
 	testLink        = testInstanceDir + "/current"
-	testStoreDir    = "/opt/bale/store"
+	testStoreDir    = "/opt/brrito/store"
 )
 
 // fakeStore stands in for the artifact store. Add creates the directory and
@@ -102,7 +102,7 @@ func TestArtifact_Apply_NewVersion(t *testing.T) {
 
 	snapshot, err := a.Snapshot(t.Context())
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"exists":true,"target":"/opt/bale/store/autobrr/1.91.0"}`, string(snapshot))
+	assert.JSONEq(t, `{"exists":true,"target":"/opt/brrito/store/autobrr/1.91.0"}`, string(snapshot))
 
 	require.NoError(t, a.Apply(t.Context()))
 	assert.Equal(t, testStoreDir+"/autobrr/1.92.0", readLink(t, f, testLink))
@@ -223,7 +223,7 @@ func TestArtifact_State(t *testing.T) {
 
 	attrs, err := a.Attrs()
 	require.NoError(t, err)
-	// State files hold this, so the shape is a contract with every later bale.
+	// State files hold this, so the shape is a contract with every later brrito.
 	assert.JSONEq(t, `{
 		"app": "autobrr",
 		"version": "1.92.0",
@@ -231,7 +231,7 @@ func TestArtifact_State(t *testing.T) {
 		"sha256": "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420",
 		"format": "tar.gz",
 		"bins": ["autobrr", "autobrrctl"],
-		"dir": "/opt/bale/store/autobrr/1.92.0"
+		"dir": "/opt/brrito/store/autobrr/1.92.0"
 	}`, string(attrs))
 
 	loaded, err := LoadArtifact(f, s, a.ID(), attrs)
@@ -240,7 +240,7 @@ func TestArtifact_State(t *testing.T) {
 
 	// State written before formats existed holds a tar.gz.
 	old, err := LoadArtifact(f, s, a.ID(), []byte(`{"app":"autobrr","version":"1.92.0","url":"https://example.com/autobrr.tar.gz",`+
-		`"sha256":"ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420","bins":["autobrr"],"dir":"/opt/bale/store/autobrr/1.92.0"}`))
+		`"sha256":"ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420","bins":["autobrr"],"dir":"/opt/brrito/store/autobrr/1.92.0"}`))
 	require.NoError(t, err)
 	assert.Equal(t, store.FormatTarGz, old.Format)
 

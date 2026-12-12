@@ -1,4 +1,4 @@
-module github.com/autobrr/bale
+module github.com/autobrr/brrito
 
 go 1.27.5
 

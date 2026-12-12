@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const testUnit = "bale-autobrr.service"
+const testUnit = "brrito-autobrr.service"
 
 func TestParseUnitState(t *testing.T) {
 	tests := []struct {
@@ -80,7 +80,7 @@ func TestLocal_UnitState_NotFound(t *testing.T) {
 		t.Skip("no systemctl here")
 	}
 
-	state, err := NewLocal().UnitState(t.Context(), "bale-no-such-unit.service")
+	state, err := NewLocal().UnitState(t.Context(), "brrito-no-such-unit.service")
 	if err != nil {
 		t.Skipf("systemd does not answer here: %v", err)
 	}
@@ -369,7 +369,7 @@ func TestFake_Units_CrashLoop(t *testing.T) {
 	f.SetUnitActive(testUnit, UnitInactive)
 	assert.Equal(t, UnitState{Exists: true, Active: UnitInactive}, fakeUnitState(t, f))
 
-	// None of it was a start of bale's.
+	// None of it was a start of brrito's.
 	assert.Equal(t, 1, f.Unit(testUnit).Starts)
 }
 

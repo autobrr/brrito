@@ -5,9 +5,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,7 +109,7 @@ func TestStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &Health{
 		URL:    "http://127.0.0.1:7474/healthz",
-		Detail: "answered 200, but unit bale-demo.service is activating",
+		Detail: "answered 200, but unit brrito-demo.service is activating",
 	}, status.Health)
 
 	require.NoError(t, f.StopUnit(t.Context(), demoUnit))
@@ -163,7 +163,7 @@ func TestStatus_RecipeGone(t *testing.T) {
 	_, err := e.Install(t.Context(), demoRequest)
 	require.NoError(t, err)
 
-	// A later bale no longer ships the recipe. The instance still runs.
+	// A later brrito no longer ships the recipe. The instance still runs.
 	instance, err := repo.FindByKey(demoKey)
 	require.NoError(t, err)
 
@@ -209,7 +209,7 @@ func TestList(t *testing.T) {
 
 	assert.Equal(t, state.Key{Owner: "ze0s", Name: "second"}, statuses[1].Instance.Key)
 	assert.Equal(t, "1.0.0", statuses[1].Instance.Version)
-	assert.Equal(t, "bale-second.service", statuses[1].Unit)
+	assert.Equal(t, "brrito-second.service", statuses[1].Unit)
 	assert.Equal(t, host.UnitActive, statuses[1].Active)
 }
 
@@ -224,7 +224,7 @@ func TestLogs(t *testing.T) {
 	require.NoError(t, err)
 
 	f.OnRun(func(cmd host.Command) (host.Result, error) {
-		assert.Equal(t, "journalctl --unit=bale-demo.service --lines=50 --no-pager", cmd.String())
+		assert.Equal(t, "journalctl --unit=brrito-demo.service --lines=50 --no-pager", cmd.String())
 
 		return host.Result{Stdout: "demo started\n"}, nil
 	})

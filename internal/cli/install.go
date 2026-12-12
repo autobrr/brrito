@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/desired"
-	"github.com/autobrr/bale/internal/engine"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/desired"
+	"github.com/autobrr/brrito/internal/engine"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -28,14 +28,14 @@ package it installed, which it leaves to apt autoremove. One exception is a
 hook that fails on an instance that was installed before: the rest of the
 change stays, and the next install or repair runs the hook again.
 
-The flags go into the instance's entry in /etc/bale/bale.toml, which bale
-apply reads, and the entry is what bale installs. So an instance keeps the
+The flags go into the instance's entry in /etc/brrito/brrito.toml, which brrito
+apply reads, and the entry is what brrito installs. So an instance keeps the
 --version, --url and --set it was given until another install changes them.
 
 --version takes a version, a line of versions such as 5.3, or latest. A new
 app gets the newest version within it, and with no --version the newest there
 is. An installed app keeps the version it runs while --version allows it, and
-bale upgrade moves it to a newer one. So --version 5.3 keeps an app on the 5.3
+brrito upgrade moves it to a newer one. So --version 5.3 keeps an app on the 5.3
 releases, a full version keeps it on that one, and latest lifts the limit.
 
 --url installs a build of your own in place of one the recipe pins, from an
@@ -45,9 +45,9 @@ program itself for qBittorrent. The instance keeps the build until --url names
 another one or --version picks one the recipe pins.
 
 Secrets, such as qBittorrent's web UI password, are made at the first install
-and kept for root, and bale secret prints them. To give one yourself, put it
-in a file for --secret-file, or in the environment as BALE_SECRET_<NAME>, as
-BALE_SECRET_WEBUI_PASSWORD for webui_password. sudo leaves the environment
+and kept for root, and brrito secret prints them. To give one yourself, put it
+in a file for --secret-file, or in the environment as BRRITO_SECRET_<NAME>, as
+BRRITO_SECRET_WEBUI_PASSWORD for webui_password. sudo leaves the environment
 behind unless --preserve-env names the variable. A secret is never an
 argument, which every user can read in ps. An instance keeps its secrets as
 they are.`
@@ -57,14 +57,14 @@ func CommandInstall(a *app) *cobra.Command {
 		Use:   "install <recipe>",
 		Short: "Install an app, or change one that is installed",
 		Long:  installLong,
-		Example: `  bale install autobrr --owner ze0s
-  bale install autobrr --owner ze0s --name autobrr2 --set port=7475
-  bale install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
-  bale install sonarr --owner ze0s --version 4
-  bale install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
-  bale install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
-  bale install autobrr --owner ze0s --dry-run
-  bale install nginx`,
+		Example: `  brrito install autobrr --owner ze0s
+  brrito install autobrr --owner ze0s --name autobrr2 --set port=7475
+  brrito install qbittorrent --owner ze0s --version 5.3.0 --set libtorrent=1.2
+  brrito install sonarr --owner ze0s --version 4
+  brrito install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
+  brrito install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
+  brrito install autobrr --owner ze0s --dry-run
+  brrito install nginx`,
 		Args: cobra.ExactArgs(1),
 	}
 
@@ -124,7 +124,7 @@ func CommandInstall(a *app) *cobra.Command {
 	return command
 }
 
-// install folds the request into the instance's entry in bale.toml, writes
+// install folds the request into the instance's entry in brrito.toml, writes
 // the file and applies the entry. The entry is what the engine gets, so an
 // instance installed with --version or --url keeps it through a later
 // install that names neither.
@@ -207,7 +207,7 @@ func routeHint(ctx context.Context, out *printer, e engineService, plan *engine.
 	}
 
 	if apps := routed(ctx, e); len(apps) > 0 {
-		out.line("bale apply routes %s through %s", strings.Join(apps, " and "), plan.Instance.Name)
+		out.line("brrito apply routes %s through %s", strings.Join(apps, " and "), plan.Instance.Name)
 	}
 }
 
@@ -233,7 +233,7 @@ func routed(ctx context.Context, e engineService) []string {
 // owner is who the instance of a request belongs to: the user --owner names,
 // or else the one who ran sudo. An app that is installed once for the machine
 // has no owner, so nobody stands in for the --owner it was not given. A
-// recipe bale does not have is the engine's to refuse.
+// recipe brrito does not have is the engine's to refuse.
 //
 // What such an app refuses of a request, whatever the machine holds, is
 // refused here: before the file is read, and so before it is written.
@@ -246,7 +246,7 @@ func (a *app) owner(e engineService, req engine.Request) (string, error) {
 		return req.Owner, nil
 	}
 
-	// bale never guesses who an app belongs to.
+	// brrito never guesses who an app belongs to.
 	owner := cmp.Or(req.Owner, a.sudoUser)
 	if owner == "" {
 		return "", errors.Invalid("no owner: name the user the app runs as with --owner")
@@ -279,7 +279,7 @@ func applied(out *printer, plan *engine.Plan) {
 // may end up in a log, so it never holds a value.
 func secretHint(out *printer, plan *engine.Plan) {
 	if len(plan.Secrets) > 0 {
-		out.line("bale secret %s prints its %s", plan.Instance.Name, strings.Join(plan.Secrets, " and "))
+		out.line("brrito secret %s prints its %s", plan.Instance.Name, strings.Join(plan.Secrets, " and "))
 	}
 }
 
@@ -350,7 +350,7 @@ func readSecretFile(path string) (string, error) {
 }
 
 // secretEnv returns the secrets the environment gives, by name. A variable
-// whose name is not BALE_SECRET_ and a secret's name in capitals is no
+// whose name is not BRRITO_SECRET_ and a secret's name in capitals is no
 // secret's.
 func secretEnv(environ []string) map[string]string {
 	secrets := make(map[string]string)

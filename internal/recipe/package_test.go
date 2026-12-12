@@ -219,17 +219,17 @@ debian-13      = []
 		{
 			name:    "exec",
 			edit:    replace(`unit = "nginx.service"`, `exec = "/usr/sbin/nginx"`),
-			wantErr: "service exec, env, reload, notify and capabilities go into a unit bale writes, and source.package brings its own: name it with unit",
+			wantErr: "service exec, env, reload, notify and capabilities go into a unit brrito writes, and source.package brings its own: name it with unit",
 		},
 		{
 			name:    "exec_and_unit",
 			edit:    replace(`unit = "nginx.service"`, "unit = \"nginx.service\"\nexec = \"/usr/sbin/nginx\""),
-			wantErr: "service exec, env, reload, notify and capabilities go into a unit bale writes",
+			wantErr: "service exec, env, reload, notify and capabilities go into a unit brrito writes",
 		},
 		{
 			name:    "env",
 			edit:    replace(`unit = "nginx.service"`, "unit = \"nginx.service\"\n\n[service.env]\nTZ = \"UTC\""),
-			wantErr: "service exec, env, reload, notify and capabilities go into a unit bale writes",
+			wantErr: "service exec, env, reload, notify and capabilities go into a unit brrito writes",
 		},
 		{
 			name:    "no_unit",
@@ -282,9 +282,9 @@ debian-13      = []
 			wantErr: "invalid service unit '{{instance}}.service'",
 		},
 		{
-			name:    "unit_of_bale",
-			edit:    replace(`unit = "nginx.service"`, `unit = "bale-autobrr.service"`),
-			wantErr: "service unit 'bale-autobrr.service' starts with bale-, which names the units bale writes",
+			name:    "unit_of_brrito",
+			edit:    replace(`unit = "nginx.service"`, `unit = "brrito-autobrr.service"`),
+			wantErr: "service unit 'brrito-autobrr.service' starts with brrito-, which names the units brrito writes",
 		},
 		{
 			name:    "health_port_zero",

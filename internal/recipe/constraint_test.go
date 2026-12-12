@@ -226,12 +226,12 @@ func TestParse_Data_Errors(t *testing.T) {
 	require.ErrorContains(t, err, "invalid version 'latest': the word stands for the newest version")
 }
 
-// An app from a package has its version changed by apt, with no bale around
+// An app from a package has its version changed by apt, with no brrito around
 // to copy anything first.
 func TestParse_Data_Package(t *testing.T) {
 	files := newPackageFS()
 	files["recipe.toml"] += "\n[data]\nfiles = [\"{{config_dir}}/nginx.db\"]\n"
 
 	_, err := Parse(toFS(files))
-	require.ErrorContains(t, err, "data is for an app bale changes the version of, and apt changes this one's")
+	require.ErrorContains(t, err, "data is for an app brrito changes the version of, and apt changes this one's")
 }

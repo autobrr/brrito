@@ -7,18 +7,18 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/resource"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	toolUnit = "bale-tool.service"
+	toolUnit = "brrito-tool.service"
 	toolLink = testStateDir + "/instances/ze0s/tool/current"
 
 	debian12 = "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nVERSION=\"12 (bookworm)\"\nID=debian\n"
@@ -90,7 +90,7 @@ func toolCatalog(t *testing.T, recipeTOML string) *catalog.Catalog {
 }
 
 // newToolEngine returns an engine on a machine whose mirrors offer the tool's
-// packages, and on which tree was installed by hand before bale.
+// packages, and on which tree was installed by hand before brrito.
 func newToolEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo) {
 	t.Helper()
 
@@ -155,7 +155,7 @@ func TestInstall_Packages(t *testing.T) {
 	require.NoError(t, err)
 
 	// The packages come before the app, so a remove takes them last. The
-	// first is bale's own, for the download.
+	// first is brrito's own, for the download.
 	assert.Equal(t, []string{
 		"none package ca-certificates",
 		"create package jq",
@@ -167,8 +167,8 @@ func TestInstall_Packages(t *testing.T) {
 	// apt pulled in what jq depends on, and autoremove takes that with it.
 	assert.Equal(t, map[string]string{"jq": "manual", "libjq1": "auto", "tree": "manual"}, marks(t, f, "jq", "libjq1", "tree"))
 
-	// tree was there before bale, so it is not bale's to hand back.
-	assert.Equal(t, map[string]string{"ca-certificates": `{}`, "jq": `{"installed_by_bale":true}`, "tree": `{}`}, packageAttrs(t, repo, toolKey))
+	// tree was there before brrito, so it is not brrito's to hand back.
+	assert.Equal(t, map[string]string{"ca-certificates": `{}`, "jq": `{"installed_by_brrito":true}`, "tree": `{}`}, packageAttrs(t, repo, toolKey))
 
 	// An apply with nothing to install runs no apt at all, so another apt
 	// run holding its locks is in nobody's way.
@@ -181,7 +181,7 @@ func TestInstall_Packages(t *testing.T) {
 	assert.Equal(t, 1, f.Unit(toolUnit).Starts)
 }
 
-// A package apt holds for another's sake goes when that one does. bale
+// A package apt holds for another's sake goes when that one does. brrito
 // installs it by name, which marks it as installed by hand, and counts it as
 // one it installed.
 func TestInstall_Packages_TakenOver(t *testing.T) {
@@ -195,7 +195,7 @@ func TestInstall_Packages_TakenOver(t *testing.T) {
 	assert.Equal(t, []resource.Difference{{Field: "mark", Have: "auto", Want: "manual"}}, plan.Steps[2].Differences)
 
 	assert.Equal(t, map[string]string{"tree": "manual"}, marks(t, f, "tree"))
-	assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["tree"])
+	assert.JSONEq(t, `{"installed_by_brrito":true}`, packageAttrs(t, repo, toolKey)["tree"])
 
 	require.NoError(t, e.Remove(t.Context(), toolKey, false))
 
@@ -214,7 +214,7 @@ func TestRemove_Packages(t *testing.T) {
 
 			require.NoError(t, e.Remove(t.Context(), toolKey, purge))
 
-			// bale never removes a package, purge or not. The one it
+			// brrito never removes a package, purge or not. The one it
 			// installed goes back to apt, and the one that was there
 			// before stays as it was.
 			assert.Equal(t, map[string]string{"jq": "auto", "libjq1": "auto", "tree": "manual"}, marks(t, f, "jq", "libjq1", "tree"))
@@ -262,7 +262,7 @@ func TestRemove_Packages_Shared(t *testing.T) {
 			assert.Equal(t, []string{"none package jq", "none package tree"}, summary(plan)[1:3])
 
 			// The second instance finds jq installed by hand, and knows
-			// from the first that bale did that.
+			// from the first that brrito did that.
 			assert.Equal(t, packageAttrs(t, repo, toolKey), packageAttrs(t, repo, tool2Key))
 
 			require.NoError(t, e.Remove(t.Context(), tt.first, false))
@@ -274,13 +274,13 @@ func TestRemove_Packages_Shared(t *testing.T) {
 	}
 }
 
-// One instance that records bale as the installer is enough, whatever the
+// One instance that records brrito as the installer is enough, whatever the
 // others record and in whichever order state lists them.
 func TestInstall_Packages_OthersDisagree(t *testing.T) {
 	e, f, repo := newToolEngine(t)
 	f.PutPackage("jq", false)
 
-	for name, attrs := range map[string]string{"a": `{"installed_by_bale":true}`, "b": `{}`} {
+	for name, attrs := range map[string]string{"a": `{"installed_by_brrito":true}`, "b": `{}`} {
 		require.NoError(t, repo.Store(&state.Instance{
 			Owner:     "ze0s",
 			Name:      name,
@@ -293,15 +293,15 @@ func TestInstall_Packages_OthersDisagree(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "none package jq", summary(plan)[1])
-	assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["jq"])
+	assert.JSONEq(t, `{"installed_by_brrito":true}`, packageAttrs(t, repo, toolKey)["jq"])
 
 	// The other two still need it.
 	require.NoError(t, e.Remove(t.Context(), toolKey, false))
 	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 }
 
-// An instance that records a package as there before bale keeps it when the
-// instance that records it as bale's goes.
+// An instance that records a package as there before brrito keeps it when the
+// instance that records it as brrito's goes.
 func TestRemove_Packages_SharedWithByHand(t *testing.T) {
 	e, f, repo := newToolEngine(t)
 	f.PutPackage("jq", false)
@@ -314,7 +314,7 @@ func TestRemove_Packages_SharedWithByHand(t *testing.T) {
 	_, err = e.Install(t.Context(), tool2Request)
 	require.NoError(t, err)
 	require.JSONEq(t, `{}`, packageAttrs(t, repo, toolKey)["jq"])
-	require.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, tool2Key)["jq"])
+	require.JSONEq(t, `{"installed_by_brrito":true}`, packageAttrs(t, repo, tool2Key)["jq"])
 
 	require.NoError(t, e.Remove(t.Context(), tool2Key, false))
 	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
@@ -339,7 +339,7 @@ func TestRemove_Packages_ByHandShared(t *testing.T) {
 	assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 }
 
-// An instance that records a package as there before bale learns that bale
+// An instance that records a package as there before brrito learns that brrito
 // installed it since, when the instance that did goes first. The last one to
 // go then hands it back.
 func TestRemove_Packages_HandedOver(t *testing.T) {
@@ -388,11 +388,11 @@ func TestRemove_Packages_HandedOver(t *testing.T) {
 
 			_, err = e.Install(t.Context(), tool2Request)
 			require.NoError(t, err)
-			require.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, tool2Key)["jq"])
+			require.JSONEq(t, `{"installed_by_brrito":true}`, packageAttrs(t, repo, tool2Key)["jq"])
 
 			tt.goes(t, e)
 			assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"), "the first instance needs it")
-			assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["jq"])
+			assert.JSONEq(t, `{"installed_by_brrito":true}`, packageAttrs(t, repo, toolKey)["jq"])
 
 			require.NoError(t, e.Remove(t.Context(), toolKey, false))
 			assert.Equal(t, map[string]string{"jq": "auto"}, marks(t, f, "jq"))
@@ -400,7 +400,7 @@ func TestRemove_Packages_HandedOver(t *testing.T) {
 	}
 }
 
-// handBetween is a machine on which someone installs jq by hand once bale
+// handBetween is a machine on which someone installs jq by hand once brrito
 // planned, before it applies.
 type handBetween struct {
 	*host.Fake
@@ -564,20 +564,20 @@ func TestPlan_Packages_ReleaseErrors(t *testing.T) {
 			// Debian's testing names no VERSION_ID.
 			name:      "testing",
 			osRelease: "PRETTY_NAME=\"Debian GNU/Linux forky/sid\"\nID=debian\n",
-			wantErr:   "could not read the machine's release: /etc/os-release names no ID and VERSION_ID that bale can use",
+			wantErr:   "could not read the machine's release: /etc/os-release names no ID and VERSION_ID that brrito can use",
 		},
 		{
 			name:      "no_id",
 			osRelease: "VERSION_ID=\"12\"\n",
-			wantErr:   "names no ID and VERSION_ID that bale can use",
+			wantErr:   "names no ID and VERSION_ID that brrito can use",
 		},
 		{
-			name:      "id_bale_cannot_use",
+			name:      "id_brrito_cannot_use",
 			osRelease: "ID=\"Debian GNU\"\nVERSION_ID=\"12\"\n",
-			wantErr:   "names no ID and VERSION_ID that bale can use",
+			wantErr:   "names no ID and VERSION_ID that brrito can use",
 		},
 		{
-			name:      "release_bale_does_not_support",
+			name:      "release_brrito_does_not_support",
 			osRelease: "ID=debian\nVERSION_ID=\"11\"\n",
 			wantErr:   "could not use recipe tool: apt packages are listed for debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, and not for this machine's release debian-11",
 		},
@@ -646,7 +646,7 @@ func TestInstall_Packages_Fails(t *testing.T) {
 				f.FailUnit(toolUnit)
 			},
 			wantErr: "could not apply unit: " + toolUnit,
-			// bale never removes a package, so the one it installed goes
+			// brrito never removes a package, so the one it installed goes
 			// back to apt.
 			want: "auto",
 		},
@@ -807,7 +807,7 @@ func (h *breakOnStart) StartUnit(_ context.Context, name string) error {
 	return errors.New("could not start unit: %s: unit failed to start", name)
 }
 
-// installDies is a machine on which bale dies once apt installed what it was
+// installDies is a machine on which brrito dies once apt installed what it was
 // asked to.
 type installDies struct {
 	*host.Fake
@@ -834,8 +834,8 @@ func TestInstall_Packages_Killed(t *testing.T) {
 			_, _ = e.Install(t.Context(), toolRequest)
 		})
 
-		// State knew of jq before apt ran, and that bale installed it.
-		assert.Equal(t, map[string]string{"ca-certificates": `{}`, "jq": `{"installed_by_bale":true}`}, packageAttrs(t, repo, toolKey))
+		// State knew of jq before apt ran, and that brrito installed it.
+		assert.Equal(t, map[string]string{"ca-certificates": `{}`, "jq": `{"installed_by_brrito":true}`}, packageAttrs(t, repo, toolKey))
 		assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 
 		return f, repo
@@ -852,9 +852,9 @@ func TestInstall_Packages_Killed(t *testing.T) {
 
 		assert.Equal(t, []string{"none package jq", "none package tree"}, summary(plan)[1:3])
 
-		// jq looks as if it were there before bale, and state still knows
+		// jq looks as if it were there before brrito, and state still knows
 		// better.
-		assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["jq"])
+		assert.JSONEq(t, `{"installed_by_brrito":true}`, packageAttrs(t, repo, toolKey)["jq"])
 
 		require.NoError(t, e.Remove(t.Context(), toolKey, false))
 		assert.Equal(t, map[string]string{"jq": "auto"}, marks(t, f, "jq"))
@@ -976,7 +976,7 @@ func TestPackages_StateErrors(t *testing.T) {
 	})
 
 	// An instance with no package needs no other instance to go. Its
-	// recipe lists none, and its build is a file on the machine, so bale
+	// recipe lists none, and its build is a file on the machine, so brrito
 	// fetches nothing for it either.
 	local := Request{Recipe: "tool", Owner: "ze0s", URL: "/srv/tool.tar.gz", SHA256: testSHA256}
 
@@ -998,7 +998,7 @@ func TestPackages_StateErrors(t *testing.T) {
 	})
 
 	// A downloaded build records the CA certificates, which the machine had
-	// before bale. bale hands back none of its packages, so the remove needs
+	// before brrito. brrito hands back none of its packages, so the remove needs
 	// no other instance either.
 	t.Run("remove_with_packages_from_before", func(t *testing.T) {
 		e, f, repo := newToolEngine(t)
@@ -1046,8 +1046,8 @@ func TestPackages_StateErrors(t *testing.T) {
 		assert.Equal(t, []string{"package ca-certificates", "package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
 	})
 
-	// badPackage is a package as no bale records it.
-	badPackage := state.Resource{Kind: resource.KindPackage, ID: "jq", Attrs: []byte(`{"installed_by_bale":"yes"}`)}
+	// badPackage is a package as no brrito records it.
+	badPackage := state.Resource{Kind: resource.KindPackage, ID: "jq", Attrs: []byte(`{"installed_by_brrito":"yes"}`)}
 
 	t.Run("bad_package", func(t *testing.T) {
 		e, _, repo := newToolEngine(t)

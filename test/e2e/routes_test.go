@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/bale/internal/incus"
+	"github.com/autobrr/brrito/internal/incus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,7 +52,7 @@ type proxied struct {
 }
 
 var (
-	behindNginx = proxied{name: "nginx", unit: nginxUnit, routes: "/etc/nginx/bale/routes", ext: ".conf", marks: "^location", open: "1"}
+	behindNginx = proxied{name: "nginx", unit: nginxUnit, routes: "/etc/nginx/brrito/routes", ext: ".conf", marks: "^location", open: "1"}
 	behindCaddy = proxied{name: "caddy", unit: caddyUnit, routes: caddyRoutes, ext: ".caddy", marks: "@skip", open: "0"}
 )
 
@@ -66,7 +66,7 @@ func (p proxied) route(app string) string {
 func (p proxied) password(t *testing.T, instance *incus.Instance) string {
 	t.Helper()
 
-	out := bale(t, instance, "secret", p.name, "password")
+	out := brrito(t, instance, "secret", p.name, "password")
 	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
 
 	return strings.TrimSpace(out)
@@ -117,10 +117,10 @@ func assertBehindLogin(t *testing.T, instance *incus.Instance, ask routeAsk, pas
 		// The login is in front of the app.
 		routeSettled(t, instance, ask, page, 401)
 
-		code, _ := ask(t, instance, page, "bale", "not-the-password")
+		code, _ := ask(t, instance, page, "brrito", "not-the-password")
 		assert.Equal(t, 401, code, "%s with another password", name)
 
-		code, _ = ask(t, instance, page, "bale", password)
+		code, _ = ask(t, instance, page, "brrito", password)
 		assert.Equal(t, 200, code, "%s through its route", name)
 	}
 }
@@ -131,28 +131,28 @@ func assertBaseURLs(t *testing.T, instance *incus.Instance, ask routeAsk, passwo
 	t.Helper()
 
 	// Sonarr, Radarr and Prowlarr answer under their URL base on their
-	// own port too, where bale asks after their health.
+	// own port too, where brrito asks after their health.
 	for _, app := range routeArrs {
 		assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/"+app.unit()), `__SERVER__URLBASE=/`+app.name+`"`)
-		assert.Contains(t, bale(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/"+app.name+"/ping\n")
+		assert.Contains(t, brrito(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/"+app.name+"/ping\n")
 	}
 
 	// qui writes its links under its base URL.
-	assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/bale-qui.service"), `Environment="QUI__BASE_URL=/qui/"`)
+	assert.Contains(t, sh(t, instance, "cat /etc/systemd/system/brrito-qui.service"), `Environment="QUI__BASE_URL=/qui/"`)
 	// Its health stays at the root of its own port.
-	assert.Contains(t, bale(t, instance, "status", "qui"), "healthy at http://127.0.0.1:7476/health\n")
+	assert.Contains(t, brrito(t, instance, "status", "qui"), "healthy at http://127.0.0.1:7476/health\n")
 
-	_, page := ask(t, instance, "/qui/", "bale", password)
+	_, page := ask(t, instance, "/qui/", "brrito", password)
 	assert.Contains(t, page, `href="/qui/`)
 
 	// qBittorrent is told nothing: it writes its links relative to the
 	// page, and the proxy takes the base URL off what it asks for.
-	assert.Contains(t, bale(t, instance, "status", "qbittorrent"), "healthy at http://127.0.0.1:8080/\n")
+	assert.Contains(t, brrito(t, instance, "status", "qbittorrent"), "healthy at http://127.0.0.1:8080/\n")
 
-	_, page = ask(t, instance, "/qbittorrent/", "bale", password)
+	_, page = ask(t, instance, "/qbittorrent/", "brrito", password)
 	assert.Contains(t, page, `src="scripts/`)
 
-	code, _ := ask(t, instance, "/qbittorrent/images/qbittorrent-tray.svg", "bale", password)
+	code, _ := ask(t, instance, "/qbittorrent/images/qbittorrent-tray.svg", "brrito", password)
 	assert.Equal(t, 200, code)
 }
 
@@ -175,7 +175,7 @@ func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, passwor
 
 		// A browser sends the login of the proxy along, which the app
 		// is not thrown by.
-		code, _ = ask(t, instance, statusPath+"?apikey="+key, "bale", password)
+		code, _ = ask(t, instance, statusPath+"?apikey="+key, "brrito", password)
 		assert.Equal(t, 200, code)
 
 		// The rest of the app stays behind the login of the proxy, key
@@ -227,17 +227,17 @@ func routeApps(t *testing.T, p proxied) {
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
 
-	bale(t, instance, "install", p.name)
+	brrito(t, instance, "install", p.name)
 
 	password := p.password(t, instance)
 
 	step(t, "install", func(t *testing.T) {
 		for _, name := range []string{"sonarr", "radarr", "prowlarr", "qui"} {
-			out := bale(t, instance, "install", name, "--owner", owner)
+			out := brrito(t, instance, "install", name, "--owner", owner)
 			assert.Contains(t, out, name+" is served at /"+name+"/\n")
 		}
 
-		out := bale(t, instance, "install", "qbittorrent", "--owner", owner, "--set", "peer_port=51413")
+		out := brrito(t, instance, "install", "qbittorrent", "--owner", owner, "--set", "peer_port=51413")
 		assert.Contains(t, out, "qbittorrent is served at /qbittorrent/\n")
 
 		assertBehindLogin(t, instance, routeGet, password, "sonarr", "radarr", "prowlarr", "qui", "qbittorrent")
@@ -249,7 +249,7 @@ func routeApps(t *testing.T, p proxied) {
 		// A browser that came through a tunnel names another port than
 		// qBittorrent's, which qBittorrent refuses unless its config says
 		// otherwise.
-		code, _ := routeGetAs(t, instance, "localhost:8000", "/qbittorrent/", "bale", password)
+		code, _ := routeGetAs(t, instance, "localhost:8000", "/qbittorrent/", "brrito", password)
 		assert.Equal(t, 200, code)
 	})
 
@@ -260,34 +260,34 @@ func routeApps(t *testing.T, p proxied) {
 	step(t, "login_off", func(t *testing.T) {
 		// With the login off the whole route is open, and the paths that
 		// skipped it are no longer set apart.
-		bale(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=false")
+		brrito(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=false")
 
 		routeSettled(t, instance, routeGet, "/sonarr/login", 200)
 		assert.Equal(t, p.open, sh(t, instance, "grep --count '"+p.marks+"' "+p.route("sonarr")+"; true"))
 
-		bale(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=true")
+		brrito(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=true")
 
 		routeSettled(t, instance, routeGet, "/sonarr/login", 401)
 		assert.NotEqual(t, p.open, sh(t, instance, "grep --count '"+p.marks+"' "+p.route("sonarr")+"; true"))
 	})
 
 	step(t, "proxy_removed", func(t *testing.T) {
-		out := bale(t, instance, "remove", p.name, "--purge")
+		out := brrito(t, instance, "remove", p.name, "--purge")
 		require.Contains(t, out, p.name+" is removed\n")
 
 		// Each app is at the root of its own port again.
 		for _, app := range routeArrs {
 			assertUp(t, instance, app.name)
 			assert.NotContains(t, sh(t, instance, "cat /etc/systemd/system/"+app.unit()), "URLBASE")
-			assert.Contains(t, bale(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/ping\n")
+			assert.Contains(t, brrito(t, instance, "status", app.name), "healthy at http://127.0.0.1:"+app.port+"/ping\n")
 		}
 
 		assertUp(t, instance, "qui")
-		assert.NotContains(t, sh(t, instance, "cat /etc/systemd/system/bale-qui.service"), "QUI__BASE_URL")
-		assert.Contains(t, bale(t, instance, "status", "qui"), "healthy at http://127.0.0.1:7476/health\n")
+		assert.NotContains(t, sh(t, instance, "cat /etc/systemd/system/brrito-qui.service"), "QUI__BASE_URL")
+		assert.Contains(t, brrito(t, instance, "status", "qui"), "healthy at http://127.0.0.1:7476/health\n")
 
 		assertUp(t, instance, "qbittorrent")
 
-		assert.NotContains(t, bale(t, instance, "apply"), "is served at")
+		assert.NotContains(t, brrito(t, instance, "apply"), "is served at")
 	})
 }

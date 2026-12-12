@@ -5,7 +5,7 @@ homepage    = "https://autobrr.com"
 
 [inputs.host]
 type        = "string"
-description = "Address the web UI listens on. bale checks health on 127.0.0.1, so use that or 0.0.0.0"
+description = "Address the web UI listens on. brrito checks health on 127.0.0.1, so use that or 0.0.0.0"
 default     = "127.0.0.1"
 
 [inputs.port]
@@ -31,7 +31,7 @@ mode     = "seed"
 perm     = "0600"
 
 # autobrr migrates its database at the first start of a new version, and an
-# older autobrr refuses a database that is ahead of it. bale copies these
+# older autobrr refuses a database that is ahead of it. brrito copies these
 # before it changes the version and puts them back when the change fails.
 # The -wal and -shm files are SQLite's, which has them while autobrr runs.
 [data]
@@ -45,7 +45,7 @@ files = [
 exec = "{{bin}}/autobrr --config={{config_dir}}"
 
 # autobrr takes these over what config.toml says. The config is seeded, so
-# bale never writes it again, and a change to an input reaches an installed
+# brrito never writes it again, and a change to an input reaches an installed
 # instance through here.
 #
 # Behind nginx autobrr writes its links under the base URL, which it wants

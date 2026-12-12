@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -14,7 +14,7 @@ func CommandLogs(a *app) *cobra.Command {
 	var command = &cobra.Command{
 		Use:     "logs <name>",
 		Short:   "Print the last log lines of an installed app",
-		Example: "  bale logs autobrr\n  bale logs autobrr --lines=500",
+		Example: "  brrito logs autobrr\n  brrito logs autobrr --lines=500",
 		Args:    cobra.ExactArgs(1),
 	}
 

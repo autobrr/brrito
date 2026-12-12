@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/internal/state"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -18,7 +18,7 @@ func CommandSecret(a *app) *cobra.Command {
 		Long: `Print the secrets an installed app keeps, such as the password of its web UI.
 
 With the name of one secret it prints that value alone, for a script to read.`,
-		Example: "  bale secret qbittorrent\n  bale secret qbittorrent webui_password\n  bale secret qbittorrent --output=json",
+		Example: "  brrito secret qbittorrent\n  brrito secret qbittorrent webui_password\n  brrito secret qbittorrent --output=json",
 		Args:    cobra.RangeArgs(1, 2),
 	}
 

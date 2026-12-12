@@ -21,9 +21,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/autobrr/bale/internal/buildinfo"
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/buildinfo"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // ErrChecksum reports a download whose content is not what its sha256 pins.
@@ -174,9 +174,9 @@ func (a Artifact) Validate() error {
 	return nil
 }
 
-// Store keeps artifacts below one directory, /opt/bale/store on a real
+// Store keeps artifacts below one directory, /opt/brrito/store on a real
 // machine, and downloads that wait to be unpacked below another,
-// /var/lib/bale/cache.
+// /var/lib/brrito/cache.
 //
 // Two processes must not add to it at once. The apply lock sees to that.
 type Store struct {
@@ -292,7 +292,7 @@ func (s *Store) get(ctx context.Context, rawURL, name string) error {
 	}
 
 	// The open of a FIFO waits for a writer, and a device such as /dev/zero
-	// never ends, so bale would hang or fill the disk.
+	// never ends, so brrito would hang or fill the disk.
 	if !info.Mode.IsRegular() {
 		return errors.New("could not copy: %s: not a regular file", rawURL)
 	}
@@ -332,7 +332,7 @@ func (s *Store) transfer(ctx context.Context, rawURL, name string, stall *time.T
 		return errors.Wrap(err, "could not download: %s", rawURL)
 	}
 
-	req.Header.Set("User-Agent", "bale/"+buildinfo.Version)
+	req.Header.Set("User-Agent", "brrito/"+buildinfo.Version)
 	// The sha256 pins the bytes of the file. Left to itself the client asks
 	// for gzip and unpacks an answer marked as gzip, which is how some
 	// servers mark a .tar.gz, and then the hash is of other bytes.

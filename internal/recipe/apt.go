@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
-// Releases are the releases bale supports, named as a recipe's apt.release
+// Releases are the releases brrito supports, named as a recipe's apt.release
 // names them: ID and VERSION_ID from /etc/os-release.
 var Releases = []string{"debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"}
 
@@ -20,7 +20,7 @@ var Releases = []string{"debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04"
 var rxpPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$`)
 
 // Apt lists the packages from the distro's own repos that the app needs
-// beside it. bale installs the ones that are missing before the app's files,
+// beside it. brrito installs the ones that are missing before the app's files,
 // and takes the version the release ships.
 type Apt struct {
 	// Packages are names every release has.
@@ -68,13 +68,13 @@ func (r *Recipe) validateApt() error {
 
 	for _, release := range Releases {
 		if _, ok := a.Release[release]; !ok {
-			return errors.New("apt.release does not name %s, and has to name every release bale supports: %s", release, strings.Join(Releases, ", "))
+			return errors.New("apt.release does not name %s, and has to name every release brrito supports: %s", release, strings.Join(Releases, ", "))
 		}
 	}
 
 	for _, release := range slices.Sorted(maps.Keys(a.Release)) {
 		if !slices.Contains(Releases, release) {
-			return errors.New("apt.release names '%s', which is not a release bale supports: %s", release, strings.Join(Releases, ", "))
+			return errors.New("apt.release names '%s', which is not a release brrito supports: %s", release, strings.Join(Releases, ", "))
 		}
 
 		if err := checkPackages(slices.Concat(a.Packages, a.Release[release])); err != nil {

@@ -20,8 +20,8 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/autobrr/bale/internal/host"
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // parentMode is the mode of a directory created on the way to a resource.
@@ -142,9 +142,9 @@ type parentFiles interface {
 // checkLinks refuses name when a symlink on the way to it leads out of what
 // owner has.
 //
-// bale runs as root, and these paths lie in the home of an instance's owner,
+// brrito runs as root, and these paths lie in the home of an instance's owner,
 // who can put a symlink anywhere in it. Followed blindly, a link from
-// ~/.config to /etc would have bale create, chown and delete there on the
+// ~/.config to /etc would have brrito create, chown and delete there on the
 // owner's behalf. So a link is followed when it leads to what the owner owns,
 // where they could have done all of it themselves, or when root made it in a
 // directory of root's, as with a /home that lives on another disk.

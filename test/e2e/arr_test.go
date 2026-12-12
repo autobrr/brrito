@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/bale/internal/catalog"
-	"github.com/autobrr/bale/internal/incus"
-	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/recipes"
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/incus"
+	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,16 +48,16 @@ func (a arr) config() string {
 }
 
 func (a arr) secrets() string {
-	return "/var/lib/bale/secrets/" + owner + "/" + a.name + ".json"
+	return "/var/lib/brrito/secrets/" + owner + "/" + a.name + ".json"
 }
 
 func (a arr) unit() string {
-	return "bale-" + a.name + ".service"
+	return "brrito-" + a.name + ".service"
 }
 
 // arrAPI asks an arr app's API on port and returns the status code and the
 // body. bash speaks the HTTP, so the image needs no curl. The key goes into
-// the request as it is, which the letters and digits of a key from bale or
+// the request as it is, which the letters and digits of a key from brrito or
 // the app need no escape for. With no key, the request carries none.
 func arrAPI(t *testing.T, instance *incus.Instance, method, port, path, key string) (int, string) {
 	t.Helper()
@@ -100,7 +100,7 @@ tr -d '\r' <&3
 
 // arrLogin signs in to an arr app's web UI on port and returns where the app
 // sends the browser after. The form goes as it is, which the owner's name and
-// the letters and digits of a password from bale need no escape for.
+// the letters and digits of a password from brrito need no escape for.
 func arrLogin(t *testing.T, instance *incus.Instance, port, user, password string) string {
 	t.Helper()
 
@@ -113,17 +113,17 @@ tr -d '\r' <&3 | sed --quiet 's/^Location: //Ip'
 `)
 }
 
-// apiKey returns the API key bale keeps for an instance.
+// apiKey returns the API key brrito keeps for an instance.
 func apiKey(t *testing.T, instance *incus.Instance, name string) string {
 	t.Helper()
 
-	out := bale(t, instance, "secret", name, "api_key")
+	out := brrito(t, instance, "secret", name, "api_key")
 	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
 
 	return strings.TrimSpace(out)
 }
 
-// shipped returns the recipe bale ships under name.
+// shipped returns the recipe brrito ships under name.
 func shipped(t *testing.T, name string) *recipe.Recipe {
 	t.Helper()
 
@@ -177,7 +177,7 @@ done
 }
 
 // testArr installs an arr app with the apt packages it needs, checks what it
-// takes from bale, restarts it and shuts it down from its own web UI, changes
+// takes from brrito, restarts it and shuts it down from its own web UI, changes
 // its login and key there and installs it again over its config, and removes
 // it.
 func testArr(t *testing.T, app arr) {
@@ -191,13 +191,13 @@ func testArr(t *testing.T, app arr) {
 	marksBefore := aptMarks(t, instance, packages)
 
 	step(t, "install", func(t *testing.T) {
-		out := bale(t, instance, "install", app.name, "--owner", owner)
+		out := brrito(t, instance, "install", app.name, "--owner", owner)
 		assertUp(t, instance, app.name)
 
 		// The output names where the secrets are, and not the secrets.
 		key := apiKey(t, instance, app.name)
-		password := strings.TrimSpace(bale(t, instance, "secret", app.name, "webui_password"))
-		assert.Contains(t, out, "bale secret "+app.name+" prints its api_key and webui_password\n")
+		password := strings.TrimSpace(brrito(t, instance, "secret", app.name, "webui_password"))
+		assert.Contains(t, out, "brrito secret "+app.name+" prints its api_key and webui_password\n")
 
 		if shipped(t, app.name).Hooks != nil {
 			assert.Contains(t, out, "\nrun hook post_install\n")
@@ -205,10 +205,10 @@ func testArr(t *testing.T, app arr) {
 		assert.NotContains(t, out, key)
 		assert.NotContains(t, out, password)
 
-		// The web UI's first user is the owner, with the password bale made.
+		// The web UI's first user is the owner, with the password brrito made.
 		// Sonarr and Radarr make the user from config.xml once they have
 		// started, which can be seconds after they answer, and then take both
-		// out of the file. Prowlarr's comes from bale's hook, before the
+		// out of the file. Prowlarr's comes from brrito's hook, before the
 		// install returns.
 		sh(t, instance, `
 for _ in $(seq 240); do
@@ -241,7 +241,7 @@ exit 1
 		assert.Equal(t, owner+" 600", sh(t, instance, "stat --format='%U %a' "+app.config()+"/config.xml"))
 		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' "+app.secrets()))
 
-		// The API takes the key bale made, and only that one.
+		// The API takes the key brrito made, and only that one.
 		code, body := arrAPI(t, instance, "GET", app.port, app.path("/system/status"), key)
 		require.Equal(t, 200, code, body)
 
@@ -264,12 +264,12 @@ exit 1
 		assert.Equal(t, 302, code, body)
 		assert.NotContains(t, body, key)
 
-		assert.Contains(t, bale(t, instance, "install", app.name, "--owner", owner), "is up to date")
-		bale(t, instance, "doctor")
+		assert.Contains(t, brrito(t, instance, "install", app.name, "--owner", owner), "is up to date")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "settings_from_the_unit", func(t *testing.T) {
-		// What the unit's environment says wins over config.xml, which bale
+		// What the unit's environment says wins over config.xml, which brrito
 		// writes once and leaves to the app. The app writes none of these
 		// three into it.
 		sh(t, instance, `
@@ -293,7 +293,7 @@ exit 1
 			return err != nil || (port != app.port && port != "9000")
 		}))
 
-		// The app leaves versions to bale.
+		// The app leaves versions to brrito.
 		code, body := arrAPI(t, instance, "GET", app.port, app.path("/config/host"), apiKey(t, instance, app.name))
 		require.Equal(t, 200, code, body)
 
@@ -305,7 +305,7 @@ exit 1
 		assert.Equal(t, "external", host.UpdateMechanism)
 		assert.False(t, host.UpdateAutomatically)
 
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "restart_from_the_web_ui", func(t *testing.T) {
@@ -337,12 +337,12 @@ exit 1
 		assert.Equal(t, run, sh(t, instance, unit))
 		assertUp(t, instance, app.name)
 		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact "+app.program))
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "shutdown_from_the_web_ui", func(t *testing.T) {
 		// The app exits 0, and the unit starts it again. Only systemctl stop
-		// or bale stops an app.
+		// or brrito stops an app.
 		run := sh(t, instance, "systemctl show "+app.unit()+" --property=InvocationID --value")
 
 		code, body := arrAPI(t, instance, "POST", app.port, app.path("/system/shutdown"), apiKey(t, instance, app.name))
@@ -364,15 +364,15 @@ exit 1
 
 		assertUp(t, instance, app.name)
 		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact "+app.program))
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "changed_in_the_web_ui", func(t *testing.T) {
-		// bale makes the login and the key once. What the owner changes in
+		// brrito makes the login and the key once. What the owner changes in
 		// the web UI stays with the app, through a remove that keeps its
 		// config and an install over it.
 		key := apiKey(t, instance, app.name)
-		password := strings.TrimSpace(bale(t, instance, "secret", app.name, "webui_password"))
+		password := strings.TrimSpace(brrito(t, instance, "secret", app.name, "webui_password"))
 
 		code, body := arrAPI(t, instance, "GET", app.port, app.path("/config/host"), key)
 		require.Equal(t, 200, code, body)
@@ -408,8 +408,8 @@ echo "`+app.program+` kept its key" >&2
 exit 1
 `)
 
-		bale(t, instance, "remove", app.name)
-		out := bale(t, instance, "install", app.name, "--owner", owner)
+		brrito(t, instance, "remove", app.name)
+		out := brrito(t, instance, "install", app.name, "--owner", owner)
 		assertUp(t, instance, app.name)
 
 		// The remove forgot the hook, which ran again over the kept config.
@@ -426,19 +426,19 @@ exit 1
 		code, _ = arrAPI(t, instance, "GET", app.port, app.path("/system/status"), key)
 		assert.Equal(t, 401, code)
 
-		// bale goes on printing the ones it made.
+		// brrito goes on printing the ones it made.
 		assert.Equal(t, key, apiKey(t, instance, app.name))
-		bale(t, instance, "doctor")
+		brrito(t, instance, "doctor")
 	})
 
 	step(t, "remove", func(t *testing.T) {
-		bale(t, instance, "remove", app.name, "--purge")
+		brrito(t, instance, "remove", app.name, "--purge")
 
 		sh(t, instance, "! test -e "+app.config())
-		assert.Empty(t, sh(t, instance, "ls -A /var/lib/bale/secrets"))
-		assert.Equal(t, "[]", strings.TrimSpace(bale(t, instance, "list", "--output=json")))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/secrets"))
+		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 
-		// bale removes no package. One it installed, or took over from apt,
+		// brrito removes no package. One it installed, or took over from apt,
 		// goes back to apt as installed for another's sake, and one that was
 		// installed by hand stays so.
 		want := make(map[string]string, len(packages))
