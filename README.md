@@ -94,6 +94,8 @@ autobrr and qui have no user until the first visit to their web UI, and whoever 
 
 Some apps need packages from the distro's repos, such as a library. bale installs the missing ones with apt and never removes a package. Once no app needs a package bale installed, bale marks it as installed automatically, and `apt autoremove` takes it when nothing else depends on it. A package someone installed by hand before bale stays as it was.
 
+bale needs one package itself, `ca-certificates`, which it checks a server against when it downloads an app or asks for a certificate. A minimal image comes without it. bale installs it before the first download, as a package of every app it downloads and of an nginx with a domain, so it shows in each of their plans and is handed back like any other.
+
 nginx is itself a package from the distro's repos. bale installs it once for the machine, under the unit the package ships, so it has no owner, takes no `--name` or `--version`, and apt upgrades it with the rest of the machine. bale takes nginx as up when its unit runs.
 
 ```sh

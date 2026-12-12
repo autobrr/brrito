@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
+	"github.com/autobrr/bale/internal/roots"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
 )
@@ -26,7 +28,7 @@ var rxpReleasePart = regexp.MustCompile(`^[a-z0-9._-]+$`)
 // then hands it back, whichever installed it. handOver covers an instance
 // planned before another installed the package.
 func (e *Engine) packages(i *instance) ([]managed, error) {
-	names, err := e.packageNames(i.recipe)
+	names, err := e.packageNames(i)
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
@@ -54,18 +56,43 @@ func (e *Engine) packages(i *instance) ([]managed, error) {
 	return packages, nil
 }
 
-// packageNames lists the apt packages a recipe asks for on this machine.
-func (e *Engine) packageNames(r *recipe.Recipe) ([]string, error) {
-	names, err := e.besidePackages(r)
+// packageNames lists the apt packages the instance needs on this machine.
+//
+// The first is bale's own: the CA certificates it checks a server against,
+// for an instance bale fetches something for. A minimal image comes without
+// them, and the download or the request to a certificate authority would
+// fail. It is a package of the instance like the recipe's, so the last
+// instance that needs it hands it back. A recipe that lists it for its app
+// keeps it where it lists it.
+func (e *Engine) packageNames(i *instance) ([]string, error) {
+	names, err := e.besidePackages(i.recipe)
 	if err != nil {
 		return nil, err
 	}
 
-	if r.Source.Package != nil {
-		names = append(slices.Clone(names), r.Source.Package.Name)
+	names = slices.Clone(names)
+
+	if i.fetches() && !slices.Contains(names, roots.Package) {
+		names = slices.Insert(names, 0, roots.Package)
+	}
+
+	if i.recipe.Source.Package != nil {
+		names = append(names, i.recipe.Source.Package.Name)
 	}
 
 	return names, nil
+}
+
+// fetches reports whether bale itself asks a server over https for the
+// instance: for the build it runs, or for its certificate. It goes by what
+// the instance is and not by what this apply has left to fetch, so the
+// package stays the instance's from one apply to the next.
+func (i *instance) fetches() bool {
+	if !i.recipe.Machine() && !filepath.IsAbs(i.artifact.URL) {
+		return true
+	}
+
+	return i.recipe.Proxy != nil && i.inputs[recipe.ProxyDomainInput] != ""
 }
 
 // besidePackages lists the apt packages a recipe needs beside its app on

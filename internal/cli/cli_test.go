@@ -282,7 +282,8 @@ func (r *releases) Do(*http.Request) (*http.Response, error) {
 }
 
 // newTestApp returns the commands' app on a fake machine that has one user
-// and nothing installed. The engine, the store and the catalog are the real
+// and no app installed. It has the CA certificates a download is checked
+// against, installed by hand. The engine, the store and the catalog are the real
 // ones, so a command runs here as it does on a machine. The catalog has
 // every test recipe, or with only just the ones it names.
 func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
@@ -293,6 +294,7 @@ func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
 	require.NoError(t, f.MkdirAll(testHome, 0o755))
 	require.NoError(t, f.Chown(testHome, 1000, 1000))
 	require.NoError(t, f.MkdirAll(testUnitDir, 0o755))
+	f.PutPackage("ca-certificates", false)
 
 	// The mirrors offer the package of the web app, whose scripts start its
 	// unit.

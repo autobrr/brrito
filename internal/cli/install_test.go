@@ -64,6 +64,7 @@ func TestInstall_JSON(t *testing.T) {
 		"health": "http://127.0.0.1:7474/healthz",
 		"changes": true,
 		"steps": [
+			{"action": "none", "kind": "package", "id": "ca-certificates"},
 			{"action": "create", "kind": "artifact", "id": "/var/lib/bale/instances/ze0s/second/current"},
 			{"action": "create", "kind": "dir", "id": "/home/ze0s/.config/second"},
 			{"action": "create", "kind": "file", "id": "/home/ze0s/.config/second/config.toml"},

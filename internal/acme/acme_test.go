@@ -118,11 +118,22 @@ func (down) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestClient_Obtain_Unreachable(t *testing.T) {
 	f := host.NewFake()
-	c := NewClient(f, &http.Client{Transport: down{}}, answers, "bale/test")
+	var base *http.Transport
+
+	c := NewClient(f, func(given *http.Transport) http.RoundTripper {
+		base = given
+
+		return down{}
+	}, answers, "bale/test")
 
 	_, _, err := c.Obtain(t.Context(), testAccount, testServer, "", "box.example.com")
 	require.ErrorContains(t, err, "could not reach the certificate authority: "+testServer)
 	require.ErrorContains(t, err, "no route to host")
+
+	// The transport it asks through is made of lego's, which holds lego's
+	// timeouts.
+	require.NotNil(t, base)
+	assert.NotZero(t, base.ResponseHeaderTimeout)
 
 	// No account is kept that the authority never heard of.
 	_, err = f.Stat(testAccount)
