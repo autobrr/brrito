@@ -453,6 +453,73 @@ func TestInit_FileChanged(t *testing.T) {
 	}
 }
 
+// The file lists an app the machine lacks, and the person unchecks it, so
+// the plan removes nothing. Another bale installs it from the same file
+// while the last question waits. The file is unchanged, and the apply still
+// refuses, since it would remove an instance the confirm never named.
+func TestInit_StateChanged(t *testing.T) {
+	a, f := newInitApp(t)
+
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+	writeDesired(t, f, desiredPath, "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"keeper\"\nowner = \"ze0s\"\n")
+
+	in := io.MultiReader(
+		answers(enter, "2", done, enter),
+		&during{fn: func() { mustRun(t, a, "apply") }},
+		answers(enter),
+	)
+
+	out, err := runInit(t, a, in)
+	require.EqualError(t, err, "the instances on this machine changed while bale init asked its questions, so nothing was applied: run bale init again")
+	assert.Equal(t, exitFailed, exitCode(err))
+	assert.Contains(t, out, "Apply? [Y/n] ")
+	assert.NotContains(t, out, "ze0s/keeper is removed")
+
+	assert.Equal(t, []string{"demo", "keeper"}, listed(t, a))
+	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s"}, {Recipe: "keeper", Owner: "ze0s"}}, readDesired(t, f))
+}
+
+// An answer that only drops an entry from the file is a change: init
+// writes it, though the plan installs and removes nothing.
+func TestInit_DropsUninstalled(t *testing.T) {
+	a, f := newInitApp(t)
+
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+	writeDesired(t, f, desiredPath, "schema = 1\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"keeper\"\nowner = \"ze0s\"\n")
+
+	out, err := runInit(t, a, answers(enter, "2", done, enter, enter))
+	require.NoError(t, err)
+	assert.NotContains(t, out, "Nothing to change.")
+
+	assert.Equal(t, []string{"demo"}, listed(t, a))
+	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s"}}, readDesired(t, f))
+}
+
+// A variant value the recipe no longer offers is offered all the same, as
+// the default, so enter keeps the instance where it is.
+func TestInit_VariantDropped(t *testing.T) {
+	a, _ := newInitApp(t)
+
+	mustRun(t, a, "install", "torrent", "--owner=ze0s", "--set=libtorrent=1.2")
+
+	e, err := a.engine()
+	require.NoError(t, err)
+
+	r, err := e.Recipe("torrent")
+	require.NoError(t, err)
+
+	variant := r.Variants["libtorrent"]
+	variant.Values = []string{"2.1", "3.0"}
+	r.Variants["libtorrent"] = variant
+
+	out, err := runInit(t, a, answers(enter, done, enter, enter), "--dry-run")
+	require.NoError(t, err, out)
+
+	assert.Contains(t, out, "torrent: libtorrent [1.2] \n1. 1.2 (installed, no longer offered)\n2. 2.1\n3. 3.0\n")
+	assert.Contains(t, out, "libtorrent = '1.2'")
+	assert.NotContains(t, out, "libtorrent = '2.1'")
+}
+
 // The apply needs the lock, which it takes after the last answer.
 func TestInit_Locked(t *testing.T) {
 	a, f := newInitApp(t)

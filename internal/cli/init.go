@@ -106,6 +106,8 @@ func (a *app) init(ctx context.Context, in io.Reader, out *printer, yes, dryRun 
 		return err
 	}
 
+	s.removes = removes
+
 	if s.settled(plans, removes) {
 		out.line("")
 		out.line("Nothing to change.")
@@ -159,6 +161,9 @@ type setup struct {
 	// proxy is the recipe of the proxy the run asks about, nil when bale
 	// ships none.
 	proxy *recipe.Recipe
+	// removes are the instances the shown plan removes, which the person
+	// confirmed.
+	removes []state.Key
 }
 
 // newSetup reads what the machine has. It takes no lock: a person may take
@@ -571,6 +576,13 @@ func variantQuestion(r *recipe.Recipe, name string, value *string) question {
 
 	q := question{title: questionTitle(r, name), help: variant.Description, choice: value}
 
+	// The engine keeps an instance on a value the recipe dropped, so the
+	// question offers it too. Without it, enter would pick the first value
+	// the recipe has and move the instance.
+	if *value != "" && !slices.Contains(variant.Values, *value) {
+		q.options = append(q.options, option{label: *value + " (installed, no longer offered)", value: *value})
+	}
+
 	for _, value := range variant.Values {
 		q.options = append(q.options, option{label: value, value: value})
 	}
@@ -751,6 +763,19 @@ func (s *setup) apply(ctx context.Context) ([]*engine.Plan, error) {
 
 	if !now.Equal(s.base) {
 		return nil, errors.New("%s changed while bale init asked its questions, so nothing was applied: run bale init again", path)
+	}
+
+	// The removes follow from state as well as from the file, and an apply
+	// from the same file, such as a provisioning run, can install an
+	// instance the answers leave out. It would go without the confirm
+	// naming it.
+	statuses, err := s.engine.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if removes := unlisted(s.engine, s.file, statuses); !slices.Equal(removes, s.removes) {
+		return nil, errors.New("the instances on this machine changed while bale init asked its questions, so nothing was applied: run bale init again")
 	}
 
 	// A file the answers leave as it was is not written, and keeps its
