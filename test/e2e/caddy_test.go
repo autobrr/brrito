@@ -108,7 +108,14 @@ func TestCaddy(t *testing.T) {
 		unit := sh(t, instance, "cat "+caddyUnitFile)
 		assert.Contains(t, unit, "User=caddy\n")
 		assert.Contains(t, unit, "AmbientCapabilities=CAP_NET_BIND_SERVICE\n")
+		assert.Contains(t, unit, "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n")
+		assert.Contains(t, unit, "NoNewPrivileges=yes\n")
 		assert.Contains(t, unit, "Type=notify\n")
+
+		// The capability to take a low port is the one it holds, and all it
+		// can ever get.
+		assert.Equal(t, "0000000000000400 0000000000000400 0000000000000400 1", sh(t, instance,
+			"awk '/^(CapEff|CapBnd|CapAmb|NoNewPrivs):/ { printf \"%s%s\", sep, $2; sep = \" \" }' /proc/"+caddyPID(t, instance)+"/status"))
 
 		// bale's server answers on port 80, and has no route to serve yet.
 		code, server := nginxGet(t, instance, "/")
@@ -574,7 +581,10 @@ func TestSwitchProxy(t *testing.T) {
 		write(t, "nginx")
 
 		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
-		assert.Less(t, strings.Index(out, "caddy is removed\n"), strings.Index(out, "nginx is installed\n"))
+		// Caddy goes first, as nginx did.
+		removed := strings.Index(out, "caddy is removed\n")
+		require.GreaterOrEqual(t, removed, 0, out)
+		assert.Less(t, removed, strings.Index(out, "nginx is installed\n"), out)
 
 		behindNginx.assertRuns(t, instance)
 

@@ -124,7 +124,17 @@ func (u *User) Apply(ctx context.Context) error {
 		return nil
 	}
 
-	if err := u.users.CreateSystemUser(ctx, u.Name, u.Home, madeByBale); err != nil {
+	err = u.users.CreateSystemUser(ctx, u.Name, u.Home, madeByBale)
+
+	// A user that was removed leaves its group behind when others were put
+	// into it. The new user is not put into that group: whoever is in it
+	// would read what the app keeps for the user's group alone, such as
+	// the hash of a proxy's login.
+	if errors.Is(err, host.ErrGroupExists) {
+		return errors.New("could not create user %s: the machine has a group %s and no user of that name, and bale puts the user into no group that others may be in. See who is in it with `getent group %s`, remove it with `groupdel %s`, and install again", u.Name, u.Name, u.Name, u.Name)
+	}
+
+	if err != nil {
 		return errors.Wrap(err, "could not create user: %s", u.Name)
 	}
 

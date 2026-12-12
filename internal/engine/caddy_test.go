@@ -10,6 +10,7 @@ import (
 	"github.com/autobrr/bale/internal/acme"
 	"github.com/autobrr/bale/internal/catalog"
 	"github.com/autobrr/bale/internal/host"
+	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/pkg/errors"
@@ -206,6 +207,8 @@ Wants=network-online.target
 Type=notify
 User=caddy
 AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
 RuntimeDirectory=bale-caddy
 RuntimeDirectoryMode=0750
 ExecStart=`+caddyLink+`/bin/caddy run --environ --config /etc/caddy/Caddyfile
@@ -450,6 +453,29 @@ func TestInstall_SecondProxy(t *testing.T) {
 	}
 }
 
+// A dry run of a file that lists both plans the second as if the first
+// were installed, and refuses it with what the apply says.
+func TestPlan_SecondProxy(t *testing.T) {
+	e, _, _, _ := newCaddyEngine(t)
+
+	_, err := e.Plan(t.Context(), gateRequest)
+	require.NoError(t, err)
+
+	second := caddyRequest
+	second.Provided = []string{recipe.CapabilityProxy}
+	second.Proxy = "gate"
+
+	_, err = e.Plan(t.Context(), second)
+	require.EqualError(t, err, "gate is the proxy of this machine, and a machine has one: remove gate before caddy is installed, and bale apply then routes the apps through caddy")
+	assert.True(t, errors.IsInvalid(err))
+
+	// The proxy that is planned ahead is no second one to itself.
+	second.Proxy = "caddy"
+
+	_, err = e.Plan(t.Context(), second)
+	require.NoError(t, err)
+}
+
 // A switch from nginx to Caddy is a remove and an install, and each app
 // gets its route from Caddy at its next apply.
 func TestInstall_SwitchProxy(t *testing.T) {
@@ -512,6 +538,31 @@ func TestRemove_OwnUser(t *testing.T) {
 
 		_, err = f.LookupUser("caddy")
 		require.ErrorIs(t, err, host.ErrUserNotFound)
+	})
+
+	// usermod -aG caddy ze0s, then a purge: userdel keeps a group that
+	// others are in. The next install does not put Caddy into it, since
+	// its members would read the hash of the login.
+	t.Run("a_group_left_behind", func(t *testing.T) {
+		e, f, repo, _ := newCaddyEngine(t)
+
+		mustInstall(t, e, caddyRequest)
+		require.NoError(t, f.JoinGroup("caddy", "ze0s"))
+		require.NoError(t, e.Remove(t.Context(), caddyKey, true))
+
+		_, err := e.Install(t.Context(), caddyRequest)
+		require.ErrorContains(t, err, "could not create user caddy: the machine has a group caddy and no user of that name")
+		require.ErrorContains(t, err, "remove it with `groupdel caddy`")
+
+		_, err = repo.FindByKey(caddyKey)
+		require.ErrorIs(t, err, state.ErrNotFound)
+
+		_, err = f.LookupUser("caddy")
+		require.ErrorIs(t, err, host.ErrUserNotFound)
+		missing(t, f, caddyServer, caddyLogin, caddyHome)
+
+		require.NoError(t, f.DeleteGroup("caddy"))
+		mustInstall(t, e, caddyRequest)
 	})
 
 	t.Run("a_user_from_before", func(t *testing.T) {

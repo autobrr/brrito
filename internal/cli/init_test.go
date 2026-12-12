@@ -407,6 +407,58 @@ func TestApply_SwitchesProxy(t *testing.T) {
 	assert.Equal(t, []string{"caddy", "routed", "torrent"}, listed(t, a))
 }
 
+// A file that lists two proxies is refused by a dry run as it is by the
+// apply, which installs the first and no second.
+func TestApply_TwoProxies(t *testing.T) {
+	a, f := newInitApp(t)
+	writeDesired(t, f, "/root/both.toml", "schema = 1\n\n[[instance]]\nrecipe = \"shield\"\n\n[[instance]]\nrecipe = \"caddy\"\n")
+
+	const refused = "shield is the proxy of this machine, and a machine has one: remove shield before caddy is installed, and bale apply then routes the apps through caddy"
+
+	out, err := run(t, a, "apply", "--dry-run", "--config", "/root/both.toml")
+	require.EqualError(t, err, refused)
+	assert.Equal(t, exitInvalid, exitCode(err))
+	assert.Contains(t, out, "shield\n  create ", "the first is planned")
+	assert.NotContains(t, out, "caddy 2.0.0")
+
+	_, err = run(t, a, "apply", "--config", "/root/both.toml")
+	require.EqualError(t, err, refused)
+	assert.Equal(t, []string{"shield"}, listed(t, a))
+
+	// With the first installed the dry run says the same.
+	_, err = run(t, a, "apply", "--dry-run")
+	require.EqualError(t, err, refused)
+}
+
+// A proxy the engine refuses takes the place of none. The apply plans it
+// before it removes the one the machine has, and changes nothing.
+func TestApply_SwitchesProxy_Refused(t *testing.T) {
+	a, f := newInitApp(t)
+	firstRun(t, a)
+
+	before := readFile(t, f, desiredPath)
+	route := readFile(t, f, testRoute)
+
+	file := strings.Replace(before, "recipe = 'shield'", "recipe = 'caddy'\n\n[instance.set]\ndomain = 'Box.Example.com'", 1)
+	require.Contains(t, file, "recipe = 'caddy'")
+	writeDesired(t, f, "/root/next.toml", file)
+
+	_, dry := run(t, a, "apply", "--dry-run", "--config", "/root/next.toml")
+	require.ErrorContains(t, dry, "invalid domain 'Box.Example.com'")
+
+	// The apply fails as the dry run did, on the same input.
+	out, err := run(t, a, "apply", "--config", "/root/next.toml")
+	require.ErrorContains(t, err, "invalid domain 'Box.Example.com'")
+	require.ErrorContains(t, err, "kept shield, since caddy cannot take its place")
+	assert.Equal(t, exitInvalid, exitCode(err))
+
+	assert.NotContains(t, out, "is removed")
+	assert.Equal(t, []string{"shield", "routed", "torrent"}, listed(t, a))
+	assert.Equal(t, route, readFile(t, f, testRoute), "the apps keep their routes")
+	assert.Equal(t, before, readFile(t, f, desiredPath), "the file that was refused is not written")
+	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is up to date\nshield is up to date\nze0s/routed 2.0.0 is up to date\n", mustRun(t, a, "apply", "--dry-run"))
+}
+
 // init changes the owner's own apps under their recipe's name, and the
 // proxy. Every other entry passes through as it is.
 func TestInit_KeepsOthers(t *testing.T) {

@@ -80,7 +80,8 @@ type Request struct {
 	// Proxy names the recipe of the proxy among what Provided stands for.
 	// bale ships more than one kind, and a dry run shows the route as the
 	// kind that is planned writes it. With none, it is the first proxy of
-	// the catalog.
+	// the catalog. A request for another proxy than the one named is
+	// refused, as it is on a machine that has that one.
 	Proxy string
 	// Leaving names instances that are about to be removed. A proxy among
 	// them serves no route of this one. The remove of a proxy sets it for
@@ -305,7 +306,7 @@ func (e *Engine) checkMachine(r *recipe.Recipe, key state.Key, req Request) (*st
 		return nil, err
 	}
 
-	if err := e.checkOneProxy(r, key, recorded, req.Leaving); err != nil {
+	if err := e.checkOneProxy(r, key, recorded, req); err != nil {
 		return nil, err
 	}
 

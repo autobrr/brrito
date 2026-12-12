@@ -167,6 +167,12 @@ func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run 
 		return a.planAll(ctx, out, e, entries, swapped, unlisted)
 	}
 
+	// Nothing is changed for a proxy the engine refuses: the one the
+	// machine has would be gone by the time the install said so.
+	if err := a.planIncoming(ctx, e, entries, swapped); err != nil {
+		return nil, err
+	}
+
 	if run.write {
 		if err := a.desired.Write(run.file); err != nil {
 			return nil, err
@@ -191,6 +197,48 @@ func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run 
 	}
 
 	return plans, errors.Join(append(failed, a.removeAll(ctx, out, e, unlisted)...)...)
+}
+
+// planIncoming plans the proxy that takes the place of the ones in swapped,
+// as if those were gone, and returns what the engine refuses of it: an
+// input that is no domain, a version the lock does not have. A dry run
+// shows the same error.
+//
+// What only the install finds, such as a unit that does not start, still
+// leaves the machine with no proxy until the next apply. bale does not put
+// the old one back, since the two take the same ports.
+func (a *app) planIncoming(ctx context.Context, e engineService, entries []desired.Instance, swapped []state.Key) error {
+	if len(swapped) == 0 {
+		return nil
+	}
+
+	var (
+		incoming []desired.Instance
+		failed   []error
+	)
+
+	for n, entry := range entries {
+		if r, err := e.Recipe(entry.Recipe); err != nil || r.Proxy == nil {
+			continue
+		}
+
+		req := request(entry, nil, secretEnv(a.environ))
+		req.Provided = providedBy(e, entries[:n], entry.Owner)
+		req.Leaving = swapped
+
+		if _, err := e.Plan(ctx, req); err != nil {
+			incoming = append(incoming, entry)
+			failed = append(failed, err)
+		}
+	}
+
+	if len(failed) == 0 {
+		return nil
+	}
+
+	// It follows from the errors before it, so it leaves the exit status
+	// to them.
+	return errors.Join(append(failed, errors.Invalid("kept %s, since %s cannot take its place", joinKeys(swapped), joinEntries(incoming)))...)
 }
 
 // swappedProxies splits the instances the file does not list into the

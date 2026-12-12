@@ -144,7 +144,11 @@ func (e *Engine) proxyCheck(unit string) resource.ProxyCheck {
 // ports 80 and 443, and an app has one base URL. An instance the request
 // names as leaving does not count, and neither does the instance's own
 // earlier apply.
-func (e *Engine) checkOneProxy(r *recipe.Recipe, key state.Key, recorded *state.Instance, leaving []state.Key) error {
+//
+// A dry run of several instances names the proxy it planned ahead of this
+// one, which counts as if it were installed: the apply would refuse the
+// second, so the dry run does too.
+func (e *Engine) checkOneProxy(r *recipe.Recipe, key state.Key, recorded *state.Instance, req Request) error {
 	if r.Proxy == nil || recorded != nil {
 		return nil
 	}
@@ -155,14 +159,24 @@ func (e *Engine) checkOneProxy(r *recipe.Recipe, key state.Key, recorded *state.
 	}
 
 	for _, other := range others {
-		if other.recipe.Proxy == nil || slices.Contains(leaving, other.key) {
+		if other.recipe.Proxy == nil || slices.Contains(req.Leaving, other.key) {
 			continue
 		}
 
-		return errors.Invalid("%s is the proxy of this machine, and a machine has one: remove %s before %s is installed, and bale apply then routes the apps through %s", other.key, other.key, r.Name, r.Name)
+		return secondProxyError(other.key, r)
+	}
+
+	if req.Proxy != "" && req.Proxy != r.Name {
+		return secondProxyError(state.Key{Name: req.Proxy}, r)
 	}
 
 	return nil
+}
+
+// secondProxyError refuses a proxy for the one at key, and says what lets
+// it in.
+func secondProxyError(key state.Key, r *recipe.Recipe) error {
+	return errors.Invalid("%s is the proxy of this machine, and a machine has one: remove %s before %s is installed, and bale apply then routes the apps through %s", key, key, r.Name, r.Name)
 }
 
 // proxyFor returns the recipe of the proxy that serves an instance's route,

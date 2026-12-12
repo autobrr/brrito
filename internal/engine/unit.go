@@ -94,10 +94,10 @@ func (i *instance) unitText() (string, error) {
 }
 
 // unitOwn renders what the unit of an app with a user of its own has on
-// top: the capabilities its recipe gives it, and a directory in /run that
-// is the user's and its group's alone, named as the unit is. The app has
-// no other place for a socket that only it may open. systemd makes the
-// directory at each start and takes it away at each stop.
+// top: the capabilities its recipe gives it and no other, and a directory
+// in /run that is the user's and its group's alone, named as the unit is.
+// The app has no other place for a socket that only it may open. systemd
+// makes the directory at each start and takes it away at each stop.
 func (i *instance) unitOwn() string {
 	if i.recipe.User == nil {
 		return ""
@@ -105,8 +105,13 @@ func (i *instance) unitOwn() string {
 
 	var lines strings.Builder
 
+	// The capabilities are all the app can ever hold: the bounding set
+	// keeps what it starts from getting another, and NoNewPrivileges keeps
+	// a setuid program or a file's own capabilities from giving it more.
 	if capabilities := strings.Join(i.recipe.Service.Capabilities, " "); capabilities != "" {
 		lines.WriteString("AmbientCapabilities=" + capabilities + "\n")
+		lines.WriteString("CapabilityBoundingSet=" + capabilities + "\n")
+		lines.WriteString("NoNewPrivileges=yes\n")
 	}
 
 	lines.WriteString("RuntimeDirectory=" + unitValue(strings.TrimSuffix(unitName(i.key), ".service")) + "\n")

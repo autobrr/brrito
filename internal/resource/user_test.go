@@ -46,6 +46,32 @@ func TestUser_Apply(t *testing.T) {
 	assert.JSONEq(t, `{"home":"/var/lib/caddy"}`, string(attrs))
 }
 
+// A user that was removed leaves its group behind when someone else was
+// put into it. The next user is not put into that group, whose members
+// would read what is kept for the user's group alone.
+func TestUser_GroupLeftBehind(t *testing.T) {
+	f := host.NewFake()
+	f.AddUser(host.User{Name: "seedbox", UID: 1000, GID: 1000, Home: "/home/seedbox"})
+
+	u := NewUser(f, f, testService, testServiceHome)
+	require.NoError(t, u.Apply(t.Context()))
+
+	require.NoError(t, f.JoinGroup(testService, "seedbox"))
+	require.NoError(t, u.Delete(t.Context(), true))
+
+	_, err := f.LookupUser(testService)
+	require.ErrorIs(t, err, host.ErrUserNotFound)
+
+	err = NewUser(f, f, testService, testServiceHome).Apply(t.Context())
+	require.EqualError(t, err, "could not create user caddy: the machine has a group caddy and no user of that name, and bale puts the user into no group that others may be in. See who is in it with `getent group caddy`, remove it with `groupdel caddy`, and install again")
+
+	_, err = f.LookupUser(testService)
+	require.ErrorIs(t, err, host.ErrUserNotFound)
+
+	require.NoError(t, f.DeleteGroup(testService))
+	require.NoError(t, NewUser(f, f, testService, testServiceHome).Apply(t.Context()))
+}
+
 func TestUser_Existing(t *testing.T) {
 	t.Run("is used as it is", func(t *testing.T) {
 		f := host.NewFake()
