@@ -53,7 +53,7 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
 	}
 
-	if r.Machine() {
+	if r.Packaged() {
 		// A lock would pin a version, and apt installs the one the release
 		// ships. The recipe gets a lock with no versions, so that no reader
 		// of it has to ask which kind of recipe this is.

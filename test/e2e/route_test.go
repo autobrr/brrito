@@ -67,10 +67,7 @@ tr -d '\r' <&3
 func proxyPassword(t *testing.T, instance *incus.Instance) string {
 	t.Helper()
 
-	out := bale(t, instance, "secret", "nginx", "password")
-	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
-
-	return strings.TrimSpace(out)
+	return behindNginx.password(t, instance)
 }
 
 // TestRoute puts autobrr behind nginx: an app that was there before nginx

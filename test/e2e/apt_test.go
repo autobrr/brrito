@@ -34,6 +34,20 @@ func TestHostApt(t *testing.T) {
 	t.Log(sh(t, instance, "BALE_TEST_APT=1 "+hostSuitePath+" -test.run '^TestConformance_Apt$' -test.v"))
 }
 
+// TestHostUsers runs the host's user conformance suite as root on the
+// machine under test. The engine's tests make system users on a fake, and
+// this holds the fake to what useradd and userdel do on each distro the
+// e2e launches.
+func TestHostUsers(t *testing.T) {
+	suite := buildSuite(t, "github.com/autobrr/bale/internal/host")
+
+	instance := launch(t)
+
+	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
+
+	t.Log(sh(t, instance, "BALE_TEST_USERS=1 "+hostSuitePath+" -test.run '^TestConformance_SystemUser$' -test.v"))
+}
+
 // buildSuite compiles the tests of a package into a static binary, which
 // runs on every distro.
 func buildSuite(t *testing.T, pkg string) string {

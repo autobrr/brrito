@@ -159,8 +159,18 @@ func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run 
 
 	unlisted := unlisted(e, run.file, statuses)
 
+	// A proxy the file drops for another goes ahead of the installs. The
+	// two take the same ports, and the engine installs no second one.
+	swapped, unlisted := swappedProxies(e, entries, statuses, unlisted)
+
 	if run.dryRun {
-		return a.planAll(ctx, out, e, entries, unlisted)
+		return a.planAll(ctx, out, e, entries, swapped, unlisted)
+	}
+
+	// Nothing is changed for a proxy the engine refuses: the one the
+	// machine has would be gone by the time the install said so.
+	if err := a.planIncoming(ctx, e, entries, swapped); err != nil {
+		return nil, err
 	}
 
 	if run.write {
@@ -171,12 +181,101 @@ func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run 
 
 	e.OnEvent(out.event)
 
-	plans, failed := a.installAll(ctx, out, e, entries, proxyLeaves(e, statuses, unlisted), run.done)
+	// The proxy takes the routes of its apps with it, and each app gets
+	// its route from the next one when it is applied below. A hook that
+	// failed on one of those apps leaves the proxy removed all the same.
+	failed := a.removeAll(ctx, out, e, swapped)
+	if !removedAll(failed) {
+		return nil, errors.Join(append(failed, errors.Invalid("applied none of %s, since %s is still there", joinEntries(entries), joinKeys(swapped)))...)
+	}
+
+	plans, later := a.installAll(ctx, out, e, entries, proxyLeaves(e, statuses, unlisted), run.done)
+
+	failed = append(failed, later...)
 	if len(failed) > 0 && len(unlisted) > 0 {
 		return plans, errors.Join(append(failed, a.keptUnlisted(unlisted))...)
 	}
 
 	return plans, errors.Join(append(failed, a.removeAll(ctx, out, e, unlisted)...)...)
+}
+
+// planIncoming plans the proxy that takes the place of the ones in swapped,
+// as if those were gone, and returns what the engine refuses of it: an
+// input that is no domain, a version the lock does not have. A dry run
+// shows the same error.
+//
+// What only the install finds, such as a unit that does not start, still
+// leaves the machine with no proxy until the next apply. bale does not put
+// the old one back, since the two take the same ports.
+func (a *app) planIncoming(ctx context.Context, e engineService, entries []desired.Instance, swapped []state.Key) error {
+	if len(swapped) == 0 {
+		return nil
+	}
+
+	var (
+		incoming []desired.Instance
+		failed   []error
+	)
+
+	for n, entry := range entries {
+		if r, err := e.Recipe(entry.Recipe); err != nil || r.Proxy == nil {
+			continue
+		}
+
+		req := request(entry, nil, secretEnv(a.environ))
+		req.Provided = providedBy(e, entries[:n], entry.Owner)
+		req.Leaving = swapped
+
+		if _, err := e.Plan(ctx, req); err != nil {
+			incoming = append(incoming, entry)
+			failed = append(failed, err)
+		}
+	}
+
+	if len(failed) == 0 {
+		return nil
+	}
+
+	// It follows from the errors before it, so it leaves the exit status
+	// to them.
+	return errors.Join(append(failed, errors.Invalid("kept %s, since %s cannot take its place", joinKeys(swapped), joinEntries(incoming)))...)
+}
+
+// swappedProxies splits the instances the file does not list into the
+// proxies it drops for another proxy, and the rest. A proxy the file drops
+// for none goes with the rest, after the installs.
+func swappedProxies(e engineService, entries []desired.Instance, statuses []engine.Status, unlisted []state.Key) (swapped, rest []state.Key) {
+	isProxy := func(name string) bool {
+		r, err := e.Recipe(name)
+
+		return err == nil && r.Proxy != nil
+	}
+
+	if !slices.ContainsFunc(entries, func(entry desired.Instance) bool { return isProxy(entry.Recipe) }) {
+		return nil, unlisted
+	}
+
+	for _, key := range unlisted {
+		installed := slices.IndexFunc(statuses, func(status engine.Status) bool { return status.Instance.Key == key })
+
+		if installed >= 0 && isProxy(statuses[installed].Instance.Recipe) {
+			swapped = append(swapped, key)
+		} else {
+			rest = append(rest, key)
+		}
+	}
+
+	return swapped, rest
+}
+
+// removedAll reports whether every remove went through. A hook that failed
+// on an app the instance served leaves the instance removed all the same.
+func removedAll(failed []error) bool {
+	return !slices.ContainsFunc(failed, func(err error) bool {
+		_, hook := errors.AsType[*engine.HookError](err)
+
+		return !hook
+	})
 }
 
 // removeAll removes the instances the file does not list, and returns what
@@ -290,10 +389,23 @@ func (a *app) installAll(ctx context.Context, out *printer, e engineService, ent
 //
 // A remove the engine would refuse, for what another instance requires of
 // the one to go, is an error here as it is in the apply.
-func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unlisted []state.Key) ([]*engine.Plan, error) {
-	plans, failed := a.plans(ctx, e, entries, nil)
+//
+// swapped are the proxies the apply removes ahead of the installs, for the
+// proxy that takes their place, and unlisted the rest it removes after.
+func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, swapped, unlisted []state.Key) ([]*engine.Plan, error) {
+	plans, failed := a.plans(ctx, e, entries, swapped)
 
 	var gone []state.Key
+
+	for _, key := range swapped {
+		if err := e.CheckRemove(key, gone); err != nil {
+			failed = append(failed, err)
+
+			continue
+		}
+
+		gone = append(gone, key)
+	}
 
 	// An apply that fails an entry removes nothing.
 	if len(failed) == 0 {
@@ -312,7 +424,7 @@ func (a *app) planAll(ctx context.Context, out *printer, e engineService, entrie
 
 	// The remove of a proxy takes the routes it serves away first, which
 	// the plans of those apps then show.
-	if len(gone) > 0 {
+	if len(gone) > len(swapped) {
 		if after, err := a.plans(ctx, e, entries, gone); len(err) == 0 {
 			plans = after
 		}
@@ -344,6 +456,7 @@ func (a *app) plans(ctx context.Context, e engineService, entries []desired.Inst
 	for n, entry := range entries {
 		req := request(entry, nil, secretEnv(a.environ))
 		req.Provided = providedBy(e, entries[:n], entry.Owner)
+		req.Proxy = proxyAmong(e, entries[:n])
 		req.Leaving = leaving
 
 		plan, err := e.Plan(ctx, req)
@@ -376,6 +489,17 @@ func providedBy(e engineService, entries []desired.Instance, owner string) []str
 	}
 
 	return provided
+}
+
+// proxyAmong names the recipe of the proxy among the entries, or none.
+func proxyAmong(e engineService, entries []desired.Instance) string {
+	for _, entry := range entries {
+		if r, err := e.Recipe(entry.Recipe); err == nil && r.Proxy != nil {
+			return r.Name
+		}
+	}
+
+	return ""
 }
 
 // unlisted returns the instances state has and the file does not list, in

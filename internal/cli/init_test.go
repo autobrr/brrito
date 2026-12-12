@@ -26,16 +26,22 @@ const (
 	enter = ""
 	// done ends the list of apps.
 	done = "0"
+	// The proxies, as the question numbers them.
+	pickShield = "1"
+	pickCaddy  = "2"
+	pickNone   = "3"
 )
 
 // newInitApp returns the app on a terminal, with the plain questions, which
 // read a line an answer. Its catalog is laid out as the shipped one is: apps
-// with and without a route, one with a variant, one with secrets, and one
-// proxy, which can serve https. ze0s ran sudo.
+// with and without a route, one with a variant, one with secrets, and two
+// proxies that can serve https: the shield, from a package, and Caddy, which
+// bale downloads. They are listed as 1 shield, 2 caddy and 3 none. ze0s ran
+// sudo.
 func newInitApp(t *testing.T) (*app, *host.Fake) {
 	t.Helper()
 
-	a, f := newTestApp(t, "demo", "keeper", "routed", "torrent", "shield")
+	a, f := newTestApp(t, "demo", "keeper", "routed", "torrent", "shield", "caddy")
 	a.sudoUser = "ze0s"
 	a.environ = []string{accessibleEnv + "=1"}
 	a.terminal = func(io.Reader, io.Writer) bool { return true }
@@ -88,7 +94,7 @@ func TestInit_FirstRun(t *testing.T) {
 	out, err := runInit(t, a, answers(
 		enter,          // the owner, who ran sudo
 		"3", "4", done, // routed and torrent
-		enter,            // behind the proxy, which is the default with a route
+		enter,            // behind the shield, which is the default with a route
 		enter,            // the login's user
 		testDomain,       // the domain
 		"me@example.com", // the email, asked since there is a domain
@@ -113,7 +119,8 @@ func TestInit_FirstRun(t *testing.T) {
 		"Which apps should ze0s have? ",
 		"1.   demo     A demo app\n",
 		"4.   torrent  A torrent client built against two libtorrent lines\n",
-		"Put the apps behind shield? [Y/n] ",
+		"A proxy serves every app under one address, each at /<app>/, with one login in front of them.\nWhich proxy should the apps go behind? [shield] \n",
+		"1. shield  The proxy in front of the apps\n2. caddy   The proxy that gets its own certificates\n3. none    No proxy: each app answers on its own port\n",
 		"User of the login in front of the apps\nshield: user [bale] ",
 		"Name the machine is reached by. With one, the apps are served over https\nshield: domain [none] ",
 		"Address the certificate authority may write to\nshield: email [none] ",
@@ -193,7 +200,7 @@ func TestInit_AddsApp(t *testing.T) {
 
 	assert.IsIncreasing(t, order(t, out,
 		"1.   demo     A demo app\n2.   keeper   An app with a password and a token\n3. ✓ routed   A demo app\n4. ✓ torrent  ",
-		"Put the apps behind shield? [Y/n] ",
+		"with one login in front of them. Another one takes the place of shield, which is removed.\nWhich proxy should the apps go behind? [shield] ",
 		"shield: user [bale] ",
 		"shield: domain [none] ",
 		"torrent: libtorrent [1.2] ",
@@ -214,8 +221,8 @@ func TestInit_AddsApp(t *testing.T) {
 func TestInit_ChangesAnswers(t *testing.T) {
 	a, f := newInitApp(t)
 
-	// The torrent client has no route, so the proxy takes a yes.
-	_, err := runInit(t, a, answers(enter, "4", done, "y", enter, testDomain, "me@example.com", "1", enter))
+	// The torrent client has no route, so the proxy has to be picked.
+	_, err := runInit(t, a, answers(enter, "4", done, pickShield, enter, testDomain, "me@example.com", "1", enter))
 	require.NoError(t, err)
 
 	out, err := runInit(t, a, answers(enter, done, enter, "admin", noneAnswer, "2", enter))
@@ -269,12 +276,12 @@ func TestInit_Unchecks(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A no to the proxy on a machine that has it removes it, as any uncheck.
+// No proxy on a machine that has one removes it, as any uncheck.
 func TestInit_Unchecks_Proxy(t *testing.T) {
 	a, f := newInitApp(t)
 	firstRun(t, a)
 
-	out, err := runInit(t, a, answers(enter, done, "n", enter, "y"))
+	out, err := runInit(t, a, answers(enter, done, pickNone, enter, "y"))
 	require.NoError(t, err)
 
 	assert.IsIncreasing(t, order(t, out,
@@ -290,9 +297,166 @@ func TestInit_Unchecks_Proxy(t *testing.T) {
 	out, err = runInit(t, a, answers(enter, done, enter, enter))
 	require.NoError(t, err)
 
-	assert.Contains(t, out, "Put the apps behind shield? [y/N] ")
+	assert.Contains(t, out, "with one login in front of them.\nWhich proxy should the apps go behind? [none] ")
 	assert.Contains(t, out, "Nothing to change.\n")
 	assert.Equal(t, []string{"routed", "torrent"}, listed(t, a))
+}
+
+// Another proxy takes the place of the one the machine has. Its questions
+// come filled in with what the first was told, the confirm names the
+// remove, and the apps get their routes from the new one.
+func TestInit_SwitchesProxy(t *testing.T) {
+	a, f := newInitApp(t)
+
+	_, err := runInit(t, a, answers(enter, "3", done, pickShield, "admin", testDomain, "me@example.com", enter))
+	require.NoError(t, err)
+
+	out, err := runInit(t, a, answers(
+		enter, done,
+		pickCaddy,
+		enter, enter, enter, // the user, the domain and the email the shield had
+		"y", // apply, and remove the shield
+	))
+	require.NoError(t, err)
+
+	assert.IsIncreasing(t, order(t, out,
+		"Which proxy should the apps go behind? [shield] ",
+		"caddy: user [admin] ",
+		"caddy: domain ["+testDomain+", - for none] ",
+		"caddy: email [me@example.com, - for none] ",
+		"\ncaddy 2.0.0\n  create file ",
+		"  create user caddy\n",
+		"  create proxy_file /etc/caddy/Caddyfile\n",
+		"ze0s/routed 2.0.0\n",
+		"  create proxy_file /etc/caddy/bale/routes/routed.caddy\n",
+		"remove shield\n\nA remove keeps the config and data of the app.\nApply, and remove shield? [y/N] ",
+		// The shield goes first: the two take the same ports.
+		"shield is removed\n",
+		"caddy 2.0.0 is installed\n",
+		"ze0s/routed 2.0.0 is installed\n",
+		"routed is at https://"+testDomain+"/routed/\n",
+		"caddy asks for a login ahead of each app, as the user admin\n",
+		"bale secret caddy prints its password\n",
+	))
+	assert.NotContains(t, out, "create certificate", "Caddy gets its own")
+
+	assert.Equal(t, []desired.Instance{
+		{Recipe: "routed", Owner: "ze0s"},
+		{Recipe: "caddy", Set: map[string]string{"user": "admin", "domain": testDomain, "email": "me@example.com"}},
+	}, readDesired(t, f))
+	assert.Equal(t, []string{"caddy", "routed"}, listed(t, a))
+
+	_, err = f.Stat(testRoute)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	route := readFile(t, f, "/etc/caddy/bale/routes/routed.caddy")
+	assert.Contains(t, route, "reverse_proxy 127.0.0.1:7491 {")
+	assert.Contains(t, readFile(t, f, "/etc/caddy/Caddyfile"), "\n"+testDomain+" {\n")
+
+	// The machine is as the file says, and the next run asks about Caddy.
+	assert.Equal(t, "caddy 2.0.0 is up to date\nze0s/routed 2.0.0 is up to date\n", mustRun(t, a, "apply", "--dry-run"))
+
+	out, err = runInit(t, a, answers(enter, done, enter, enter, enter, enter))
+	require.NoError(t, err)
+	assert.Contains(t, out, "Another one takes the place of caddy, which is removed.\nWhich proxy should the apps go behind? [caddy] ")
+	assert.Contains(t, out, "Nothing to change.\n")
+
+	// And back, with a no at the confirm that leaves all of it.
+	out, err = runInit(t, a, answers(enter, done, pickShield, enter, enter, enter, enter))
+	require.NoError(t, err)
+	assert.Contains(t, out, "Apply, and remove caddy? [y/N] ")
+	assert.Contains(t, out, "Nothing was changed.\n")
+	assert.Equal(t, []string{"caddy", "routed"}, listed(t, a))
+}
+
+// A file that names another proxy than the machine has is applied as init
+// applies its own: the proxy that leaves goes ahead of the one that comes.
+func TestApply_SwitchesProxy(t *testing.T) {
+	a, f := newInitApp(t)
+	firstRun(t, a)
+
+	file := strings.Replace(readFile(t, f, desiredPath), "recipe = 'shield'", "recipe = 'caddy'", 1)
+	require.Contains(t, file, "recipe = 'caddy'")
+	writeDesired(t, f, desiredPath, file)
+
+	out := mustRun(t, a, "apply", "--dry-run")
+	assert.IsIncreasing(t, order(t, out,
+		"caddy 2.0.0\n  create file ",
+		"ze0s/routed 2.0.0\n",
+		"  create proxy_file /etc/caddy/bale/routes/routed.caddy\n",
+		"  delete proxy_file "+testRoute+"\n",
+		"remove shield\n",
+	))
+	assert.Equal(t, []string{"shield", "routed", "torrent"}, listed(t, a), "a dry run changes nothing")
+
+	out = mustRun(t, a, "apply")
+	assert.IsIncreasing(t, order(t, out,
+		"shield is removed\n",
+		"caddy 2.0.0 is installed\n",
+		"ze0s/routed 2.0.0 is installed\n",
+		"routed is served at /routed/\n",
+	))
+	assert.Equal(t, []string{"caddy", "routed", "torrent"}, listed(t, a))
+
+	// A second proxy next to the first is refused, and the apply removes
+	// nothing for it.
+	writeDesired(t, f, desiredPath, file+"\n[[instance]]\nrecipe = \"shield\"\n")
+
+	_, err := run(t, a, "apply")
+	require.ErrorContains(t, err, "caddy is the proxy of this machine, and a machine has one: remove caddy before shield is installed")
+	assert.Equal(t, []string{"caddy", "routed", "torrent"}, listed(t, a))
+}
+
+// A file that lists two proxies is refused by a dry run as it is by the
+// apply, which installs the first and no second.
+func TestApply_TwoProxies(t *testing.T) {
+	a, f := newInitApp(t)
+	writeDesired(t, f, "/root/both.toml", "schema = 1\n\n[[instance]]\nrecipe = \"shield\"\n\n[[instance]]\nrecipe = \"caddy\"\n")
+
+	const refused = "shield is the proxy of this machine, and a machine has one: remove shield before caddy is installed, and bale apply then routes the apps through caddy"
+
+	out, err := run(t, a, "apply", "--dry-run", "--config", "/root/both.toml")
+	require.EqualError(t, err, refused)
+	assert.Equal(t, exitInvalid, exitCode(err))
+	assert.Contains(t, out, "shield\n  create ", "the first is planned")
+	assert.NotContains(t, out, "caddy 2.0.0")
+
+	_, err = run(t, a, "apply", "--config", "/root/both.toml")
+	require.EqualError(t, err, refused)
+	assert.Equal(t, []string{"shield"}, listed(t, a))
+
+	// With the first installed the dry run says the same.
+	_, err = run(t, a, "apply", "--dry-run")
+	require.EqualError(t, err, refused)
+}
+
+// A proxy the engine refuses takes the place of none. The apply plans it
+// before it removes the one the machine has, and changes nothing.
+func TestApply_SwitchesProxy_Refused(t *testing.T) {
+	a, f := newInitApp(t)
+	firstRun(t, a)
+
+	before := readFile(t, f, desiredPath)
+	route := readFile(t, f, testRoute)
+
+	file := strings.Replace(before, "recipe = 'shield'", "recipe = 'caddy'\n\n[instance.set]\ndomain = 'Box.Example.com'", 1)
+	require.Contains(t, file, "recipe = 'caddy'")
+	writeDesired(t, f, "/root/next.toml", file)
+
+	_, dry := run(t, a, "apply", "--dry-run", "--config", "/root/next.toml")
+	require.ErrorContains(t, dry, "invalid domain 'Box.Example.com'")
+
+	// The apply fails as the dry run did, on the same input.
+	out, err := run(t, a, "apply", "--config", "/root/next.toml")
+	require.ErrorContains(t, err, "invalid domain 'Box.Example.com'")
+	require.ErrorContains(t, err, "kept shield, since caddy cannot take its place")
+	assert.Equal(t, exitInvalid, exitCode(err))
+
+	assert.NotContains(t, out, "is removed")
+	assert.Equal(t, []string{"shield", "routed", "torrent"}, listed(t, a))
+	assert.Equal(t, route, readFile(t, f, testRoute), "the apps keep their routes")
+	assert.Equal(t, before, readFile(t, f, desiredPath), "the file that was refused is not written")
+	assert.Equal(t, "ze0s/torrent 5.3.0 libtorrent=1.2 is up to date\nshield is up to date\nze0s/routed 2.0.0 is up to date\n", mustRun(t, a, "apply", "--dry-run"))
 }
 
 // init changes the owner's own apps under their recipe's name, and the
@@ -318,7 +482,7 @@ func TestInit_KeepsOthers(t *testing.T) {
 
 	// Another owner's app and a build from a url hold their names, so
 	// neither recipe is offered.
-	out, err := runInit(t, a, answers(enter, "2", done, "n", enter))
+	out, err := runInit(t, a, answers(enter, "2", done, pickNone, enter))
 	require.NoError(t, err)
 
 	assert.Contains(t, out, "1. ✓ demo    A demo app\n2.   routed  A demo app\n0.   Confirm selection\n")
@@ -693,9 +857,13 @@ func TestInit_InputEnds(t *testing.T) {
 	a.sudoUser = "ze0s"
 
 	// A last line with no line break at its end is an answer all the same.
-	out, err := runInit(t, a, strings.NewReader("\n1\n0\nn\nn"))
+	out, err := runInit(t, a, strings.NewReader("\n1\n0\n"+pickNone+"\nn"))
 	require.NoError(t, err)
 	assert.Contains(t, out, "Nothing was changed.\n")
+
+	// An answer the choice of proxy refuses, and then the end of the input.
+	_, err = runInit(t, a, strings.NewReader("\n1\n0\nn"))
+	require.EqualError(t, err, "the input ended before the last answer: nothing was changed")
 
 	assert.Empty(t, listed(t, a))
 
@@ -764,13 +932,20 @@ func TestLineReader(t *testing.T) {
 		assert.Equal(t, want, string(buf[:n]))
 	}
 
-	// The input ends in a line, so nothing was left unanswered.
+	// The input ends in a line, so nothing was left unanswered. The line
+	// gets the line break it lacks.
 	n, err := r.Read(buf)
-	require.ErrorIs(t, err, io.EOF)
-	assert.Equal(t, "last", string(buf[:n]))
+	require.NoError(t, err)
+	assert.Equal(t, "last\n", string(buf[:n]))
 	assert.False(t, r.starved)
 
-	// The next read finds no line at all.
+	// The next read finds no line at all. It gets an empty one, which a
+	// question checks as an answer, and the read after it the end.
+	n, err = r.Read(buf)
+	require.NoError(t, err)
+	assert.Equal(t, "\n", string(buf[:n]))
+	assert.True(t, r.starved)
+
 	_, err = r.Read(buf)
 	require.ErrorIs(t, err, io.EOF)
 	assert.True(t, r.starved)
@@ -782,10 +957,27 @@ func TestLineReader(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ze0", string(buf[:n]))
 
+	// A line that ends with the input and fills the buffer gets its line
+	// break in the next read.
+	r = &lineReader{r: strings.NewReader("ze0")}
+
+	n, err = r.Read(buf[:3])
+	require.NoError(t, err)
+	assert.Equal(t, "ze0", string(buf[:n]))
+
+	n, err = r.Read(buf[:3])
+	require.NoError(t, err)
+	assert.Equal(t, "\n", string(buf[:n]))
+	assert.False(t, r.starved)
+
 	// Another error than the end of the input ends the answers too.
 	r = &lineReader{r: iotest.ErrReader(errors.New("gone"))}
 
+	n, err = r.Read(buf)
+	require.NoError(t, err)
+	assert.Equal(t, "\n", string(buf[:n]))
+	assert.True(t, r.starved)
+
 	_, err = r.Read(buf)
 	require.ErrorContains(t, err, "gone")
-	assert.True(t, r.starved)
 }

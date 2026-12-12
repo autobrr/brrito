@@ -58,6 +58,29 @@ var (
 // bale's own units start with this, so a package's unit may not.
 const ownUnitPrefix = "bale-"
 
+var (
+	// The name of a user bale makes: what useradd takes without a word,
+	// and a recipe's name fits.
+	rxpUserName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
+	// The home of such a user is a directory of its own in /var/lib, where
+	// the services of a machine keep their data.
+	rxpUserHome = regexp.MustCompile(`^/var/lib/[a-z0-9][a-z0-9_.-]{0,62}$`)
+)
+
+// userHomeTaken is bale's own directory in /var/lib.
+const userHomeTaken = "/var/lib/bale"
+
+// capabilities are the Linux capabilities a recipe can give its service.
+// The list is short on purpose: each one is a part of root's power.
+var capabilities = []string{
+	// CapNetBindService lets a service listen on a port below 1024.
+	CapNetBindService,
+}
+
+// CapNetBindService lets a service that is not root listen on a port below
+// 1024, as a proxy does on 80 and 443.
+const CapNetBindService = "CAP_NET_BIND_SERVICE"
+
 // Recipe is one app as recipe.toml declares it, with its lock file and its
 // templates loaded.
 type Recipe struct {
@@ -78,8 +101,11 @@ type Recipe struct {
 	// root alone, such as the password of the app's web UI.
 	Secrets map[string]Secret `toml:"secrets"`
 	// Apt lists the packages from the distro's repos that the app needs.
-	Apt     *Apt     `toml:"apt"`
-	Source  Source   `toml:"source"`
+	Apt    *Apt   `toml:"apt"`
+	Source Source `toml:"source"`
+	// User makes the app one of the machine's that bale downloads: it has
+	// no owner, and runs as a user of its own that bale makes.
+	User    *User    `toml:"user"`
 	Dirs    []Dir    `toml:"dir"`
 	Files   []File   `toml:"file"`
 	Data    *Data    `toml:"data"`
@@ -225,6 +251,24 @@ type Package struct {
 	Name string `toml:"name"`
 }
 
+// User is the system user an app runs as when it belongs to nobody on the
+// machine, such as a proxy bale downloads. bale makes the user, with no
+// password and no shell to log in with, and its home, which is the user's
+// alone.
+//
+// Such an app is installed once on a machine, as one from a package is, and
+// has no owner. It keeps its version in versions.lock like any download. It
+// has none of what a recipe places in an owner's home: dirs, files, data and
+// hooks. What it writes goes to its home, which stays after a remove and
+// goes with a purge.
+type User struct {
+	// Name is the user, and the group, the app runs as.
+	Name string `toml:"name"`
+	// Home is the user's home directory, a directory of its own in
+	// /var/lib. The app finds it as $HOME.
+	Home string `toml:"home"`
+}
+
 type Dir struct {
 	Path string `toml:"path"`
 	Perm Perm   `toml:"perm"`
@@ -279,6 +323,18 @@ type Service struct {
 	// A variable made of the route's base URL is left out of the service
 	// while that is empty, so the app keeps what its own config says.
 	Env map[string]string `toml:"env"`
+	// Reload is the command line that has the running app read its config
+	// again, for an app that can without a restart. It runs as the app's
+	// user, and fails when the app refuses the config.
+	Reload string `toml:"reload"`
+	// Notify says the app tells systemd when it is ready, as sd_notify has
+	// it. A start then fails when the app gives up before that, on a config
+	// it cannot load for one, which an app with no health check has no
+	// other way to say.
+	Notify bool `toml:"notify"`
+	// Capabilities are the Linux capabilities the app starts with, for an
+	// app with a user of its own. An owner's app has none.
+	Capabilities []string `toml:"capabilities"`
 }
 
 // CapabilityProxy is what a proxy provides: it serves the routes of the apps
@@ -323,8 +379,13 @@ type Route struct {
 // ProxyType is a kind of proxy bale can write the config of.
 type ProxyType string
 
-// ProxyNginx is nginx as Debian and Ubuntu package it.
-const ProxyNginx ProxyType = "nginx"
+const (
+	// ProxyNginx is nginx as Debian and Ubuntu package it.
+	ProxyNginx ProxyType = "nginx"
+	// ProxyCaddy is Caddy as its project releases it, which gets its own
+	// certificates.
+	ProxyCaddy ProxyType = "caddy"
+)
 
 // The names a proxy's recipe gives the login in front of the routes.
 const (
@@ -468,19 +529,30 @@ func (p Perm) Or(fallback fs.FileMode) fs.FileMode {
 }
 
 // Machine reports whether the app is installed once for the whole machine and
-// belongs to no user, which is every app that comes as a package.
+// belongs to no user: an app that comes as a package, and one that runs as a
+// user of its own.
 func (r *Recipe) Machine() bool {
+	return r.Packaged() || r.User != nil
+}
+
+// Packaged reports whether the app comes as an apt package, which picks its
+// version and brings its unit.
+func (r *Recipe) Packaged() bool {
 	return r.Source.Package != nil
 }
 
 // Variables returns every variable the recipe may use: the engine's own, one
 // per input, one per variant and one per secret. An app with no owner has
-// the instance's name alone, since the others all come from an owner or
-// from a download.
+// the instance's name, and what comes from a download when it is one: the
+// others all come from an owner.
 func (r *Recipe) Variables() []string {
 	names := slices.Clone(engineVariables)
-	if r.Machine() {
+
+	switch {
+	case r.Packaged():
 		names = []string{VarInstance}
+	case r.User != nil:
+		names = []string{VarInstance, VarBin, VarVersion}
 	}
 
 	if r.Route != nil {
@@ -519,6 +591,7 @@ func (r *Recipe) validate() error {
 		r.validateSecrets,
 		r.validateApt,
 		r.validateSource,
+		r.validateUser,
 		r.validateDirs,
 		r.validateFiles,
 		r.validateData,
@@ -823,6 +896,47 @@ func (r *Recipe) validatePackage() error {
 	return nil
 }
 
+// validateUser checks the user of an app that has one of its own, and that
+// the recipe declares nothing that goes into an owner's home.
+func (r *Recipe) validateUser() error {
+	if r.User == nil {
+		return nil
+	}
+
+	if r.Packaged() {
+		return errors.New("user does not go with source.package, whose package brings its own user")
+	}
+
+	if !rxpUserName.MatchString(r.User.Name) || r.User.Name == "root" {
+		return errors.New("invalid user name '%s': must be a lowercase letter, then lowercase letters, digits and hyphens, at most 31 characters, and not root", r.User.Name)
+	}
+
+	if !rxpUserHome.MatchString(r.User.Home) || strings.Contains(r.User.Home, "..") || r.User.Home == userHomeTaken {
+		return errors.New("invalid user home '%s': must be a directory of the app's own in /var/lib, such as /var/lib/%s", r.User.Home, r.User.Name)
+	}
+
+	declared := []struct {
+		what string
+		is   bool
+	}{
+		// A proxy has a login, which is nobody's but the machine's.
+		{"inputs", len(r.Inputs) > 0 && r.Proxy == nil},
+		{"variants", len(r.Variants) > 0},
+		{"secrets", len(r.Secrets) > 0 && r.Proxy == nil},
+		{"a dir", len(r.Dirs) > 0},
+		{"a file", len(r.Files) > 0},
+		{"data", r.Data != nil},
+		{"hooks", len(r.Hooks.Each()) > 0},
+	}
+	for _, d := range declared {
+		if d.is {
+			return errors.New("user does not go with %s: the app has no owner, and keeps what it writes in its user's home", d.what)
+		}
+	}
+
+	return nil
+}
+
 func (r *Recipe) validateDirs() error {
 	seen := make(map[string]struct{}, len(r.Dirs))
 
@@ -994,7 +1108,7 @@ func (r *Recipe) validateService() error {
 		return nil
 	}
 
-	if r.Machine() {
+	if r.Packaged() {
 		return r.validateUnit()
 	}
 
@@ -1014,6 +1128,22 @@ func (r *Recipe) validateService() error {
 		return errors.Wrap(err, "service exec")
 	}
 
+	if strings.ContainsAny(r.Service.Reload, "\r\n") || (r.Service.Reload != "" && strings.TrimSpace(r.Service.Reload) == "") {
+		return errors.New("service reload must be one line and not blank")
+	}
+
+	if err := r.validateText(r.Service.Reload); err != nil {
+		return errors.Wrap(err, "service reload")
+	}
+
+	if err := r.validateServiceCapabilities(); err != nil {
+		return err
+	}
+
+	return r.validateServiceEnv()
+}
+
+func (r *Recipe) validateServiceEnv() error {
 	for _, name := range slices.Sorted(maps.Keys(r.Service.Env)) {
 		if !rxpEnvName.MatchString(name) {
 			return errors.New("invalid service env name '%s': must be letters, digits and underscores", name)
@@ -1035,8 +1165,8 @@ func (r *Recipe) validateService() error {
 // validateUnit checks the service of an app from a package: the name of the
 // unit the package ships, and nothing that would go into a unit bale writes.
 func (r *Recipe) validateUnit() error {
-	if r.Service.Exec != "" || len(r.Service.Env) > 0 {
-		return errors.New("service exec and env go into a unit bale writes, and source.package brings its own: name it with unit")
+	if r.Service.Exec != "" || len(r.Service.Env) > 0 || r.Service.Reload != "" || r.Service.Notify || len(r.Service.Capabilities) > 0 {
+		return errors.New("service exec, env, reload, notify and capabilities go into a unit bale writes, and source.package brings its own: name it with unit")
 	}
 
 	unit := r.Service.Unit
@@ -1055,6 +1185,27 @@ func (r *Recipe) validateUnit() error {
 	return nil
 }
 
+// validateServiceCapabilities checks the capabilities a service starts
+// with. Only an app with a user of its own has any: an owner's app is the
+// owner's to run, and bale gives a person's programs no part of root.
+func (r *Recipe) validateServiceCapabilities() error {
+	if len(r.Service.Capabilities) > 0 && r.User == nil {
+		return errors.New("service capabilities are for an app with a [user] of its own")
+	}
+
+	for n, name := range r.Service.Capabilities {
+		if !slices.Contains(capabilities, name) {
+			return errors.New("service capability '%s' is not one a recipe can give: %s", name, strings.Join(capabilities, ", "))
+		}
+
+		if slices.Contains(r.Service.Capabilities[:n], name) {
+			return errors.New("service capabilities list '%s' twice", name)
+		}
+	}
+
+	return nil
+}
+
 // validateRoute checks the route of an app. The route's port is the app's own,
 // on loopback, as the health check's is.
 func (r *Recipe) validateRoute() error {
@@ -1062,8 +1213,12 @@ func (r *Recipe) validateRoute() error {
 		return nil
 	}
 
-	if r.Machine() {
+	if r.Packaged() {
 		return errors.New("source.package does not go with a route: the app has no owner, and no proxy serves it")
+	}
+
+	if r.User != nil {
+		return errors.New("user does not go with a route: the app has no owner, and no proxy serves it")
 	}
 
 	if r.Service == nil {
@@ -1152,25 +1307,45 @@ func (r *Recipe) validateProxy() error {
 		return nil
 	}
 
-	switch {
-	case !provides:
+	if !provides {
 		return errors.New("proxy needs provides to name '%s'", CapabilityProxy)
-	case r.Proxy.Type != ProxyNginx:
-		return errors.New("invalid proxy type '%s': must be %s", r.Proxy.Type, ProxyNginx)
-	case !r.Machine() || r.Service == nil:
-		return errors.New("proxy needs source.package and the unit its package ships, which bale reloads")
+	}
+
+	if err := r.validateProxyType(); err != nil {
+		return err
 	}
 
 	if input, ok := r.Inputs[ProxyUserInput]; !ok || input.Type != InputTypeString {
 		return errors.New("proxy needs a string input '%s', the user of the login in front of the routes", ProxyUserInput)
 	}
 
-	// nginx reads a bcrypt hash, and never the password itself.
+	// A proxy reads a bcrypt hash, and never the password itself.
 	if s, ok := r.Secrets[ProxyPasswordSecret]; !ok || s.Form != secret.FormBcrypt {
 		return errors.New("proxy needs a secret '%s' of form %s, the password of the login in front of the routes", ProxyPasswordSecret, secret.FormBcrypt)
 	}
 
 	return r.validateProxyTLS()
+}
+
+// validateProxyType checks that the recipe runs its kind of proxy the way
+// bale drives that kind.
+func (r *Recipe) validateProxyType() error {
+	switch r.Proxy.Type {
+	case ProxyNginx:
+		if !r.Packaged() || r.Service == nil {
+			return errors.New("proxy needs source.package and the unit its package ships, which bale reloads")
+		}
+	case ProxyCaddy:
+		// bale writes Caddy's config and has Caddy read it again, and a
+		// Caddy that cannot load its config has to fail its start.
+		if r.User == nil || r.Service == nil || r.Service.Reload == "" || !r.Service.Notify {
+			return errors.New("proxy of type %s needs a [user] and a service with reload and notify, which bale has it read its config with", ProxyCaddy)
+		}
+	default:
+		return errors.New("invalid proxy type '%s': must be %s or %s", r.Proxy.Type, ProxyNginx, ProxyCaddy)
+	}
+
+	return nil
 }
 
 // validateProxyTLS checks the inputs of a proxy that can serve https. The
@@ -1323,7 +1498,7 @@ func (r *Recipe) validateHealthPort() error {
 	name, ok := inputOf(port)
 	if !ok {
 		lowest := lowestPort
-		if r.Machine() {
+		if r.Packaged() {
 			lowest = lowestPackagePort
 		}
 

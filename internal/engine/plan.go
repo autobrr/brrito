@@ -351,10 +351,11 @@ func (e *Engine) cutOff(key state.Key) (bool, error) {
 }
 
 // desired builds the resources the instance needs, in the order they have to
-// exist: its secrets, the apt packages the app needs, the program, then
-// where it keeps its data, then its config, the unit that starts it, its
-// route, and last its hooks, which run once the app answers. An app that
-// comes as a package has that package for a program, and the package's unit.
+// exist: its secrets, the apt packages the app needs, the user it runs as
+// when bale makes one, the program, then where it keeps its data, then its
+// config, the unit that starts it, its route, and last its hooks, which run
+// once the app answers. An app that comes as a package has that package for
+// a program, and the package's unit.
 //
 // The route follows the unit, so a remove takes it first: the proxy stops
 // sending requests before the app stops answering them.
@@ -378,8 +379,9 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 	}
 
 	desired = append(desired, packages...)
+	desired = append(desired, e.user(i)...)
 
-	if !i.recipe.Machine() {
+	if !i.recipe.Packaged() {
 		desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
 	}
 
@@ -440,6 +442,34 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 	}
 
 	return append(desired, hooks...), nil
+}
+
+// userHomePerm keeps the home of an app's own user to that user and its
+// group. A proxy keeps the keys of its certificates there.
+const userHomePerm resource.Perm = 0o750
+
+// user builds the user an app with no owner runs as, and its home, for a
+// recipe that has bale make one. The user comes first, and goes last: on a
+// purge the home goes while its owner still has a name.
+//
+// The home is the user's, whose numbers no plan of a first install knows,
+// so it finds its owner as it is made. It holds what the app got from
+// others and cannot ask for twice, such as a certificate, so it outlives
+// an apply that failed after the app started, and a remove. A purge takes
+// it.
+func (e *Engine) user(i *instance) []managed {
+	u := i.recipe.User
+	if u == nil {
+		return nil
+	}
+
+	home := resource.NewLastingDir(e.host, u.Home, userHomePerm, resource.Owner{}).OwnedLater(func() (resource.Owner, error) {
+		found, err := e.host.LookupUser(u.Name)
+
+		return resource.Owner{UID: found.UID, GID: found.GID}, err //nolint:wrapcheck // The directory says whose owner it could not find.
+	})
+
+	return []managed{resource.NewUser(e.host, e.host, u.Name, u.Home), home}
 }
 
 // service builds the unit the instance runs as: the one its package ships,
@@ -685,6 +715,8 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 		r, err = resource.LoadTimer(e.host, e.host, recorded.ID, recorded.Attrs)
 	case resource.KindData:
 		r, err = resource.LoadData(e.host, recorded.ID, recorded.Attrs)
+	case resource.KindUser:
+		r, err = resource.LoadUser(e.host, e.host, recorded.ID, recorded.Attrs)
 	default:
 		return nil, errors.New("state holds a resource of kind '%s', which this bale does not know", recorded.Kind)
 	}

@@ -390,8 +390,9 @@ func TestParse_Proxy_Errors(t *testing.T) {
 		wantErr string
 	}{
 		{name: "the_table_without_provides", from: "provides    = [\"proxy\"]\n", to: "", wantErr: "proxy needs provides to name 'proxy'"},
-		{name: "another_type", from: `type = "nginx"`, to: `type = "caddy"`, wantErr: "invalid proxy type 'caddy': must be nginx"},
-		{name: "no_type", from: `type = "nginx"`, to: "", wantErr: "invalid proxy type '': must be nginx"},
+		{name: "another_type", from: `type = "nginx"`, to: `type = "traefik"`, wantErr: "invalid proxy type 'traefik': must be nginx or caddy"},
+		{name: "the_type_of_a_download", from: `type = "nginx"`, to: `type = "caddy"`, wantErr: "proxy of type caddy needs a [user] and a service with reload and notify"},
+		{name: "no_type", from: `type = "nginx"`, to: "", wantErr: "invalid proxy type '': must be nginx or caddy"},
 		{name: "no_unit", from: "[service]\nunit = \"nginx.service\"\n", to: "", wantErr: "proxy needs source.package and the unit its package ships, which bale reloads"},
 		{name: "no_user", from: "[inputs.user]\ntype    = \"string\"\ndefault = \"bale\"\n", to: "", wantErr: "proxy needs a string input 'user', the user of the login in front of the routes"},
 		{name: "a_user_that_is_a_port", from: "type    = \"string\"\ndefault = \"bale\"", to: `type = "port"`, wantErr: "proxy needs a string input 'user'"},

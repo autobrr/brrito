@@ -68,12 +68,7 @@ tr -d '\r' <&3
 func assertRuns(t *testing.T, instance *incus.Instance) {
 	t.Helper()
 
-	got := status(t, instance, "nginx")
-
-	assert.Equal(t, nginxUnit, got.Unit)
-	assert.Equal(t, "active", got.Active)
-	assert.True(t, got.Enabled, "nginx starts at boot")
-	assert.Nil(t, got.Health)
+	behindNginx.assertRuns(t, instance)
 }
 
 // TestNginx installs nginx from the distro's package, once for the machine

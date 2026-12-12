@@ -34,7 +34,11 @@ type Fake struct {
 	root  *node
 	locks map[*node]struct{}
 	users map[string]User
-	units map[string]*fakeUnit
+	// members lists who else is in the group of a user's name, and groups
+	// holds the id of each such group that outlived its user.
+	members map[string][]string
+	groups  map[string]int
+	units   map[string]*fakeUnit
 	// shipped holds the units that packages ship, by the unit's name.
 	shipped map[string]shippedUnit
 	// runs counts the runs of every unit, and names each new one.
@@ -93,7 +97,10 @@ func NewFake() *Fake {
 		locks: make(map[*node]struct{}),
 		users: make(map[string]User),
 		units: make(map[string]*fakeUnit),
-		ports: make(map[int]struct{}),
+
+		members: make(map[string][]string),
+		groups:  make(map[string]int),
+		ports:   make(map[int]struct{}),
 		// An address set aside for documentation, RFC 5737.
 		address: "192.0.2.10",
 

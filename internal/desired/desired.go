@@ -377,7 +377,8 @@ func (o *ordering) left() []string {
 // CheckEntry holds an entry to what its recipe says of the fields it can
 // have, which takes nothing of the machine to tell. An app that runs as a
 // user names an owner. An app that is installed once for the machine names
-// none, goes by its recipe's name, and gets the version its package has.
+// none and goes by its recipe's name, and one that comes as a package gets
+// the version its package has.
 func CheckEntry(r *recipe.Recipe, entry Instance) error {
 	if !r.Machine() {
 		if entry.Owner == "" {
@@ -392,7 +393,7 @@ func CheckEntry(r *recipe.Recipe, entry Instance) error {
 		return errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
 	case entry.Name != "" && entry.Name != r.Name:
 		return errors.Invalid("recipe %s is installed once for the machine, as %s, and takes no other name", r.Name, r.Name)
-	case entry.Version != "" || entry.URL != "" || entry.SHA256 != "":
+	case r.Packaged() && (entry.Version != "" || entry.URL != "" || entry.SHA256 != ""):
 		return errors.Invalid("recipe %s installs the package %s in the version this machine's release ships, and takes no version, url or sha256", r.Name, r.Source.Package.Name)
 	}
 

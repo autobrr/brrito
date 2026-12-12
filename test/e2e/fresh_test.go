@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json/v2"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -14,11 +15,12 @@ import (
 )
 
 // freshConfig is all a new machine is given of what it is to become: the
-// six apps and the nginx in front of them, with a name to serve them under.
+// six apps and the proxy in front of them, with a name to serve them under.
 //
-// nginx comes last, as in the example of bale apply's own help. bale has to
-// put it ahead of the apps it serves, or none of them gets its route.
-const freshConfig = `schema = 1
+// The proxy comes last, as in the example of bale apply's own help. bale has
+// to put it ahead of the apps it serves, or none of them gets its route.
+func freshConfig(proxy string) string {
+	return `schema = 1
 
 [[instance]]
 recipe = "qbittorrent"
@@ -46,9 +48,10 @@ recipe = "autobrr"
 owner  = "` + owner + `"
 
 [[instance]]
-recipe = "nginx"
+recipe = "` + proxy + `"
 set    = { domain = "` + tlsDomain + `", acme_server = "https://localhost:14000/dir" }
 `
+}
 
 // unattended runs bale as a provisioning tool does, and returns what it
 // printed. bale gets a session of its own, which has no terminal to ask
@@ -89,19 +92,35 @@ func mainPIDs(t *testing.T, instance *incus.Instance, units ...string) string {
 // Before the apply the machine gets its owner, and what stands in for the
 // world around it: the certificate authority, and a name that leads to it.
 func TestFreshMachine(t *testing.T) {
+	freshMachine(t, behindNginx)
+}
+
+// TestFreshMachineCaddy is TestFreshMachine with Caddy as the proxy, which
+// gets the certificate for the domain itself, once it runs.
+func TestFreshMachineCaddy(t *testing.T) {
+	freshMachine(t, behindCaddy)
+}
+
+func freshMachine(t *testing.T, p proxied) {
+	t.Helper()
+
 	instance := launch(t)
 	online(t, instance)
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
 	sh(t, instance, tlsSetup)
-	sh(t, instance, "cat >/root/bale.toml <<'EOF'\n"+freshConfig+"EOF")
+	sh(t, instance, "cat >/root/bale.toml <<'EOF'\n"+freshConfig(p.name)+"EOF")
+
+	// An app that comes as a release is named with its version.
+	installed := regexp.MustCompile(`(?m)^` + p.name + `( \S+)? is installed$`)
+	upToDate := `(?m)^` + p.name + `( \S+)? is up to date$`
 
 	apps := []string{"qbittorrent", "sonarr", "radarr", "prowlarr", "qui", "autobrr"}
 
 	// The unit of each instance, and what bale doctor says of one that is
 	// as its recipe has it.
-	units := append(make([]string, 0, len(apps)+1), nginxUnit)
-	sound := append(make([]string, 0, len(apps)+1), "nginx: ok")
+	units := append(make([]string, 0, len(apps)+1), p.unit)
+	sound := append(make([]string, 0, len(apps)+1), p.name+": ok")
 
 	for _, name := range apps {
 		units = append(units, "bale-"+name+".service")
@@ -113,25 +132,26 @@ func TestFreshMachine(t *testing.T) {
 	step(t, "apply", func(t *testing.T) {
 		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
 
-		// nginx goes first, so each app gets its route with its install,
-		// and nothing is left for a second apply.
-		require.Contains(t, out, "nginx is installed\n")
+		// The proxy goes first, so each app gets its route with its
+		// install, and nothing is left for a second apply.
+		first := installed.FindStringIndex(out)
+		require.NotNil(t, first, out)
 		assert.NotContains(t, out, "bale apply routes")
 
 		for _, name := range apps {
 			assert.Regexp(t, `(?m)^`+owner+`/`+name+` \S.* is installed$`, out)
 			assert.Contains(t, out, name+" is served at /"+name+"/\n")
-			assert.Less(t, strings.Index(out, "nginx is installed\n"), strings.Index(out, owner+"/"+name+" "), "nginx is installed before %s", name)
+			assert.Less(t, first[0], strings.Index(out, owner+"/"+name+" "), "%s is installed before %s", p.name, name)
 		}
 
 		var list []instanceStatus
 		require.NoError(t, json.Unmarshal([]byte(bale(t, instance, "list", "--output=json")), &list))
 		assert.Len(t, list, len(apps)+1)
 
-		assertRuns(t, instance)
-		assert.Equal(t, tlsDomain, status(t, instance, "nginx").Inputs["domain"])
+		p.assertRuns(t, instance)
+		assert.Equal(t, tlsDomain, status(t, instance, p.name).Inputs["domain"])
 
-		password = proxyPassword(t, instance)
+		password = p.password(t, instance)
 	})
 
 	step(t, "behind_login", func(t *testing.T) {
@@ -178,7 +198,7 @@ func TestFreshMachine(t *testing.T) {
 
 		out := unattended(t, instance, "apply", "--config", "/root/bale.toml")
 
-		assert.Regexp(t, `(?m)^nginx is up to date$`, out)
+		assert.Regexp(t, upToDate, out)
 
 		for _, name := range apps {
 			assert.Regexp(t, `(?m)^`+owner+`/`+name+` \S.* is up to date$`, out)
@@ -192,7 +212,7 @@ func TestFreshMachine(t *testing.T) {
 			assert.Regexp(t, `^(wait up to \S+ for http://127\.0\.0\.1:\d+/\S*|\S.* is up to date|bale secret [a-z]+ prints its [a-z_ ]+|[a-z]+ is served at /[a-z]+/)\n$`, line)
 		}
 
-		// No app and no nginx was started over.
+		// No app was started over, and neither was the proxy.
 		assert.Equal(t, before, mainPIDs(t, instance, units...))
 
 		code, _ := httpsGet(t, instance, "/autobrr"+routePages["autobrr"], "bale", password)

@@ -89,7 +89,7 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 // the instance is and not by what this apply has left to fetch, so the
 // package stays the instance's from one apply to the next.
 func (i *instance) fetches() bool {
-	if !i.recipe.Machine() && !filepath.IsAbs(i.artifact.URL) {
+	if !i.recipe.Packaged() && !filepath.IsAbs(i.artifact.URL) {
 		return true
 	}
 

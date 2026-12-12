@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -36,9 +37,57 @@ var routePages = map[string]string{
 	"autobrr":     "/api/healthz/liveness",
 }
 
-// routeSettled asks nginx for path with no login until it answers want. A
-// reload returns before nginx has read its config, so the first request
-// after a change to a route can still get what nginx had.
+// proxied is a proxy the apps go behind, and what the tests that run
+// against each of them have to know of one.
+type proxied struct {
+	// name is the recipe, and the instance.
+	name string
+	unit string
+	// routes is the directory with a file a route, which end in ext.
+	routes, ext string
+	// marks is what grep counts in the route of an app, and open how many
+	// it finds once the login is off and no path is set apart from the
+	// rest.
+	marks, open string
+}
+
+var (
+	behindNginx = proxied{name: "nginx", unit: nginxUnit, routes: "/etc/nginx/bale/routes", ext: ".conf", marks: "^location", open: "1"}
+	behindCaddy = proxied{name: "caddy", unit: caddyUnit, routes: caddyRoutes, ext: ".caddy", marks: "@skip", open: "0"}
+)
+
+// route returns the file with the route of an app.
+func (p proxied) route(app string) string {
+	return p.routes + "/" + app + p.ext
+}
+
+// password returns the password of the login the proxy puts in front of
+// the apps.
+func (p proxied) password(t *testing.T, instance *incus.Instance) string {
+	t.Helper()
+
+	out := bale(t, instance, "secret", p.name, "password")
+	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
+
+	return strings.TrimSpace(out)
+}
+
+// assertRuns checks that the proxy runs under its unit and starts at boot.
+// Neither recipe has a health check, so status reports none.
+func (p proxied) assertRuns(t *testing.T, instance *incus.Instance) {
+	t.Helper()
+
+	got := status(t, instance, p.name)
+
+	assert.Equal(t, p.unit, got.Unit)
+	assert.Equal(t, "active", got.Active)
+	assert.True(t, got.Enabled, "%s starts at boot", p.name)
+	assert.Nil(t, got.Health)
+}
+
+// routeSettled asks the proxy for path with no login until it answers want.
+// A reload returns before the proxy has read its config, so the first
+// request after a change to a route can still get what the proxy had.
 func routeSettled(t *testing.T, instance *incus.Instance, ask routeAsk, path string, want int) {
 	t.Helper()
 
@@ -52,11 +101,11 @@ func routeSettled(t *testing.T, instance *incus.Instance, ask routeAsk, path str
 		time.Sleep(250 * time.Millisecond)
 	}
 
-	assert.Equal(t, want, code, "nginx on %s", path)
+	assert.Equal(t, want, code, "the proxy on %s", path)
 }
 
 // assertBehindLogin checks that each app is up and answers under its route,
-// to the login of nginx alone.
+// to the login of the proxy alone.
 func assertBehindLogin(t *testing.T, instance *incus.Instance, ask routeAsk, password string, names ...string) {
 	t.Helper()
 
@@ -97,7 +146,7 @@ func assertBaseURLs(t *testing.T, instance *incus.Instance, ask routeAsk, passwo
 	assert.Contains(t, page, `href="/qui/`)
 
 	// qBittorrent is told nothing: it writes its links relative to the
-	// page, and nginx takes the base URL off what it asks for.
+	// page, and the proxy takes the base URL off what it asks for.
 	assert.Contains(t, bale(t, instance, "status", "qbittorrent"), "healthy at http://127.0.0.1:8080/\n")
 
 	_, page = ask(t, instance, "/qbittorrent/", "bale", password)
@@ -108,7 +157,7 @@ func assertBaseURLs(t *testing.T, instance *incus.Instance, ask routeAsk, passwo
 }
 
 // assertAPIKeys checks that the API of Sonarr, Radarr and Prowlarr takes
-// its key with no login of nginx, and that nothing else of them does.
+// its key with no login of the proxy, and that nothing else of them does.
 func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, password string) {
 	t.Helper()
 
@@ -118,18 +167,18 @@ func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, passwor
 
 		// The key alone opens the API, and the app still asks for it.
 		code, body := ask(t, instance, statusPath+"?apikey="+key, "", "")
-		assert.Equal(t, 200, code, "%s takes its key with no login of nginx", app.name)
+		assert.Equal(t, 200, code, "%s takes its key with no login of the proxy", app.name)
 		assert.Regexp(t, `"urlBase":\s*"/`+app.name+`"`, body)
 
 		code, _ = ask(t, instance, statusPath, "", "")
 		assert.Equal(t, 401, code, "%s asks for its key", app.name)
 
-		// A browser sends the login of nginx along, which the app
+		// A browser sends the login of the proxy along, which the app
 		// is not thrown by.
 		code, _ = ask(t, instance, statusPath+"?apikey="+key, "bale", password)
 		assert.Equal(t, 200, code)
 
-		// The rest of the app stays behind the login of nginx, key
+		// The rest of the app stays behind the login of the proxy, key
 		// or not.
 		code, _ = ask(t, instance, "/"+app.name+"/login?apikey="+key, "", "")
 		assert.Equal(t, 401, code)
@@ -162,14 +211,25 @@ func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, passwor
 // it, and the API of Sonarr, Radarr and Prowlarr takes its key with no
 // login of nginx. nginx then goes, and each app is back on its own port.
 func TestRouteApps(t *testing.T) {
+	routeApps(t, behindNginx)
+}
+
+// TestRouteAppsCaddy is TestRouteApps with Caddy as the proxy.
+func TestRouteAppsCaddy(t *testing.T) {
+	routeApps(t, behindCaddy)
+}
+
+func routeApps(t *testing.T, p proxied) {
+	t.Helper()
+
 	instance := launch(t)
 	online(t, instance)
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
 
-	bale(t, instance, "install", "nginx")
+	bale(t, instance, "install", p.name)
 
-	password := proxyPassword(t, instance)
+	password := p.password(t, instance)
 
 	step(t, "install", func(t *testing.T) {
 		for _, name := range []string{"sonarr", "radarr", "prowlarr", "qui"} {
@@ -203,16 +263,17 @@ func TestRouteApps(t *testing.T) {
 		bale(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=false")
 
 		routeSettled(t, instance, routeGet, "/sonarr/login", 200)
-		assert.Equal(t, "1", sh(t, instance, "grep --count '^location' /etc/nginx/bale/routes/sonarr.conf"))
+		assert.Equal(t, p.open, sh(t, instance, "grep --count '"+p.marks+"' "+p.route("sonarr")+"; true"))
 
 		bale(t, instance, "install", "sonarr", "--owner", owner, "--set", "basic_auth=true")
 
 		routeSettled(t, instance, routeGet, "/sonarr/login", 401)
+		assert.NotEqual(t, p.open, sh(t, instance, "grep --count '"+p.marks+"' "+p.route("sonarr")+"; true"))
 	})
 
 	step(t, "proxy_removed", func(t *testing.T) {
-		out := bale(t, instance, "remove", "nginx", "--purge")
-		require.Contains(t, out, "nginx is removed\n")
+		out := bale(t, instance, "remove", p.name, "--purge")
+		require.Contains(t, out, p.name+" is removed\n")
 
 		// Each app is at the root of its own port again.
 		for _, app := range routeArrs {

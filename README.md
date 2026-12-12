@@ -5,7 +5,7 @@ A seedbox app installer for Debian and Ubuntu. bale installs, upgrades, repairs 
 bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, written in Go.
 
 > [!WARNING]
-> bale is in early development. It installs seven apps, autobrr, qBittorrent, Sonarr, Radarr, Prowlarr, qui and nginx, and its commands and file layout will still change.
+> bale is in early development. It installs eight apps, autobrr, qBittorrent, Sonarr, Radarr, Prowlarr, qui, nginx and Caddy, and its commands and file layout will still change.
 
 ## Goals
 
@@ -36,7 +36,7 @@ sudo bale apply                          # make the machine match bale.toml
 sudo bale renew                          # renew the certificates that are due
 ```
 
-`bale init` is the quickest way to set a machine up. It asks which user the apps run as, which apps to have, whether to put them behind nginx, with the user of its login, a domain and an email for the certificate, and which libtorrent line qBittorrent is built against. Then it shows the `bale.toml` the answers make and what an apply of it would change, asks, writes the file and applies it as `bale apply` does. It ends with the address of each app and the commands that print the secrets.
+`bale init` is the quickest way to set a machine up. It asks which user the apps run as, which apps to have, which proxy to put them behind, nginx, Caddy or none, with the user of its login, a domain and an email for the certificate, and which libtorrent line qBittorrent is built against. Then it shows the `bale.toml` the answers make and what an apply of it would change, asks, writes the file and applies it as `bale apply` does. It ends with the address of each app and the commands that print the secrets.
 
 ```sh
 sudo bale init
@@ -44,9 +44,9 @@ sudo bale init --dry-run                 # ask, show the file and the plan, and 
 sudo bale init --yes                     # apply without the last question
 ```
 
-Run it again to change the machine: the questions come filled in with what is there, and an app you uncheck is removed, with its config and data left in place. When there is anything to remove, the last question names it, and enter alone answers no.
+Run it again to change the machine: the questions come filled in with what is there, and an app you uncheck is removed, with its config and data left in place. Picking the other proxy removes the one that is there and installs the one you picked, with the login's user, the domain and the email carried over. When there is anything to remove, the last question names it, and enter alone answers no.
 
-`bale init` changes the owner's apps that go by their recipe's name, and nginx. Every other entry of `bale.toml` stays as it is: another owner's app, a second instance under a name of its own, a build from `--url`. What it does not ask for keeps the value the file has, or the recipe's default, so versions, ports and the other inputs are still `bale install`'s or the file's to set. It does not move apps to another owner.
+`bale init` changes the owner's apps that go by their recipe's name, and the proxy. Every other entry of `bale.toml` stays as it is: another owner's app, a second instance under a name of its own, a build from `--url`. What it does not ask for keeps the value the file has, or the recipe's default, so versions, ports and the other inputs are still `bale install`'s or the file's to set. It does not move apps to another owner.
 
 It needs a terminal, and exits 2 without one: to set a machine up unattended, write `bale.toml` and run `bale apply --config`. `BALE_ACCESSIBLE=1 bale init` asks the same questions as plain lines, one answer a line, which a screen reader can follow.
 
@@ -129,7 +129,7 @@ A timer, `bale-renew.timer`, runs `bale renew` twice a day, which gets the next 
 The certificate and its key are in `/var/lib/bale/certificates/<domain>/`, the key readable by root alone, and bale's account with the authority is in `/var/lib/bale/acme/`. They stay through a remove of nginx and through an install that fails after the authority gave them, since an authority gives a name only so many certificates a week, and the next install with that domain serves with the certificate that is there. `--purge` removes them.
 
 > [!WARNING]
-> Until nginx has a domain, reach port 80 through an SSH tunnel or a VPN, or put your own TLS in front.
+> Until the proxy has a domain, reach port 80 through an SSH tunnel or a VPN, or put your own TLS in front.
 
 bale writes its part of nginx's config to `/etc/nginx/conf.d/bale.conf`, `/etc/nginx/bale/` and, with a domain, `/etc/nginx/conf.d/bale-tls.conf`, and turns off the package's default site, since its own server takes the requests on port 80 that no other site names. A site of your own in `sites-enabled` or `conf.d` is served next to it. Every change is tested with `nginx -t` before nginx reloads, and a change nginx refuses is taken back, so a mistake in a file of yours stops bale and never nginx. A remove is the exception: it goes through with a config nginx refuses, and nginx reads the result once the config loads again.
 
@@ -137,11 +137,32 @@ An nginx that an earlier bale installed gets all of this at the next `sudo bale 
 
 A remove of nginx takes bale's server and login away, turns the default site back on, stops nginx and keeps it off at boot. It leaves the package to `apt autoremove` unless it was installed before bale, and leaves the rest of `/etc/nginx` alone, with `--purge` too. Before any of that it takes the routes away and tells each app that it is back on its own port, which restarts the app. An app that does not come up again keeps its route and stops the remove, so repair or remove that app first. Dropping nginx from `bale.toml` and running `sudo bale apply` does the same.
 
+Caddy is the other proxy bale installs. It serves the same routes behind the same kind of login as nginx and takes the same `--set` values, and it gets and renews its certificate itself.
+
+```sh
+sudo bale install caddy --set domain=box.example.com --set email=me@example.com
+sudo bale secret caddy
+```
+
+A machine has one proxy, since the two take the same ports. bale refuses to install the second and names the one that is there. To switch, name the other proxy in `bale.toml` and run `sudo bale apply`, or pick it in `bale init`. bale then removes the proxy that leaves, installs the other, and gives each app its route there. By hand it is `sudo bale remove nginx`, `sudo bale install caddy` and `sudo bale apply`. The new proxy makes a password of its own. What the old one had stays as after any remove, so a switch back to nginx finds its password and its certificate.
+
+bale plans the new proxy before it removes the old one. A plan the engine refuses, such as a domain in upper case, stops the apply with nothing changed, and `bale apply --dry-run` shows the same error. A proxy that fails later, while it installs, leaves the machine with no proxy until the next `sudo bale apply`. That happens when its unit does not start, for one. bale does not put the old proxy back, since the two take the same ports.
+
+bale downloads Caddy from its project's releases, as it downloads the apps, so `--version` and `sudo bale upgrade` work on it. Caddy has no owner. It runs under `bale-caddy.service` as a system user, `caddy`, that bale makes for it. That user has no shell and no password. The unit gives it one privilege, to listen on ports below 1024, and keeps it and what it starts from getting another. A `caddy` user that is already there is used as it is when its home is `/var/lib/caddy`, and bale refuses one with another home.
+
+A `caddy` group can outlive its user: `--purge` removes the user, and the group stays when someone else was put into it. bale then refuses to install Caddy, since the members of that group could read the hash of the login. `getent group caddy` shows who is in it, and `sudo groupdel caddy` removes it.
+
+With a domain, Caddy asks the authority for the certificate once it runs, so the install is done before https answers, a few seconds later. The authority asks the machine under that name on port 80 or 443. With a name that does not lead to the machine the install still goes through. Caddy keeps asking, `sudo bale logs caddy` shows what the authority said, and https works from when the name does. bale keeps no certificate for a Caddy machine, sets up no timer, and `sudo bale renew` has nothing to do there. `email`, `acme_server` and `https_redirect` mean what they mean for nginx.
+
+Caddy keeps its certificates, their keys and its account with the authority in `/var/lib/caddy`. A remove keeps that directory and the `caddy` user, so the next install serves with the certificate that is there. `--purge` removes the directory, and the user if bale made it.
+
+bale writes `/etc/caddy/Caddyfile` and the files under `/etc/caddy/bale/`, and writes the Caddyfile whole, so a change you make to it is lost at the next apply. Every change is checked with `caddy validate` before Caddy reloads, and a change Caddy refuses is taken back. Caddy's admin API listens on no port. It is a socket, `/run/bale-caddy/admin.sock`, that only root and the `caddy` user can open.
+
 An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command but `bale init` runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ### bale.toml
 
-`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. The version is the limit `bale upgrade` keeps to, and an upgrade leaves the file as it is. A file from a bale that had no upgrade names the full version of every app, which holds each of them there until `bale install <app> --version latest` lifts it. An app with no owner, as nginx, has none in the file. It holds no secret. `bale init`, `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
+`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. The version is the limit `bale upgrade` keeps to, and an upgrade leaves the file as it is. A file from a bale that had no upgrade names the full version of every app, which holds each of them there until `bale install <app> --version latest` lifts it. An app with no owner, as nginx or Caddy, has none in the file. It holds no secret. `bale init`, `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
 
 ```toml
 schema = 1

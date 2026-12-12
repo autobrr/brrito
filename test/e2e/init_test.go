@@ -18,10 +18,13 @@ import (
 
 // What a person types at bale init, a line an answer. The apps are listed
 // by name: 1 autobrr, 2 prowlarr, 3 qbittorrent, 4 qui, 5 radarr, 6 sonarr.
+// The proxies follow as a list to pick one of: 1 nginx, 2 caddy, 3 none.
 const (
 	initEnter = ""
 	// initDone ends the list of apps.
 	initDone = "0"
+	// initCaddy picks Caddy as the proxy.
+	initCaddy = "2"
 )
 
 // initRun runs bale init on a terminal of its own, as a person at a shell
@@ -90,7 +93,8 @@ func assertSettled(t *testing.T, instance *incus.Instance, want string, names ..
 
 // TestInit sets a machine up through the questions of bale init, as a
 // person at a terminal does: qui behind nginx with no domain. A second run
-// finds both checked and filled in, adds autobrr and takes qui away.
+// finds both checked and filled in, adds autobrr and takes qui away. A
+// third picks Caddy, which takes the place of nginx.
 func TestInit(t *testing.T) {
 	instance := launch(t)
 	online(t, instance)
@@ -115,14 +119,15 @@ func TestInit(t *testing.T) {
 		out := initRun(t, instance,
 			owner,         // the owner: nobody ran sudo, so there is none to offer
 			"4", initDone, // qui
-			initEnter, // behind nginx, the default for an app with a route
+			initEnter, // behind nginx, the first proxy, and the default for an app with a route
 			initEnter, // the login's user, bale
 			initEnter, // no domain, so no email is asked for
 			initEnter, // apply
 		)
 
 		assert.Contains(t, out, "Which user should the apps run as? ")
-		assert.Contains(t, out, "Put the apps behind nginx? [Y/n] ")
+		assert.Contains(t, out, "Which proxy should the apps go behind? [nginx] ")
+		assert.Contains(t, out, "1. nginx  Web server and reverse proxy\n2. caddy  Web server and reverse proxy that gets its own certificates\n3. none   No proxy: each app answers on its own port\n")
 		assert.Contains(t, out, "nginx: user [bale] ")
 		assert.Contains(t, out, "nginx: domain [none] ")
 		assert.NotContains(t, out, "nginx: email")
@@ -211,12 +216,61 @@ recipe = 'autobrr'
 owner = '`+owner+`'`, "autobrr", "nginx")
 	})
 
+	step(t, "another_proxy", func(t *testing.T) {
+		out := initRun(t, instance,
+			initEnter, // the owner
+			initDone,  // autobrr stays
+			initCaddy, // in place of nginx
+			initEnter, // the login's user, which nginx had too
+			initEnter, // no domain
+			"y",       // apply, and remove nginx
+		)
+
+		// The question says what picking another proxy does.
+		assert.Contains(t, out, "Another one takes the place of nginx, which is removed.\n")
+		assert.Contains(t, out, "Which proxy should the apps go behind? [nginx] ")
+		assert.Contains(t, out, "caddy: user [bale] ")
+		assert.Contains(t, out, "Apply, and remove nginx? [y/N] ")
+
+		// nginx goes before Caddy comes: the two take the same port.
+		removed := strings.Index(out, "nginx is removed\n")
+		installed := regexp.MustCompile(`(?m)^caddy \S+ is installed$`).FindStringIndex(out)
+
+		require.GreaterOrEqual(t, removed, 0, out)
+		require.NotNil(t, installed, out)
+		assert.Less(t, removed, installed[0])
+
+		assert.Regexp(t, `(?m)^autobrr is at http://\S+/autobrr/$`, out)
+		assert.Contains(t, out, "caddy asks for a login ahead of each app, as the user bale\n")
+		assert.Contains(t, out, "bale secret caddy prints its password\n")
+
+		// The login is Caddy's own.
+		assert.NotEqual(t, password, behindCaddy.password(t, instance))
+		assertBehindLogin(t, instance, routeGet, behindCaddy.password(t, instance), "autobrr")
+		behindCaddy.assertRuns(t, instance)
+	})
+
+	step(t, "third_file", func(t *testing.T) {
+		assertSettled(t, instance, `# The instances bale keeps on this machine, which bale apply makes it match.
+# bale init, bale install and bale remove write it again when they change it, and drop comments.
+
+schema = 1
+
+[[instance]]
+recipe = 'autobrr'
+owner = '`+owner+`'
+
+[[instance]]
+recipe = 'caddy'`, "autobrr", "caddy")
+	})
+
 	step(t, "no_to_a_remove", func(t *testing.T) {
 		// Enter alone at a question that names a remove says no.
 		out := initRun(t, instance, initEnter, "1", initDone, initEnter, initEnter, initEnter, initEnter)
 
+		assert.Contains(t, out, "Which proxy should the apps go behind? [caddy] ")
 		assert.Contains(t, out, "Apply, and remove "+owner+"/autobrr? [y/N] ")
 		assert.Contains(t, out, "Nothing was changed.\n")
-		assert.Equal(t, []string{"autobrr", "nginx"}, initListed(t, instance))
+		assert.Equal(t, []string{"autobrr", "caddy"}, initListed(t, instance))
 	})
 }

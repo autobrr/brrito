@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/autobrr/bale/internal/proxy"
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/secret"
 	"github.com/autobrr/bale/recipes"
@@ -33,7 +34,7 @@ func TestNewCatalog_Shipped(t *testing.T) {
 	// An install that sets nothing has to work on both arches.
 	for _, r := range list {
 		// apt picks the build of an app that comes as a package.
-		if r.Machine() {
+		if r.Packaged() {
 			continue
 		}
 
@@ -566,6 +567,72 @@ func TestCatalog_Nginx(t *testing.T) {
 		ask := name == recipe.ProxyUserInput || name == recipe.ProxyDomainInput || name == recipe.ProxyEmailInput
 		assert.Equal(t, ask, input.Ask, name)
 	}
+}
+
+func TestCatalog_Caddy(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("caddy")
+	require.NoError(t, err)
+
+	// Caddy is its project's release, once for the machine, pinned for
+	// both arches as any download is.
+	assert.True(t, r.Machine())
+	assert.False(t, r.Packaged())
+	assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default)
+	assert.Equal(t, []string{"caddy"}, r.Source.Prebuilt.Bins)
+
+	newest, ok := r.Lock.Newest("amd64", nil)
+	require.True(t, ok)
+
+	for _, arch := range []string{"amd64", "arm64"} {
+		artifact, ok := newest.Artifact(arch, nil)
+		require.True(t, ok, arch)
+		assert.Equal(t, "https://github.com/caddyserver/caddy/releases/download/v"+newest.Version+"/caddy_"+newest.Version+"_linux_"+arch+".tar.gz", artifact.URL)
+	}
+
+	// It checks the authority's certificate against the machine's own.
+	assert.Equal(t, []string{"ca-certificates"}, r.Apt.Packages)
+
+	// The recipe and bale's part of Caddy's config have to agree on who
+	// Caddy runs as and which file it reads: bale writes the Caddyfile,
+	// gives the login to the group of that user, and checks the file with
+	// the caddy the unit runs. The instance is named after the recipe, and
+	// the socket Caddy takes a reload on is in the runtime directory of
+	// that instance's unit.
+	assert.Equal(t, "caddy", r.Name)
+	assert.Equal(t, &recipe.User{Name: proxy.CaddyUser, Home: "/var/lib/caddy"}, r.User)
+	assert.Equal(t, "{{bin}}/caddy run --environ --config "+proxy.CaddyServerPath, r.Service.Exec)
+	assert.Equal(t, "{{bin}}/caddy reload --config "+proxy.CaddyServerPath+" --force", r.Service.Reload)
+	assert.Equal(t, proxy.CaddyAdminSocket, "/run/bale-"+r.Name+"/admin.sock")
+	assert.Equal(t, "{{bin}}/caddy validate --config "+proxy.CaddyServerPath, proxy.Caddy{}.Check("{{bin}}").String())
+
+	// A Caddy that cannot load its config fails its start, and it listens
+	// on 80 and 443 without being root.
+	assert.True(t, r.Service.Notify)
+	assert.Equal(t, []string{recipe.CapNetBindService}, r.Service.Capabilities)
+	assert.Empty(t, r.Service.Unit)
+	assert.Nil(t, r.Health)
+
+	// It is the proxy of the machine, with the login and the inputs nginx
+	// has, so a machine moves from one to the other with its settings.
+	assert.Equal(t, []string{recipe.CapabilityProxy}, r.Provides)
+	assert.Equal(t, &recipe.Proxy{Type: recipe.ProxyCaddy}, r.Proxy)
+	assert.Equal(t, secret.FormBcrypt, r.Secrets[recipe.ProxyPasswordSecret].Form)
+
+	nginx, err := c.FindByName("nginx")
+	require.NoError(t, err)
+
+	for name, input := range nginx.Inputs {
+		own, ok := r.Inputs[name]
+		require.True(t, ok, name)
+		assert.Equal(t, input.Type, own.Type, name)
+		assert.Equal(t, input.Default, own.Default, name)
+		assert.Equal(t, input.Ask, own.Ask, name)
+	}
+
+	assert.Len(t, r.Inputs, len(nginx.Inputs))
 }
 
 // bale init asks for no input of an app, and for the one variant that has a
