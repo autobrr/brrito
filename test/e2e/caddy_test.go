@@ -118,12 +118,18 @@ func TestCaddy(t *testing.T) {
 		assert.Equal(t, "0000000000000400 0000000000000400 0000000000000400", sh(t, instance,
 			"awk '/^(CapEff|CapBnd|CapAmb):/ { printf \"%s%s\", sep, $2; sep = \" \" }' /proc/"+caddyPID(t, instance)+"/status"))
 
-		// systemd takes NoNewPrivileges from the unit. The kernel's own flag
-		// is logged and not checked: Ubuntu under Incus runs Caddy with it
-		// unset while the unit asks for it, and the bounding set above
-		// still keeps Caddy to the one capability.
-		assert.Equal(t, "yes", sh(t, instance, "systemctl show --property NoNewPrivileges --value "+caddyUnit))
-		t.Logf("NoNewPrivs of caddy: %s", sh(t, instance, "awk '/^NoNewPrivs:/ { print $2 }' /proc/"+caddyPID(t, instance)+"/status"))
+		// An Incus container's systemd gives every service a drop-in that
+		// turns NoNewPrivileges off, since its sandboxing does not work in
+		// an unprivileged container. Where none does, the kernel holds Caddy
+		// to it. Where one does, the bounding set above still keeps Caddy to
+		// the one capability.
+		noNewPrivs := sh(t, instance, "awk '/^NoNewPrivs:/ { print $2 }' /proc/"+caddyPID(t, instance)+"/status")
+		if overrides := sh(t, instance, "grep --files-with-matches '^NoNewPrivileges=no' $(systemctl show --property DropInPaths --value "+caddyUnit+") /dev/null || true"); overrides != "" {
+			t.Logf("NoNewPrivs of caddy is %s, since %s turns it off", noNewPrivs, overrides)
+		} else {
+			assert.Equal(t, "yes", sh(t, instance, "systemctl show --property NoNewPrivileges --value "+caddyUnit))
+			assert.Equal(t, "1", noNewPrivs)
+		}
 
 		// bale's server answers on port 80, and has no route to serve yet.
 		code, server := nginxGet(t, instance, "/")
