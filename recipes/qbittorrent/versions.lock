@@ -7,25 +7,25 @@ version = "5.3.1"
 arch     = "amd64"
 variants = { libtorrent = "2.1" }
 url      = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v2.1.3/x86_64-qbittorrent-nox"
-sha256   = "afbea1e33bf91e32492a63ed2b193c9c9354b8a96f2a43292b15822ab3c6ee46"
+sha256   = "ed7d36084fb8aaa58bb2183562aebd5965eb6f645199e784e7984c148cc9a6ad"
 
 [[version.prebuilt]]
 arch     = "arm64"
 variants = { libtorrent = "2.1" }
 url      = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v2.1.3/aarch64-qbittorrent-nox"
-sha256   = "35ffb504f6a9de7ad16e44b6d808dbb9756cf812f8093d03f6fe4e64a1c0bef8"
+sha256   = "49e6c3b60b5a6235c1d149d9a56ce0a0c2e34f9a6603cfa60b5ac71eb2cc3ad2"
 
 [[version.prebuilt]]
 arch     = "amd64"
 variants = { libtorrent = "1.2" }
 url      = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v1.2.20/x86_64-qbittorrent-nox"
-sha256   = "fcb61b796e59b1a4a590d2d07218e379f22e80ea8d1bfe9113316ea46cb6b9f6"
+sha256   = "16056c467c44ff4ffc0fcc9ce80d461f369db4ed3d372472c894c7d73039b7bc"
 
 [[version.prebuilt]]
 arch     = "arm64"
 variants = { libtorrent = "1.2" }
 url      = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v1.2.20/aarch64-qbittorrent-nox"
-sha256   = "38046537b08959438900d04adc7071cf60bd389a62ed567cf3c8016a282706d8"
+sha256   = "881e2faa517143594096d753395fa250350215988629289521cfdcec21dc97cc"
 
 [[version]]
 version = "5.3.0"
