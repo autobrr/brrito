@@ -20,6 +20,10 @@ import (
 // ErrUserNotFound reports a user name the host does not know.
 var ErrUserNotFound = errors.Sentinel("user not found")
 
+// ErrNoAddress reports a machine with no route to other machines, and so no
+// address they reach it at.
+var ErrNoAddress = errors.Sentinel("no address")
+
 // ErrLocked reports a lock that another holder has.
 var ErrLocked = errors.Sentinel("locked")
 

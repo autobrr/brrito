@@ -38,6 +38,11 @@ func (e *Engine) Recipe(name string) (*recipe.Recipe, error) {
 	return e.recipes.FindByName(name) //nolint:wrapcheck // The catalog names the recipe.
 }
 
+// Recipes returns every recipe this bale ships, sorted by name.
+func (e *Engine) Recipes() []*recipe.Recipe {
+	return e.recipes.List()
+}
+
 // Find returns the key of the instance with a name. A name is used once on
 // a machine, so it says which owner the instance belongs to. It also takes
 // owner/name, the way bale prints an instance, so what doctor reports can be

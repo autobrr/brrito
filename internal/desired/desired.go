@@ -26,7 +26,7 @@ const SchemaVersion = 1
 // header opens every file bale writes. The encoder writes the entries and
 // nothing else, so a comment the user added is gone after the next write.
 const header = `# The instances bale keeps on this machine, which bale apply makes it match.
-# bale install and bale remove write it again when they change it, and drop comments.
+# bale init, bale install and bale remove write it again when they change it, and drop comments.
 
 `
 

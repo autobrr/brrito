@@ -122,6 +122,9 @@ type Input struct {
 	// For a port the default is a preference, and the engine takes the next
 	// free port when it is taken.
 	Default any `toml:"default"`
+	// Ask marks an input bale init asks for. Every other input keeps its
+	// default there, and takes --set or bale.toml to change.
+	Ask bool `toml:"ask"`
 }
 
 // DefaultString returns the default as the engine stores every input, and
@@ -610,6 +613,11 @@ func (i Input) validate() error {
 	value, ok := i.DefaultString()
 	if i.Default != nil && !ok {
 		return errors.New("default must be a string or a whole number")
+	}
+
+	// bale init shows the description as the question's help.
+	if i.Ask && (strings.TrimSpace(i.Description) == "" || strings.ContainsAny(i.Description, "\r\n")) {
+		return errors.New("ask needs a description of one line, which bale init shows with the question")
 	}
 
 	switch i.Type {

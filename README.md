@@ -21,6 +21,7 @@ bale is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, wr
 bale runs as root. An app runs as the user named with `--owner`, which defaults to the user who ran `sudo`.
 
 ```sh
+sudo bale init                           # set the machine up by answering a few questions
 sudo bale install autobrr --owner ze0s   # install, or change an installed app
 sudo bale install autobrr --dry-run      # print what would change
 sudo bale list                           # installed apps
@@ -34,6 +35,20 @@ sudo bale upgrade                        # move every app to the newest version
 sudo bale apply                          # make the machine match bale.toml
 sudo bale renew                          # renew the certificates that are due
 ```
+
+`bale init` is the quickest way to set a machine up. It asks which user the apps run as, which apps to have, whether to put them behind nginx, with the user of its login, a domain and an email for the certificate, and which libtorrent line qBittorrent is built against. Then it shows the `bale.toml` the answers make and what an apply of it would change, asks, writes the file and applies it as `bale apply` does. It ends with the address of each app and the commands that print the secrets.
+
+```sh
+sudo bale init
+sudo bale init --dry-run                 # ask, show the file and the plan, and change nothing
+sudo bale init --yes                     # apply without the last question
+```
+
+Run it again to change the machine: the questions come filled in with what is there, and an app you uncheck is removed, with its config and data left in place. When there is anything to remove, the last question names it, and enter alone answers no.
+
+`bale init` changes the owner's apps that go by their recipe's name, and nginx. Every other entry of `bale.toml` stays as it is: another owner's app, a second instance under a name of its own, a build from `--url`. What it does not ask for keeps the value the file has, or the recipe's default, so versions, ports and the other inputs are still `bale install`'s or the file's to set. It does not move apps to another owner.
+
+It needs a terminal, and exits 2 without one: to set a machine up unattended, write `bale.toml` and run `bale apply --config`. `BALE_ACCESSIBLE=1 bale init` asks the same questions as plain lines, one answer a line, which a screen reader can follow.
 
 A second instance of an app takes a name of its own, and bale picks a free port for it.
 
@@ -120,11 +135,11 @@ An nginx that an earlier bale installed gets all of this at the next `sudo bale 
 
 A remove of nginx takes bale's server and login away, turns the default site back on, stops nginx and keeps it off at boot. It leaves the package to `apt autoremove` unless it was installed before bale, and leaves the rest of `/etc/nginx` alone, with `--purge` too. Before any of that it takes the routes away and tells each app that it is back on its own port, which restarts the app. An app that does not come up again keeps its route and stops the remove, so repair or remove that app first. Dropping nginx from `bale.toml` and running `sudo bale apply` does the same.
 
-An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command runs without a terminal, and `--output=json` prints JSON in place of text.
+An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command but `bale init` runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ### bale.toml
 
-`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. The version is the limit `bale upgrade` keeps to, and an upgrade leaves the file as it is. A file from a bale that had no upgrade names the full version of every app, which holds each of them there until `bale install <app> --version latest` lifts it. An app with no owner, as nginx, has none in the file. It holds no secret. `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
+`/etc/bale/bale.toml` lists the apps a machine should have, as `bale install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. The version is the limit `bale upgrade` keeps to, and an upgrade leaves the file as it is. A file from a bale that had no upgrade names the full version of every app, which holds each of them there until `bale install <app> --version latest` lifts it. An app with no owner, as nginx, has none in the file. It holds no secret. `bale init`, `bale install` and `bale remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When bale changes the file it writes all of it again, and a comment in it does not survive.
 
 ```toml
 schema = 1

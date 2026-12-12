@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"maps"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -184,8 +186,10 @@ provides    = ["proxy"]
 description = "The proxy in front of the apps"
 
 [inputs.user]
-type    = "string"
-default = "bale"
+type        = "string"
+description = "User of the login in front of the apps"
+default     = "bale"
+ask         = true
 
 [secrets.password]
 form = "bcrypt"
@@ -210,12 +214,16 @@ var testShieldRecipe = strings.NewReplacer(
 	`name = "gate"`, `name = "shield"`,
 	"gate.service", "shield.service",
 	"[secrets.password]", `[inputs.domain]
-type    = "string"
-default = ""
+type        = "string"
+description = "Name the machine is reached by. With one, the apps are served over https"
+default     = ""
+ask         = true
 
 [inputs.email]
-type    = "string"
-default = ""
+type        = "string"
+description = "Address the certificate authority may write to"
+default     = ""
+ask         = true
 
 [inputs.acme_server]
 type    = "string"
@@ -275,8 +283,9 @@ func (r *releases) Do(*http.Request) (*http.Response, error) {
 
 // newTestApp returns the commands' app on a fake machine that has one user
 // and nothing installed. The engine, the store and the catalog are the real
-// ones, so a command runs here as it does on a machine.
-func newTestApp(t *testing.T) (*app, *host.Fake) {
+// ones, so a command runs here as it does on a machine. The catalog has
+// every test recipe, or with only just the ones it names.
+func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
 	t.Helper()
 
 	f := host.NewFake()
@@ -352,7 +361,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 	torrentLock := "schema = 1\n\n[[version]]\nversion = \"5.3.1\"\n" + torrentBuild("5.3.1", "2.1") +
 		"\n[[version]]\nversion = \"5.3.0\"\n" + torrentBuild("5.3.0", "2.1") + torrentBuild("5.3.0", "1.2")
 
-	recipes, err := catalog.NewCatalog(fstest.MapFS{
+	files := fstest.MapFS{
 		"demo/recipe.toml":              {Data: []byte(testRecipe)},
 		"demo/versions.lock":            {Data: []byte(lock)},
 		"demo/templates/config.toml":    {Data: []byte("port = {{inputs.port}}\n")},
@@ -386,7 +395,17 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"site/versions.lock":            {Data: []byte(lock)},
 		"site/templates/config.toml":    {Data: []byte("port = {{inputs.port}}\n")},
 		"site/templates/managed.conf":   {Data: []byte("port={{inputs.port}}\n")},
-	})
+	}
+
+	if len(only) > 0 {
+		maps.DeleteFunc(files, func(name string, _ *fstest.MapFile) bool {
+			recipe, _, _ := strings.Cut(name, "/")
+
+			return !slices.Contains(only, recipe)
+		})
+	}
+
+	recipes, err := catalog.NewCatalog(files)
 	require.NoError(t, err)
 
 	artifacts := store.NewStore(f, &releases{archive: archive}, storeDir, cacheDir)
@@ -396,9 +415,12 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 	// The authority gives what it is asked for, and asks the machine nothing.
 	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/bale")
 
+	// A test has no terminal, as a provisioning run has none.
 	return &app{
-		engine:  func() (engineService, error) { return e, nil },
-		desired: desired.NewRepo(f, desiredPath, desiredLock),
+		engine:   func() (engineService, error) { return e, nil },
+		desired:  desired.NewRepo(f, desiredPath, desiredLock),
+		machine:  f,
+		terminal: func(io.Reader, io.Writer) bool { return false },
 	}, f
 }
 

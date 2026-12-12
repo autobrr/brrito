@@ -255,22 +255,31 @@ func (a *app) owner(e engineService, req engine.Request) (string, error) {
 	return owner, nil
 }
 
-// installed says what an apply of one instance did.
+// installed says what an apply of one instance did, and where its secrets
+// and its web UI are.
 func installed(out *printer, plan *engine.Plan) {
+	applied(out, plan)
+	secretHint(out, plan)
+
+	if plan.Route != "" {
+		out.line("%s is served at %s", plan.Instance.Name, plan.Route)
+	}
+}
+
+// applied says what an apply of one instance did.
+func applied(out *printer, plan *engine.Plan) {
 	if plan.Changes() {
 		out.line("%s is installed", label(plan.Instance))
 	} else {
 		out.line("%s is up to date", label(plan.Instance))
 	}
+}
 
-	// The output may end up in a log, so it names the command and never a
-	// value.
+// secretHint names the command that prints an instance's secrets. The output
+// may end up in a log, so it never holds a value.
+func secretHint(out *printer, plan *engine.Plan) {
 	if len(plan.Secrets) > 0 {
 		out.line("bale secret %s prints its %s", plan.Instance.Name, strings.Join(plan.Secrets, " and "))
-	}
-
-	if plan.Route != "" {
-		out.line("%s is served at %s", plan.Instance.Name, plan.Route)
 	}
 }
 

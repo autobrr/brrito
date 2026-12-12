@@ -988,6 +988,28 @@ func TestLock_Find(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// bale init asks for an input marked ask, with its description as the help.
+func TestParse_Ask(t *testing.T) {
+	files := newTestFS()
+	files["recipe.toml"] = strings.Replace(testRecipe, `default     = "127.0.0.1"`, "default     = \"127.0.0.1\"\nask         = true", 1)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+
+	assert.True(t, got.Inputs["host"].Ask)
+	assert.False(t, got.Inputs["port"].Ask)
+
+	for _, description := range []string{``, `description = "  "`, `description = "Address\nof the web UI"`} {
+		files["recipe.toml"] = strings.NewReplacer(
+			`description = "Address the web UI listens on"`, description,
+			`default     = "127.0.0.1"`, "default     = \"127.0.0.1\"\nask         = true",
+		).Replace(testRecipe)
+
+		_, err := Parse(toFS(files))
+		assert.ErrorContains(t, err, "input host: ask needs a description of one line", description)
+	}
+}
+
 func TestInput_DefaultString(t *testing.T) {
 	tests := []struct {
 		name   string
