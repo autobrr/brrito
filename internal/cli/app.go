@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -48,6 +49,7 @@ type engineService interface {
 
 	Find(name string) (state.Key, error)
 	Recipe(name string) (*recipe.Recipe, error)
+	Recipes() []*recipe.Recipe
 	List(ctx context.Context) ([]engine.Status, error)
 	Status(ctx context.Context, key state.Key) (*engine.Status, error)
 	Logs(ctx context.Context, key state.Key, lines int) (string, error)
@@ -65,14 +67,29 @@ type app struct {
 	sudoUser string
 	// environ is the environment bale runs in, which can give secrets.
 	environ []string
+	// machine answers what bale init asks of the machine itself.
+	machine machine
+	// terminal reports whether a command has a terminal to ask on.
+	terminal func(in io.Reader, out io.Writer) bool
+}
+
+// machine is the host as bale init uses it: for the owner its form checks,
+// and the address it names the apps at.
+type machine interface {
+	LookupUser(name string) (host.User, error)
+	Address(ctx context.Context) (string, error)
 }
 
 func newApp() *app {
+	local := host.NewLocal()
+
 	return &app{
 		engine:   newEngine,
-		desired:  desired.NewRepo(host.NewLocal(), desiredPath, desiredLock),
+		desired:  desired.NewRepo(local, desiredPath, desiredLock),
 		sudoUser: os.Getenv("SUDO_USER"),
 		environ:  os.Environ(),
+		machine:  local,
+		terminal: isTerminal,
 	}
 }
 

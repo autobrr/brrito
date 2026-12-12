@@ -3,6 +3,7 @@
 package proxy
 
 import (
+	"net/mail"
 	"regexp"
 	"slices"
 	"strconv"
@@ -149,6 +150,16 @@ var rxpDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z
 func CheckDomain(domain string) error {
 	if len(domain) > 253 || !rxpDomain.MatchString(domain) {
 		return errors.New("invalid domain '%s': must be a name such as box.example.com, in lower case, and no address", domain)
+	}
+
+	return nil
+}
+
+// CheckEmail reports whether an address can be the one a certificate
+// authority writes to: the address alone, with no name around it.
+func CheckEmail(email string) error {
+	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email {
+		return errors.New("invalid email '%s': must be an address such as me@example.com", email)
 	}
 
 	return nil

@@ -40,6 +40,7 @@ type Fake struct {
 	// runs counts the runs of every unit, and names each new one.
 	runs     int
 	ports    map[int]struct{}
+	address  string
 	onHTTP   func(url string) (int, error)
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
@@ -93,6 +94,8 @@ func NewFake() *Fake {
 		users: make(map[string]User),
 		units: make(map[string]*fakeUnit),
 		ports: make(map[int]struct{}),
+		// An address set aside for documentation, RFC 5737.
+		address: "192.0.2.10",
 
 		shipped:  make(map[string]shippedUnit),
 		packages: make(map[string]*fakePackage),
@@ -730,6 +733,30 @@ func (f *Fake) PortFree(ctx context.Context, port int) (bool, error) {
 	_, taken := f.ports[port]
 
 	return !taken, nil
+}
+
+// SetAddress sets the address Address returns. An empty one is a machine
+// with no route to other machines.
+func (f *Fake) SetAddress(address string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.address = address
+}
+
+func (f *Fake) Address(ctx context.Context) (string, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return "", errors.Wrap(err, "could not find the address of the machine")
+	}
+
+	if f.address == "" {
+		return "", errors.Wrap(ErrNoAddress, "could not find the address of the machine")
+	}
+
+	return f.address, nil
 }
 
 func (f *Fake) LookupUser(name string) (User, error) {

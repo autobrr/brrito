@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"net/mail"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -61,8 +60,8 @@ func checkTLS(inputs map[string]string) error {
 	// The rest is checked without a domain too, so that a mistake shows
 	// when it is made and not on the day the domain comes.
 	if email := inputs[recipe.ProxyEmailInput]; email != "" {
-		if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email {
-			return errors.Invalid("invalid email '%s': must be an address such as me@example.com", email)
+		if err := proxy.CheckEmail(email); err != nil {
+			return errors.MarkInvalid(err)
 		}
 	}
 

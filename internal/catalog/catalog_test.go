@@ -559,6 +559,36 @@ func TestCatalog_Nginx(t *testing.T) {
 		assert.True(t, ok, name)
 		assert.Equal(t, want, got, name)
 	}
+
+	// bale init asks for the login's user, the domain and the email, and
+	// leaves the authority and the redirect at their defaults.
+	for name, input := range r.Inputs {
+		ask := name == recipe.ProxyUserInput || name == recipe.ProxyDomainInput || name == recipe.ProxyEmailInput
+		assert.Equal(t, ask, input.Ask, name)
+	}
+}
+
+// bale init asks for no input of an app, and for the one variant that has a
+// choice to make.
+func TestCatalog_Asked(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	var variants []string
+
+	for _, r := range c.List() {
+		for name, input := range r.Inputs {
+			assert.Equal(t, r.Proxy != nil && input.Ask, input.Ask, "%s %s", r.Name, name)
+		}
+
+		for name, variant := range r.Variants {
+			if len(variant.Values) > 1 {
+				variants = append(variants, r.Name+" "+name)
+			}
+		}
+	}
+
+	assert.Equal(t, []string{"qbittorrent libtorrent"}, variants)
 }
 
 func TestCatalog_Prowlarr(t *testing.T) {

@@ -113,40 +113,80 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 		return err
 	}
 
+	_, err = a.applyFile(ctx, out, e, applying{
+		file:   f,
+		name:   cmp.Or(config, a.desired.Path()),
+		write:  write,
+		dryRun: dryRun,
+		done:   installed,
+	})
+
+	return err
+}
+
+// applying is one apply of a file that is read and checked.
+type applying struct {
+	file *desired.File
+	// name is what an error calls the file.
+	name string
+	// write is set for a file that is not the one on disk, which the apply
+	// writes ahead of its first install.
+	write bool
+	// dryRun prints what the apply would do, and changes nothing.
+	dryRun bool
+	// done says what the apply of one instance did.
+	done func(out *printer, plan *engine.Plan)
+}
+
+// applyFile makes the machine match a file. It is the part of bale apply that
+// comes after reading the file, which bale init runs with the file its
+// answers made. The caller holds the lock on the file, but for a dry run.
+//
+// It returns the plan of each instance it applied, or with dryRun of each it
+// could plan.
+func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run applying) ([]*engine.Plan, error) {
 	// An entry that provides what another needs goes ahead of it. The file
 	// stays as it was written.
-	entries, err := desired.Ordered(f.Instances, e.Recipe)
+	entries, err := desired.Ordered(run.file.Instances, e.Recipe)
 	if err != nil {
-		return errors.Wrap(err, "invalid %s", cmp.Or(config, a.desired.Path()))
+		return nil, errors.Wrap(err, "invalid %s", run.name)
 	}
 
 	statuses, err := e.List(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	unlisted := unlisted(e, f, statuses)
+	unlisted := unlisted(e, run.file, statuses)
 
-	if dryRun {
+	if run.dryRun {
 		return a.planAll(ctx, out, e, entries, unlisted)
 	}
 
-	if write {
-		if err := a.desired.Write(f); err != nil {
-			return err
+	if run.write {
+		if err := a.desired.Write(run.file); err != nil {
+			return nil, err
 		}
 	}
 
 	e.OnEvent(out.event)
 
-	failed := a.installAll(ctx, out, e, entries, proxyLeaves(e, statuses, unlisted))
+	plans, failed := a.installAll(ctx, out, e, entries, proxyLeaves(e, statuses, unlisted), run.done)
 	if len(failed) > 0 && len(unlisted) > 0 {
-		return errors.Join(append(failed, a.keptUnlisted(unlisted))...)
+		return plans, errors.Join(append(failed, a.keptUnlisted(unlisted))...)
 	}
+
+	return plans, errors.Join(append(failed, a.removeAll(ctx, out, e, unlisted)...)...)
+}
+
+// removeAll removes the instances the file does not list, and returns what
+// failed. A canceled apply stops before the next.
+func (a *app) removeAll(ctx context.Context, out *printer, e engineService, unlisted []state.Key) []error {
+	var failed []error
 
 	for n, key := range unlisted {
 		if ctx.Err() != nil {
-			return errors.Join(append(failed, errors.Wrap(ctx.Err(), "removed none of %s", joinKeys(unlisted[n:])))...)
+			return append(failed, errors.Wrap(ctx.Err(), "removed none of %s", joinKeys(unlisted[n:])))
 		}
 
 		// A hook that fails on an app the instance served leaves the
@@ -163,7 +203,7 @@ func (a *app) apply(ctx context.Context, out *printer, config string, dryRun boo
 		out.line("%s is removed", key)
 	}
 
-	return errors.Join(failed...)
+	return failed
 }
 
 // proxyLeaves reports whether the apply removes a proxy, and with it the
@@ -202,9 +242,10 @@ func (a *app) applied(ctx context.Context, e engineService, config string) (*des
 	return f, true, checkRecipes(e, f, config)
 }
 
-// installAll applies each entry and returns what failed. The engine puts
-// back an instance that fails, but for a hook that failed on one that was
-// there, and the next one runs. A canceled apply stops before the next.
+// installAll applies each entry, and returns the plans of those that applied
+// and what failed the others. The engine puts back an instance that fails,
+// but for a hook that failed on one that was there, and the next one runs. A
+// canceled apply stops before the next.
 //
 // The environment's secrets go to every entry. The engine takes one only for
 // a secret an instance has yet to make, so a value meant for another app
@@ -212,12 +253,15 @@ func (a *app) applied(ctx context.Context, e engineService, config string) (*des
 //
 // unrouted is set when the apply goes on to remove the proxy. An app is
 // then not said to be served at a route it is about to lose.
-func (a *app) installAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unrouted bool) []error {
-	var failed []error
+func (a *app) installAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unrouted bool, done func(*printer, *engine.Plan)) ([]*engine.Plan, []error) {
+	var (
+		plans  []*engine.Plan
+		failed []error
+	)
 
 	for n, entry := range entries {
 		if ctx.Err() != nil {
-			return append(failed, errors.Wrap(ctx.Err(), "applied none of %s", joinEntries(entries[n:])))
+			return plans, append(failed, errors.Wrap(ctx.Err(), "applied none of %s", joinEntries(entries[n:])))
 		}
 
 		plan, err := e.Install(ctx, request(entry, nil, secretEnv(a.environ)))
@@ -231,20 +275,22 @@ func (a *app) installAll(ctx context.Context, out *printer, e engineService, ent
 			plan.Route = ""
 		}
 
-		installed(out, plan)
+		done(out, plan)
+
+		plans = append(plans, plan)
 	}
 
-	return failed
+	return plans, failed
 }
 
-// planAll prints what an apply would do. Each entry is planned against the
-// machine as it is, but for what the entries ahead of it provide. Two new
+// planAll prints what an apply would do, and returns the plans it could
+// make. Each entry is planned against the machine as it is, but for what the entries ahead of it provide. Two new
 // entries can so show the same free port, which the apply gives to the
 // first of them.
 //
 // A remove the engine would refuse, for what another instance requires of
 // the one to go, is an error here as it is in the apply.
-func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unlisted []state.Key) error {
+func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, unlisted []state.Key) ([]*engine.Plan, error) {
 	plans, failed := a.plans(ctx, e, entries, nil)
 
 	var gone []state.Key
@@ -274,17 +320,17 @@ func (a *app) planAll(ctx context.Context, out *printer, e engineService, entrie
 
 	for _, plan := range plans {
 		if err := out.instancePlan(plan); err != nil {
-			return err
+			return plans, err
 		}
 	}
 
 	for _, key := range gone {
 		if err := out.remove(key); err != nil {
-			return err
+			return plans, err
 		}
 	}
 
-	return errors.Join(failed...)
+	return plans, errors.Join(failed...)
 }
 
 // plans plans every entry, as if the instances in leaving were about to be

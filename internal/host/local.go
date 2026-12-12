@@ -670,6 +670,44 @@ func (l *Local) PortFree(ctx context.Context, port int) (bool, error) {
 	return true, nil
 }
 
+// Addresses nobody answers at, one for each IP version: they are set aside
+// for documentation, RFC 5737 and RFC 3849. The port is discard's.
+var addressProbes = []struct{ network, address string }{
+	{"udp4", "192.0.2.1:9"},
+	{"udp6", "[2001:db8::1]:9"},
+}
+
+// Address returns the address other machines reach this one at: the one its
+// own traffic to the internet leaves from, IPv4 before IPv6. Behind NAT that
+// is the address on the local network.
+//
+// Nothing is sent to find it. A UDP socket is told where it would send, and
+// the kernel picks the address it would send from.
+func (l *Local) Address(ctx context.Context) (string, error) {
+	var dialer net.Dialer
+
+	for _, probe := range addressProbes {
+		conn, err := dialer.DialContext(ctx, probe.network, probe.address)
+		if err != nil {
+			continue
+		}
+
+		local, ok := conn.LocalAddr().(*net.UDPAddr)
+
+		_ = conn.Close()
+
+		if ok && !local.IP.IsUnspecified() && !local.IP.IsLoopback() {
+			return local.IP.String(), nil
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return "", errors.Wrap(err, "could not find the address of the machine")
+	}
+
+	return "", errors.Wrap(ErrNoAddress, "could not find the address of the machine")
+}
+
 func (l *Local) LookupUser(name string) (User, error) {
 	u, err := user.Lookup(name)
 	if err != nil {

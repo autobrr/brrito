@@ -79,6 +79,7 @@ func newRootCommand(a *app) *cobra.Command {
 		SilenceUsage: true,
 	}
 
+	command.AddCommand(CommandInit(a))
 	command.AddCommand(CommandInstall(a))
 	command.AddCommand(CommandApply(a))
 	command.AddCommand(CommandRemove(a))

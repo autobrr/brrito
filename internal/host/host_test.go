@@ -4,12 +4,15 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/iotest"
+
+	"github.com/autobrr/bale/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,6 +44,7 @@ type machine interface {
 	Lock(name string) (func() error, error)
 	Run(ctx context.Context, cmd Command) (Result, error)
 	LookupUser(name string) (User, error)
+	Address(ctx context.Context) (string, error)
 }
 
 var (
@@ -647,4 +651,36 @@ func TestConformance_Run_UnknownUser(t *testing.T) {
 		require.ErrorIs(t, err, ErrUserNotFound)
 		assert.EqualError(t, err, "could not run command true as user: bale-test-no-such-user: user not found")
 	})
+}
+
+func TestConformance_Address(t *testing.T) {
+	conform(t, func(t *testing.T, h machine, _ string) {
+		address, err := h.Address(t.Context())
+
+		// A machine with no route out, as a build sandbox is, has none.
+		if errors.Is(err, ErrNoAddress) {
+			t.Skip("the machine has no route to other machines")
+		}
+
+		require.NoError(t, err)
+
+		// It goes into a URL as it is.
+		ip, err := netip.ParseAddr(address)
+		require.NoError(t, err)
+		assert.False(t, ip.IsUnspecified() || ip.IsLoopback(), address)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err = h.Address(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestFake_Address_None(t *testing.T) {
+	f := NewFake()
+	f.SetAddress("")
+
+	_, err := f.Address(t.Context())
+	require.ErrorIs(t, err, ErrNoAddress)
 }

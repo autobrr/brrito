@@ -5,11 +5,12 @@ homepage    = "https://nginx.org"
 provides    = ["proxy"]
 
 # One login for the machine, in front of every app nginx serves. bale secret
-# nginx prints the password.
+# nginx prints the password. bale init asks for the inputs marked ask.
 [inputs.user]
 type        = "string"
 description = "User of the login in front of the apps"
 default     = "bale"
+ask         = true
 
 # With a domain, bale gets a certificate for it from the certificate
 # authority, serves the apps over https on port 443, and sends port 80 there.
@@ -18,13 +19,15 @@ default     = "bale"
 # a domain agrees to the authority's terms of service.
 [inputs.domain]
 type        = "string"
-description = "Name the machine is reached by, such as box.example.com. With one, the apps are served over https"
+description = "Name the machine is reached by, such as box.example.com, or none for plain http. With one, the apps are served over https with a certificate from Let's Encrypt, and you agree to its terms of service"
 default     = ""
+ask         = true
 
 [inputs.email]
 type        = "string"
 description = "Address the certificate authority may write to about the certificate. It is optional"
 default     = ""
+ask         = true
 
 # Let's Encrypt. Another authority that speaks ACME and asks over http works
 # the same.

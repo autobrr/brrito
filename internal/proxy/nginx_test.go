@@ -124,6 +124,15 @@ func TestCheckDomain(t *testing.T) {
 	}
 }
 
+func TestCheckEmail(t *testing.T) {
+	assert.NoError(t, CheckEmail("me@example.com"))
+
+	// A name around the address would go to the authority as it is.
+	for _, email := range []string{"", "me", "me@", "Me <me@example.com>", "me@example.com, you@example.com", " me@example.com"} {
+		assert.ErrorContains(t, CheckEmail(email), "invalid email", "%q", email)
+	}
+}
+
 func TestChallengeFile(t *testing.T) {
 	assert.Equal(t, "/var/lib/bale/acme-challenge/abc_DEF-123", ChallengeFile("abc_DEF-123"))
 }
