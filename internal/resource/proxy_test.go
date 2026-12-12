@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"context"
 	"io/fs"
 	"strings"
 	"testing"
@@ -24,14 +25,14 @@ var (
 
 	// testProxyCheck is the command the proxy of the tests checks its
 	// config with, as nginx's kind gives it.
-	testProxyCheck = host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}
+	testProxyCheck = ProxyCheck{Command: host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}}
 )
 
 // testCheckOf gives the check of the proxy that runs as a unit, as the
 // engine does for a resource from state.
-func testCheckOf(unit string) host.Command {
+func testCheckOf(unit string) ProxyCheck {
 	if unit != testProxyUnit {
-		return host.Command{}
+		return ProxyCheck{}
 	}
 
 	return testProxyCheck
@@ -738,12 +739,21 @@ func TestDisabledSite_Delete(t *testing.T) {
 func TestProxyFile_CheckOfItsKind(t *testing.T) {
 	f := newProxyHost(t, true)
 
-	check := host.Command{Name: "/opt/gate/bin/gate", Args: []string{"validate", "--config", "/etc/gate/gate.conf"}}
+	// It logs as it reads its config, and the kind knows which line of
+	// that says what is wrong.
+	check := ProxyCheck{
+		Command: host.Command{Name: "/opt/gate/bin/gate", Args: []string{"validate", "--config", "/etc/gate/gate.conf"}},
+		Refusal: func(output string) string {
+			_, reason, _ := strings.Cut(strings.TrimSpace(output), "error: ")
+
+			return reason
+		},
+	}
 	refuse := false
 
 	f.OnRun(func(cmd host.Command) (host.Result, error) {
-		if cmd.String() == check.String() && refuse {
-			return host.Result{ExitCode: 1, Stderr: "gate.conf:3: no such directive\n"}, nil
+		if cmd.String() == check.Command.String() && refuse {
+			return host.Result{ExitCode: 1, Stderr: "info: reading gate.conf\nerror: gate.conf:3: no such directive\n"}, nil
 		}
 
 		return host.Result{}, nil
@@ -752,7 +762,7 @@ func TestProxyFile_CheckOfItsKind(t *testing.T) {
 	p := NewProxyFile(f, f, check, testProxyUnit, testRoute, []byte("route one\n"), 0o644, rootOwner)
 
 	require.NoError(t, p.Apply(t.Context()))
-	assert.Equal(t, []host.Command{check}, f.Commands())
+	assert.Equal(t, []host.Command{check.Command}, f.Commands())
 	assert.Equal(t, 1, f.Unit(testProxyUnit).Reloads)
 
 	attrs, err := p.Attrs()
@@ -781,10 +791,10 @@ func TestLoadProxyFile_UnknownUnit(t *testing.T) {
 	require.NoError(t, err)
 
 	asked := ""
-	loaded, err := LoadProxyFile(f, f, func(unit string) host.Command {
+	loaded, err := LoadProxyFile(f, f, func(unit string) ProxyCheck {
 		asked = unit
 
-		return host.Command{}
+		return ProxyCheck{}
 	}, testRoute, attrs)
 	require.NoError(t, err)
 	assert.Equal(t, testProxyUnit, asked)
@@ -795,4 +805,58 @@ func TestLoadProxyFile_UnknownUnit(t *testing.T) {
 
 	_, err = f.Stat(testRoute)
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// noReload is a proxy whose unit will not read its config again, as one
+// does whose config does not load.
+type noReload struct {
+	*host.Fake
+
+	// cut ends the apply while the unit is asked, when it is set.
+	cut context.CancelFunc
+}
+
+func (n noReload) ReloadUnit(_ context.Context, name string) error {
+	if n.cut != nil {
+		n.cut()
+	}
+
+	return errors.New("could not reload unit: %s: exit status 1", name)
+}
+
+// With no command to test the config with, the reload is what reads it. A
+// config that was broken before keeps no file of bale's on the machine, as
+// with a proxy bale knows, and the error names the unit.
+func TestLoadProxyFile_UnknownUnitRefuses(t *testing.T) {
+	f := newProxyHost(t, true)
+
+	require.NoError(t, newRoute(f, "location /autobrr/ {}\n").Apply(t.Context()))
+
+	attrs, err := newRoute(f, "location /autobrr/ {}\n").Attrs()
+	require.NoError(t, err)
+
+	unknown := func(string) ProxyCheck { return ProxyCheck{} }
+
+	loaded, err := LoadProxyFile(f, noReload{Fake: f}, unknown, testRoute, attrs)
+	require.NoError(t, err)
+
+	snapshot, err := loaded.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, loaded.Delete(t.Context(), false))
+
+	_, err = f.Stat(testRoute)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	// Where the refusal is no reason to go on, it says who refused.
+	err = loaded.Restore(t.Context(), snapshot)
+	require.EqualError(t, err, "nginx.service refuses its config with the "+testRoute+" from before: could not reload unit: nginx.service: exit status 1")
+
+	// A reload that was cut short is no refusal, and stops a delete.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	err = settle(ctx, noReload{Fake: f, cut: cancel}, ProxyCheck{}, testProxyUnit, "no "+testRoute)
+	require.ErrorContains(t, err, "could not have nginx.service take no "+testRoute)
+	assert.False(t, isRefused(err))
 }

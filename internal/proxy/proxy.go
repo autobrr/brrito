@@ -22,6 +22,20 @@ type File struct {
 	Content string
 }
 
+// Site is what a proxy is told of the machine it serves, for the server
+// that reads the routes.
+type Site struct {
+	// Domain is the name the machine is reached by, and empty for a
+	// machine that serves plain http.
+	Domain string
+	// Email is the address a certificate authority may write to, and
+	// Authority the ACME directory URL of the one that is asked.
+	Email     string
+	Authority string
+	// Redirect has port 80 send its requests on to https.
+	Redirect bool
+}
+
 // BaseURL is the path the proxy serves an instance under, which the app is
 // told as its base URL.
 func BaseURL(instance string) string {
@@ -30,7 +44,7 @@ func BaseURL(instance string) string {
 
 // A name of the machine, as a certificate has it: labels of letters, digits
 // and dashes with dots between them, and at least two of them. It goes into
-// nginx's config and into a path as it is.
+// the proxy's config and into a path as it is.
 var rxpDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // CheckDomain reports whether a name can be the one a machine has a
@@ -63,8 +77,7 @@ type Route struct {
 	// BasicAuth puts the proxy's login in front of the route.
 	BasicAuth bool
 	// Strip takes /<instance> off the path before the app gets the request,
-	// for an app that answers at the root. nginx then sends the path on as
-	// it reads it, decoded, so a %2F in it reaches the app as a slash.
+	// for an app that answers at the root.
 	Strip bool
 	// SkipAuth lists the paths under the route that the login is not in
 	// front of, such as /api for an API that takes a key of the app's.

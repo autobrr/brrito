@@ -32,11 +32,11 @@ func nginxLogins(user, hash string) (string, error) {
 func TestNginxPaths(t *testing.T) {
 	n := Nginx{}
 
-	assert.Equal(t, "/etc/nginx/conf.d/bale.conf", n.Server().Path)
+	assert.Equal(t, "/etc/nginx/conf.d/bale.conf", n.ServerPath())
 	assert.Equal(t, "/etc/nginx/conf.d/bale-tls.conf", n.TLSServer("chain", "key").Path)
 	assert.Equal(t, []string{"/etc/nginx/bale", "/etc/nginx/bale/routes"}, n.Dirs())
 	assert.Equal(t, "www-data", n.User())
-	assert.Equal(t, "/usr/sbin/nginx -t -q", n.Check().String())
+	assert.Equal(t, "/usr/sbin/nginx -t -q", n.Check("/var/lib/bale/instances/@machine/nginx/current/bin").String())
 
 	link, parked := n.DefaultSite()
 	assert.Equal(t, "/etc/nginx/sites-enabled/default", link)
@@ -57,6 +57,10 @@ func TestNginxPaths(t *testing.T) {
 }
 
 func TestNginxServer(t *testing.T) {
+	server, err := Nginx{}.Server(Site{})
+	require.NoError(t, err)
+	assert.Equal(t, "/etc/nginx/conf.d/bale.conf", server.Path)
+
 	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
 
 # An app that talks over a WebSocket asks for an upgrade, and the others get
@@ -93,7 +97,12 @@ server {
         return 404;
     }
 }
-`, Nginx{}.Server().Content)
+`, server.Content)
+
+	// A domain changes nothing of it: the server on port 443 is another file.
+	tls, err := Nginx{}.Server(Site{Domain: "box.example.com", Authority: "https://ca.example.com/dir", Redirect: true})
+	require.NoError(t, err)
+	assert.Equal(t, server, tls)
 }
 
 func TestNginxTLSServer(t *testing.T) {
@@ -179,10 +188,6 @@ func TestCheckEmail(t *testing.T) {
 	for _, email := range []string{"", "me", "me@", "Me <me@example.com>", "me@example.com, you@example.com", " me@example.com"} {
 		assert.ErrorContains(t, CheckEmail(email), "invalid email", "%q", email)
 	}
-}
-
-func TestChallengeFile(t *testing.T) {
-	assert.Equal(t, "/var/lib/bale/acme-challenge/abc_DEF-123", ChallengeFile("abc_DEF-123"))
 }
 
 func TestNginxRoute(t *testing.T) {

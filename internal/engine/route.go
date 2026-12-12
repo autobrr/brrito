@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -28,24 +29,42 @@ const (
 type proxyProvider interface {
 	// Check is the command that has the proxy read its whole config. It
 	// exits with an error, and says why, for a config that would not load.
-	Check() host.Command
+	// bin is the directory of the programs bale downloaded for the proxy,
+	// which one that comes as a package has no use for.
+	Check(bin string) host.Command
+	// Refusal picks what is wrong with the config out of what Check
+	// printed as it failed.
+	Refusal(output string) string
 	// User is the user the proxy runs as, whose group reads the logins.
 	User() string
 	// Dirs are the directories of bale's part of the config, in the order
 	// they are made.
 	Dirs() []string
-	// DefaultSite is the link of a site the proxy's package turns on, which
-	// bale's server takes the place of, and where bale keeps it meanwhile.
-	DefaultSite() (link, parked string)
 	// Logins is the login in front of the routes: a user, and the bcrypt
 	// hash of its password.
 	Logins(user, hash string) (proxy.File, error)
-	// Server takes the requests on port 80 and reads the routes. A proxy
-	// that state records it of serves routes.
-	Server() proxy.File
+	// Server takes the requests on port 80 and reads the routes, and
+	// ServerPath is where it goes. A proxy that state records it of serves
+	// routes. A proxy that gets its own certificate serves https from it
+	// too, for the site it is told of.
+	ServerPath() string
+	Server(site proxy.Site) (proxy.File, error)
 	// RoutePath is where the route of an instance goes, and Route the route.
 	RoutePath(instance string) string
 	Route(route proxy.Route) (proxy.File, error)
+}
+
+// sited is a proxy whose package turns on a site of its own, which claims
+// the requests bale's server takes.
+type sited interface {
+	// DefaultSite is the link of that site, and where bale keeps the link
+	// while the site is off.
+	DefaultSite() (link, parked string)
+}
+
+// certified is a proxy that serves https with a certificate bale gets and
+// renews for it. One that is not gets its own.
+type certified interface {
 	// TLSServer takes the requests on port 443 with a certificate and its
 	// key, and Redirect has port 80 send its requests there.
 	TLSServer(certificate, key string) proxy.File
@@ -67,22 +86,56 @@ func provider(r *recipe.Recipe) (proxyProvider, error) {
 	}
 }
 
-// proxyCheck returns the command that checks the config of the proxy that
-// runs as a unit, for a resource that state records with its unit alone.
-// A unit that no proxy of the catalog runs as has none, and what state
-// records of it goes untested.
-func (e *Engine) proxyCheck(unit string) host.Command {
+// serving is a proxy of the machine: its kind, the unit it runs as, and how
+// it checks its config.
+type serving struct {
+	proxyProvider
+
+	unit  string
+	check resource.ProxyCheck
+}
+
+// serving returns the proxy a recipe is, as the machine runs it. A proxy
+// is the machine's, so its instance has the recipe's name and no owner.
+func (e *Engine) serving(r *recipe.Recipe) (serving, error) {
+	p, err := provider(r)
+	if err != nil {
+		return serving{}, err
+	}
+
+	key := state.Key{Name: r.Name}
+
+	unit := unitName(key)
+	if r.Service != nil && r.Service.Unit != "" {
+		unit = r.Service.Unit
+	}
+
+	return serving{
+		proxyProvider: p,
+		unit:          unit,
+		check: resource.ProxyCheck{
+			Command: p.Check(filepath.Join(e.link(key), "bin")),
+			Refusal: p.Refusal,
+		},
+	}, nil
+}
+
+// proxyCheck returns how the proxy that runs as a unit checks its config,
+// for a resource that state records with its unit alone. A unit that no
+// proxy of the catalog runs as has no check, and what state records of it
+// goes untested.
+func (e *Engine) proxyCheck(unit string) resource.ProxyCheck {
 	for _, r := range e.recipes.List() {
-		if r.Proxy == nil || r.Service == nil || r.Service.Unit != unit {
+		if r.Proxy == nil || r.Service == nil {
 			continue
 		}
 
-		if p, err := provider(r); err == nil {
-			return p.Check()
+		if s, err := e.serving(r); err == nil && s.unit == unit {
+			return s.check
 		}
 	}
 
-	return host.Command{}
+	return resource.ProxyCheck{}
 }
 
 // proxyFor returns the recipe of the proxy that serves an instance's route,
@@ -127,7 +180,7 @@ func (e *Engine) proxyFor(key state.Key, req Request) (*recipe.Recipe, error) {
 func (i installed) serves() bool {
 	p, err := provider(i.recipe)
 
-	return err == nil && records(i.resources, resource.KindProxyFile, p.Server().Path)
+	return err == nil && records(i.resources, resource.KindProxyFile, p.ServerPath())
 }
 
 // routed reports whether state records a route of the instance in the
@@ -258,7 +311,7 @@ func (i *instance) server() (string, error) {
 		return "", err
 	}
 
-	return p.Server().Path, nil
+	return p.ServerPath(), nil
 }
 
 // resolveRoute sets what an instance whose recipe declares a route gets from
@@ -375,7 +428,7 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 		return nil, errors.Wrap(err, "could not render route port of recipe: %s", i.recipe.Name)
 	}
 
-	serving, err := provider(i.proxy)
+	serving, err := e.serving(i.proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -391,13 +444,25 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 		return nil, errors.Wrap(err, "could not route instance: %s", i.key)
 	}
 
-	return []managed{e.proxyFile(serving, i.proxy.Service.Unit, file, proxyFilePerm, resource.Owner{})}, nil
+	return []managed{e.proxyFile(serving, file, proxyFilePerm, resource.Owner{})}, nil
 }
 
 // proxyFile makes a resource of a file of a proxy's config. The proxy checks
 // its config after each write, as its kind has it do, and reloads.
-func (e *Engine) proxyFile(p proxyProvider, unit string, file proxy.File, perm resource.Perm, owner resource.Owner) *resource.ProxyFile {
-	return resource.NewProxyFile(e.host, e.host, p.Check(), unit, file.Path, []byte(file.Content), perm, owner)
+func (e *Engine) proxyFile(p serving, file proxy.File, perm resource.Perm, owner resource.Owner) *resource.ProxyFile {
+	return resource.NewProxyFile(e.host, e.host, p.check, p.unit, file.Path, []byte(file.Content), perm, owner)
+}
+
+// site is what the proxy is told of the machine it serves: the name it is
+// reached by, and what goes with a certificate for it. A proxy whose
+// recipe has no domain serves plain http.
+func (i *instance) site() proxy.Site {
+	return proxy.Site{
+		Domain:    i.inputs[recipe.ProxyDomainInput],
+		Email:     i.inputs[recipe.ProxyEmailInput],
+		Authority: i.inputs[recipe.ProxyServerInput],
+		Redirect:  i.inputs[recipe.ProxyRedirectInput] == "true",
+	}
 }
 
 // proxyConfig builds what a proxy has beside its package: the directories
@@ -410,12 +475,10 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 		return nil, nil
 	}
 
-	p, err := provider(i.recipe)
+	p, err := e.serving(i.recipe)
 	if err != nil {
 		return nil, err
 	}
-
-	unit := i.unit()
 
 	// The logins are for the proxy to read, and for no one else.
 	reader, err := e.host.LookupUser(p.User())
@@ -428,6 +491,11 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 		return nil, errors.Wrap(err, "could not plan instance: %s", i.key)
 	}
 
+	server, err := p.Server(i.site())
+	if err != nil {
+		return nil, errors.MarkInvalid(errors.Wrap(err, "could not plan instance: %s", i.key))
+	}
+
 	root := resource.Owner{}
 
 	var config []managed
@@ -436,8 +504,10 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 		config = append(config, resource.NewDir(e.host, dir, proxyDirPerm, root))
 	}
 
-	if link, parked := p.DefaultSite(); link != "" {
-		site, err := e.disabledSite(i, p, unit, link, parked)
+	if packaged, ok := p.proxyProvider.(sited); ok {
+		link, parked := packaged.DefaultSite()
+
+		site, err := e.disabledSite(i, p, link, parked)
 		if err != nil {
 			return nil, err
 		}
@@ -446,31 +516,32 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 	}
 
 	return append(config,
-		e.proxyFile(p, unit, logins, proxyLoginsPerm, resource.Owner{GID: reader.GID}),
-		e.proxyFile(p, unit, p.Server(), proxyFilePerm, root),
+		e.proxyFile(p, logins, proxyLoginsPerm, resource.Owner{GID: reader.GID}),
+		e.proxyFile(p, server, proxyFilePerm, root),
 	), nil
 }
 
 // disabledSite turns off the package's default site, whose link is at link
 // and is kept at parked meanwhile. State keeps where it is kept, which a
 // remove puts back from.
-func (e *Engine) disabledSite(i *instance, p proxyProvider, unit, link, parked string) (managed, error) {
+func (e *Engine) disabledSite(i *instance, p serving, link, parked string) (managed, error) {
 	if i.recorded != nil {
 		for _, r := range i.recorded.Resources {
 			if r.Kind != resource.KindDisabledSite || r.ID != link {
 				continue
 			}
 
-			site, err := resource.LoadDisabledSite(e.host, e.host, e.proxyCheck, r.ID, r.Attrs)
+			// The site is this proxy's, whatever unit state has for it.
+			site, err := resource.LoadDisabledSite(e.host, e.host, func(string) resource.ProxyCheck { return p.check }, r.ID, r.Attrs)
 			if err != nil {
 				return nil, errors.Wrap(err, "could not read state")
 			}
 
-			site.Unit = unit
+			site.Unit = p.unit
 
 			return site, nil
 		}
 	}
 
-	return resource.NewDisabledSite(e.host, e.host, p.Check(), unit, link, parked), nil
+	return resource.NewDisabledSite(e.host, e.host, p.check, p.unit, link, parked), nil
 }

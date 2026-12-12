@@ -15,73 +15,70 @@ type Nginx struct{}
 // inside http on both distros, and the rest is bale's own directory, which
 // the package and the admin leave alone.
 const (
-	// NginxServerPath holds the server that takes every request on port 80
+	// nginxServerPath holds the server that takes every request on port 80
 	// and reads the routes.
-	NginxServerPath = "/etc/nginx/conf.d/bale.conf"
-	// NginxLoginsPath holds the login in front of the routes.
-	NginxLoginsPath = NginxDir + "/htpasswd"
-	// NginxDefaultSite is the link of the site the package turns on, which
+	nginxServerPath = "/etc/nginx/conf.d/bale.conf"
+	// nginxLoginsPath holds the login in front of the routes.
+	nginxLoginsPath = nginxDir + "/htpasswd"
+	// nginxDefaultSite is the link of the site the package turns on, which
 	// claims the same requests as bale's server.
-	NginxDefaultSite = "/etc/nginx/sites-enabled/default"
-	// NginxParkedSite is where bale keeps that link while the site is off.
-	NginxParkedSite = NginxDir + "/default-site"
-	// NginxUser is the user nginx's workers run as, who reads the logins.
-	NginxUser = "www-data"
+	nginxDefaultSite = "/etc/nginx/sites-enabled/default"
+	// nginxParkedSite is where bale keeps that link while the site is off.
+	nginxParkedSite = nginxDir + "/default-site"
+	// nginxUser is the user nginx's workers run as, who reads the logins.
+	nginxUser = "www-data"
 
-	// NginxDir holds what is bale's alone, and NginxRoutesDir the routes.
-	NginxDir       = "/etc/nginx/bale"
-	NginxRoutesDir = NginxDir + "/routes"
+	// nginxDir holds what is bale's alone, and nginxRoutesDir the routes.
+	nginxDir       = "/etc/nginx/bale"
+	nginxRoutesDir = nginxDir + "/routes"
 
-	// NginxTLSServerPath holds the server that takes every request on port
+	// nginxTLSServerPath holds the server that takes every request on port
 	// 443, once the machine has a certificate.
-	NginxTLSServerPath = "/etc/nginx/conf.d/bale-tls.conf"
-	// NginxRedirectDir holds what the server on port 80 reads ahead of its
-	// routes, and NginxRedirectPath what sends its requests on to https.
-	NginxRedirectDir  = NginxDir + "/redirect"
-	NginxRedirectPath = NginxRedirectDir + "/https.conf"
-	// ChallengeDir is where the answer to a certificate authority's
-	// question goes, which the server on port 80 hands out. It is outside
-	// /etc, since it holds nothing but what an apply puts there and takes
-	// away again.
-	ChallengeDir = "/var/lib/bale/acme-challenge"
+	nginxTLSServerPath = "/etc/nginx/conf.d/bale-tls.conf"
+	// nginxRedirectDir holds what the server on port 80 reads ahead of its
+	// routes, and nginxRedirectPath what sends its requests on to https.
+	nginxRedirectDir  = nginxDir + "/redirect"
+	nginxRedirectPath = nginxRedirectDir + "/https.conf"
 )
-
-// challengePath is where a certificate authority asks for the proof that a
-// machine answers for a name, as RFC 8555 has it.
-const challengePath = "/.well-known/acme-challenge/"
-
-// ChallengeFile is where the answer for a token goes.
-func ChallengeFile(token string) string {
-	return ChallengeDir + "/" + token
-}
 
 // Check has nginx read its whole config and say what is wrong with it, and
 // nothing when it is fine. The path is where Debian and Ubuntu put nginx:
 // bale may run with a PATH that leaves /usr/sbin out.
-func (Nginx) Check() host.Command {
+func (Nginx) Check(_ string) host.Command {
 	return host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}
+}
+
+// Refusal is what nginx printed when it refused its config: with -q it
+// prints what is wrong, and nothing else.
+func (Nginx) Refusal(output string) string {
+	return strings.TrimSpace(output)
+}
+
+// ServerPath is where the server that reads the routes is.
+func (Nginx) ServerPath() string {
+	return nginxServerPath
 }
 
 // User is the user nginx's workers run as, who reads the logins.
 func (Nginx) User() string {
-	return NginxUser
+	return nginxUser
 }
 
 // Dirs are the directories that hold bale's part of the config, in the
 // order they are made.
 func (Nginx) Dirs() []string {
-	return []string{NginxDir, NginxRoutesDir}
+	return []string{nginxDir, nginxRoutesDir}
 }
 
 // DefaultSite is the link of the site the package turns on, which bale's
 // server takes the place of, and where bale keeps the link meanwhile.
 func (Nginx) DefaultSite() (link, parked string) {
-	return NginxDefaultSite, NginxParkedSite
+	return nginxDefaultSite, nginxParkedSite
 }
 
 // RoutePath is where the route of an instance is.
 func (Nginx) RoutePath(instance string) string {
-	return NginxRoutesDir + "/" + instance + ".conf"
+	return nginxRoutesDir + "/" + instance + ".conf"
 }
 
 const nginxHeader = "# Written by bale, which writes it again on every apply. A change made here is lost.\n"
@@ -89,8 +86,11 @@ const nginxHeader = "# Written by bale, which writes it again on every apply. A 
 // Server returns the server that takes every request on port 80 that no
 // other server names, and reads the routes into it. A request for no route
 // gets a 404.
-func (Nginx) Server() File {
-	return File{Path: NginxServerPath, Content: nginxHeader + `
+//
+// It is the same for every site: with a domain, a server of its own takes
+// port 443, once bale has the certificate it serves with.
+func (Nginx) Server(_ Site) (File, error) {
+	return File{Path: nginxServerPath, Content: nginxHeader + `
 # An app that talks over a WebSocket asks for an upgrade, and the others get
 # a connection that closes.
 map $http_upgrade $bale_connection {
@@ -117,15 +117,15 @@ server {
 
     # With a certificate, what sends every other request on to https. The
     # directory is there with a certificate alone.
-    include ` + NginxRedirectDir + `/*.conf;
+    include ` + nginxRedirectDir + `/*.conf;
 
-    include ` + NginxRoutesDir + `/*.conf;
+    include ` + nginxRoutesDir + `/*.conf;
 
     location / {
         return 404;
     }
 }
-`}
+`}, nil
 }
 
 // TLSServer returns the server that takes every request on port 443
@@ -135,7 +135,7 @@ server {
 // The protocols are named here, since the nginx.conf of the older releases
 // still allows TLS 1.0.
 func (Nginx) TLSServer(certificate, key string) File {
-	return File{Path: NginxTLSServerPath, Content: nginxHeader + `
+	return File{Path: nginxTLSServerPath, Content: nginxHeader + `
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
@@ -147,7 +147,7 @@ server {
 
     absolute_redirect off;
 
-    include ` + NginxRoutesDir + `/*.conf;
+    include ` + nginxRoutesDir + `/*.conf;
 
     location / {
         return 404;
@@ -169,7 +169,7 @@ func (Nginx) Redirect(domain string) (File, error) {
 		return File{}, err
 	}
 
-	return File{Path: NginxRedirectPath, Content: nginxHeader + `
+	return File{Path: nginxRedirectPath, Content: nginxHeader + `
 if ($uri !~ "^` + regexp.QuoteMeta(challengePath) + `") {
     return 301 https://` + domain + `$request_uri;
 }
@@ -178,7 +178,7 @@ if ($uri !~ "^` + regexp.QuoteMeta(challengePath) + `") {
 
 // The login in front of a route. The app never gets it.
 const nginxLogin = `    auth_basic "bale";
-    auth_basic_user_file ` + NginxLoginsPath + `;
+    auth_basic_user_file ` + nginxLoginsPath + `;
 
     # The login is the proxy's, and the app has no use for it.
     proxy_set_header Authorization "";
@@ -222,7 +222,8 @@ const nginxForward = `    proxy_http_version 1.1;
 // Route returns the locations of a route. The app is told its base
 // URL, so the request goes on as it came, with its path whole, unless the
 // route strips it: a proxy_pass that ends in a path has nginx put that path
-// in place of the location's.
+// in place of the location's. nginx then sends the path on as it reads it,
+// decoded, so a %2F in it reaches the app as a slash.
 //
 // A path that skips the login gets two locations of its own: the path
 // itself, and what is under it, which nginx picks over the route's for
@@ -299,5 +300,5 @@ func (Nginx) Logins(user, hash string) (File, error) {
 		return File{}, err
 	}
 
-	return File{Path: NginxLoginsPath, Content: user + ":" + hash + "\n"}, nil
+	return File{Path: nginxLoginsPath, Content: user + ":" + hash + "\n"}, nil
 }

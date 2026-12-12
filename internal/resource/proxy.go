@@ -30,6 +30,31 @@ type proxyFiles interface {
 	Rename(oldname, newname string) error
 }
 
+// ProxyCheck is how a kind of proxy checks its config.
+type ProxyCheck struct {
+	// Command has the proxy read its whole config. It exits with an error,
+	// and says why, for a config that would not load.
+	Command host.Command
+	// Refusal picks what is wrong with the config out of what the command
+	// printed as it failed, for a proxy that prints more than that. With
+	// none, all it printed is what is wrong.
+	Refusal func(output string) string
+}
+
+// refusal is what the proxy said is wrong with its config.
+func (c ProxyCheck) refusal(output string) string {
+	if c.Refusal == nil {
+		return strings.TrimSpace(output)
+	}
+
+	return c.Refusal(output)
+}
+
+// program is the proxy that is asked, for an error.
+func (c ProxyCheck) program() string {
+	return filepath.Base(c.Command.Name)
+}
+
 // refusedError is a config the proxy would not load.
 type refusedError struct {
 	// program is the proxy that was asked, what names the change that was
@@ -57,21 +82,21 @@ func isRefused(err error) bool {
 // unit, which is nginx-common's, until an autoremove. Nothing reads the
 // config then, and there is nothing to test. A resource from state whose
 // proxy this bale does not know has no command, and nothing to test with.
-func checkConfig(ctx context.Context, server proxyServer, check host.Command, what string) error {
-	if check.Name == "" {
+func checkConfig(ctx context.Context, server proxyServer, check ProxyCheck, what string) error {
+	if check.Command.Name == "" {
 		return nil
 	}
 
-	program := filepath.Base(check.Name)
+	program := check.program()
 
-	res, err := server.Run(ctx, check)
+	res, err := server.Run(ctx, check.Command)
 
 	switch {
 	case err == nil, errors.Is(err, fs.ErrNotExist):
 		return nil
 	default:
 		if _, exited := errors.AsType[*host.ExitError](err); exited {
-			return &refusedError{program: program, what: what, output: strings.TrimSpace(res.Stderr)}
+			return &refusedError{program: program, what: what, output: check.refusal(res.Stderr)}
 		}
 
 		return errors.Wrap(err, "could not test the config of %s", program)
@@ -83,7 +108,11 @@ func checkConfig(ctx context.Context, server proxyServer, check host.Command, wh
 //
 // A machine whose proxy is gone has nothing that reads the config, and a
 // unit that does not run reads it when it starts.
-func settle(ctx context.Context, server proxyServer, check host.Command, unit, what string) error {
+//
+// A proxy this bale does not know has no command to test its config with,
+// so the reload is the first to read it. One that fails is then the config
+// refused, by the unit, which is the one name bale has for that proxy.
+func settle(ctx context.Context, server proxyServer, check ProxyCheck, unit, what string) error {
 	state, err := server.UnitState(ctx, unit)
 	if err != nil {
 		return errors.Wrap(err, "could not check unit: %s", unit)
@@ -102,7 +131,16 @@ func settle(ctx context.Context, server proxyServer, check host.Command, unit, w
 	}
 
 	if err := server.ReloadUnit(ctx, unit); err != nil {
-		return errors.Wrap(err, "could not have %s take %s", filepath.Base(check.Name), what)
+		if check.Command.Name != "" {
+			return errors.Wrap(err, "could not have %s take %s", check.program(), what)
+		}
+
+		// A reload that was cut short says nothing of the config.
+		if ctx.Err() != nil {
+			return errors.Wrap(err, "could not have %s take %s", unit, what)
+		}
+
+		return &refusedError{program: unit, what: what, output: err.Error()}
 	}
 
 	return nil
@@ -121,7 +159,7 @@ type ProxyFile struct {
 
 	// check has the proxy read its whole config. State keeps none: the
 	// kind of proxy that runs as Unit gives it.
-	check host.Command
+	check ProxyCheck
 	// reread has Apply tell the proxy of a file that is as it should be.
 	reread bool
 
@@ -137,14 +175,14 @@ func (p *ProxyFile) Reread() {
 
 // NewProxyFile builds a file of the config of the proxy that runs as unit,
 // which reads its whole config when it is run as check.
-func NewProxyFile(files fileFiles, server proxyServer, check host.Command, unit, path string, content []byte, perm Perm, owner Owner) *ProxyFile {
+func NewProxyFile(files fileFiles, server proxyServer, check ProxyCheck, unit, path string, content []byte, perm Perm, owner Owner) *ProxyFile {
 	return &ProxyFile{Unit: unit, File: NewFile(files, path, content, ModeManaged, perm, owner), check: check, server: server}
 }
 
 // LoadProxyFile builds a file of the proxy's from what state keeps of it.
 // State keeps the unit, and checkOf gives the command that has the proxy
 // that runs as it check its config.
-func LoadProxyFile(files fileFiles, server proxyServer, checkOf func(unit string) host.Command, id string, attrs jsontext.Value) (*ProxyFile, error) {
+func LoadProxyFile(files fileFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*ProxyFile, error) {
 	var recorded struct {
 		Unit string         `json:"unit"`
 		File jsontext.Value `json:"file"`
@@ -279,7 +317,7 @@ type DisabledSite struct {
 	Parked string `json:"parked"`
 
 	// check has nginx read its whole config, as ProxyFile's does.
-	check host.Command
+	check ProxyCheck
 	// applied says an apply turned the site off before, as state records.
 	applied bool
 
@@ -290,13 +328,13 @@ type DisabledSite struct {
 // NewDisabledSite turns off the site whose link is path, and keeps the link
 // at parked, for an instance that has not done so before. One that has is
 // loaded from state.
-func NewDisabledSite(files proxyFiles, server proxyServer, check host.Command, unit, path, parked string) *DisabledSite {
+func NewDisabledSite(files proxyFiles, server proxyServer, check ProxyCheck, unit, path, parked string) *DisabledSite {
 	return &DisabledSite{Path: path, Unit: unit, Parked: parked, check: check, files: files, server: server}
 }
 
 // LoadDisabledSite builds a disabled site from what state keeps of it, with
 // the check of the proxy that runs as its unit.
-func LoadDisabledSite(files proxyFiles, server proxyServer, checkOf func(unit string) host.Command, id string, attrs jsontext.Value) (*DisabledSite, error) {
+func LoadDisabledSite(files proxyFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*DisabledSite, error) {
 	d := &DisabledSite{Path: id, applied: true, files: files, server: server}
 
 	if err := json.Unmarshal(attrs, d); err != nil {

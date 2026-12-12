@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -75,7 +74,7 @@ type Certificate struct {
 	Unit string `json:"unit"`
 
 	// check has the proxy read its whole config, as ProxyFile's does.
-	check host.Command
+	check ProxyCheck
 	// reread has Apply tell the proxy of a certificate that is as it
 	// should be.
 	reread bool
@@ -86,7 +85,7 @@ type Certificate struct {
 	now    func() time.Time
 }
 
-func NewCertificate(files certificateFiles, server proxyServer, authority issuer, check host.Command, unit, dir, account, domain, directory, email string) *Certificate {
+func NewCertificate(files certificateFiles, server proxyServer, authority issuer, check ProxyCheck, unit, dir, account, domain, directory, email string) *Certificate {
 	return &Certificate{
 		Domain:  domain,
 		Dir:     dir,
@@ -105,7 +104,7 @@ func NewCertificate(files certificateFiles, server proxyServer, authority issuer
 // LoadCertificate builds a certificate from what state keeps of it, with
 // the check of the proxy that runs as its unit. It can be deleted and
 // restored, and asks no authority for anything.
-func LoadCertificate(files certificateFiles, server proxyServer, checkOf func(unit string) host.Command, id string, attrs jsontext.Value) (*Certificate, error) {
+func LoadCertificate(files certificateFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*Certificate, error) {
 	c := &Certificate{Domain: id, files: files, server: server, now: time.Now}
 
 	if err := json.Unmarshal(attrs, c); err != nil {
