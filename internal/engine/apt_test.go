@@ -154,8 +154,10 @@ func TestInstall_Packages(t *testing.T) {
 	plan, err := e.Install(t.Context(), toolRequest)
 	require.NoError(t, err)
 
-	// The packages come before the app, so a remove takes them last.
+	// The packages come before the app, so a remove takes them last. The
+	// first is bale's own, for the download.
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"create package jq",
 		"none package tree",
 		"create artifact " + toolLink,
@@ -166,7 +168,7 @@ func TestInstall_Packages(t *testing.T) {
 	assert.Equal(t, map[string]string{"jq": "manual", "libjq1": "auto", "tree": "manual"}, marks(t, f, "jq", "libjq1", "tree"))
 
 	// tree was there before bale, so it is not bale's to hand back.
-	assert.Equal(t, map[string]string{"jq": `{"installed_by_bale":true}`, "tree": `{}`}, packageAttrs(t, repo, toolKey))
+	assert.Equal(t, map[string]string{"ca-certificates": `{}`, "jq": `{"installed_by_bale":true}`, "tree": `{}`}, packageAttrs(t, repo, toolKey))
 
 	// An apply with nothing to install runs no apt at all, so another apt
 	// run holding its locks is in nobody's way.
@@ -189,8 +191,8 @@ func TestInstall_Packages_TakenOver(t *testing.T) {
 	plan, err := e.Install(t.Context(), toolRequest)
 	require.NoError(t, err)
 
-	assert.Equal(t, "update package tree", summary(plan)[1])
-	assert.Equal(t, []resource.Difference{{Field: "mark", Have: "auto", Want: "manual"}}, plan.Steps[1].Differences)
+	assert.Equal(t, "update package tree", summary(plan)[2])
+	assert.Equal(t, []resource.Difference{{Field: "mark", Have: "auto", Want: "manual"}}, plan.Steps[2].Differences)
 
 	assert.Equal(t, map[string]string{"tree": "manual"}, marks(t, f, "tree"))
 	assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["tree"])
@@ -226,6 +228,8 @@ func TestRemove_Packages(t *testing.T) {
 				"step_done keep package tree",
 				"step keep package jq",
 				"step_done keep package jq",
+				"step keep package ca-certificates",
+				"step_done keep package ca-certificates",
 			}, *events)
 
 			_, err = repo.FindByKey(toolKey)
@@ -255,7 +259,7 @@ func TestRemove_Packages_Shared(t *testing.T) {
 			plan, err := e.Install(t.Context(), tool2Request)
 			require.NoError(t, err)
 
-			assert.Equal(t, []string{"none package jq", "none package tree"}, summary(plan)[:2])
+			assert.Equal(t, []string{"none package jq", "none package tree"}, summary(plan)[1:3])
 
 			// The second instance finds jq installed by hand, and knows
 			// from the first that bale did that.
@@ -288,7 +292,7 @@ func TestInstall_Packages_OthersDisagree(t *testing.T) {
 	plan, err := e.Install(t.Context(), toolRequest)
 	require.NoError(t, err)
 
-	assert.Equal(t, "none package jq", summary(plan)[0])
+	assert.Equal(t, "none package jq", summary(plan)[1])
 	assert.JSONEq(t, `{"installed_by_bale":true}`, packageAttrs(t, repo, toolKey)["jq"])
 
 	// The other two still need it.
@@ -425,7 +429,7 @@ func TestInstall_Packages_InstalledByHandSincePlan(t *testing.T) {
 
 	plan, err := e.Install(t.Context(), toolRequest)
 	require.NoError(t, err)
-	assert.Equal(t, "create package jq", summary(plan)[0])
+	assert.Equal(t, "create package jq", summary(plan)[1])
 
 	assert.JSONEq(t, `{}`, packageAttrs(t, repo, toolKey)["jq"])
 
@@ -539,7 +543,7 @@ func TestInstall_Packages_Release(t *testing.T) {
 			plan, err := e.Install(t.Context(), toolRequest)
 			require.NoError(t, err)
 
-			assert.Equal(t, []string{"create package jq", "create package " + tt.want}, summary(plan)[:2])
+			assert.Equal(t, []string{"create package jq", "create package " + tt.want}, summary(plan)[1:3])
 			assert.Equal(t, map[string]string{tt.want: "manual"}, marks(t, f, tt.want))
 		})
 	}
@@ -831,7 +835,7 @@ func TestInstall_Packages_Killed(t *testing.T) {
 		})
 
 		// State knew of jq before apt ran, and that bale installed it.
-		assert.Equal(t, map[string]string{"jq": `{"installed_by_bale":true}`}, packageAttrs(t, repo, toolKey))
+		assert.Equal(t, map[string]string{"ca-certificates": `{}`, "jq": `{"installed_by_bale":true}`}, packageAttrs(t, repo, toolKey))
 		assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 
 		return f, repo
@@ -846,7 +850,7 @@ func TestInstall_Packages_Killed(t *testing.T) {
 		plan, err := e.Install(t.Context(), toolRequest)
 		require.NoError(t, err)
 
-		assert.Equal(t, []string{"none package jq", "none package tree"}, summary(plan)[:2])
+		assert.Equal(t, []string{"none package jq", "none package tree"}, summary(plan)[1:3])
 
 		// jq looks as if it were there before bale, and state still knows
 		// better.
@@ -914,7 +918,7 @@ func TestRepair_Packages(t *testing.T) {
 
 			plan, err := e.Doctor(t.Context(), toolKey)
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantStep, summary(plan)[0])
+			assert.Equal(t, tt.wantStep, summary(plan)[1])
 
 			_, err = e.Repair(t.Context(), toolKey)
 			require.NoError(t, err)
@@ -951,7 +955,7 @@ func TestPackages_StateErrors(t *testing.T) {
 		require.ErrorContains(t, err, "could not remove instance: ze0s/tool: could not list instances: disk on fire")
 
 		// The remove stopped before it took anything away.
-		assert.Equal(t, []string{"package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
+		assert.Equal(t, []string{"package ca-certificates", "package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
 		assert.Equal(t, host.UnitActive, f.Unit(toolUnit).Active)
 		assert.Equal(t, map[string]string{"jq": "manual"}, marks(t, f, "jq"))
 	})
@@ -967,22 +971,48 @@ func TestPackages_StateErrors(t *testing.T) {
 
 		err = e.Remove(t.Context(), toolKey, false)
 		require.ErrorContains(t, err, "could not remove instance: ze0s/tool: could not read instance: ze0s/broken")
-		assert.Equal(t, []string{"package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
+		assert.Equal(t, []string{"package ca-certificates", "package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
 		assert.Equal(t, host.UnitActive, f.Unit(toolUnit).Active)
 	})
 
-	// An instance with no package needs no other instance to go.
+	// An instance with no package needs no other instance to go. Its
+	// recipe lists none, and its build is a file on the machine, so bale
+	// fetches nothing for it either.
+	local := Request{Recipe: "tool", Owner: "ze0s", URL: "/srv/tool.tar.gz", SHA256: testSHA256}
+
 	t.Run("remove_without_packages", func(t *testing.T) {
 		e, f, repo := newToolEngine(t)
 		e.recipes = toolCatalog(t, strings.Replace(toolRecipe, "[apt]\npackages = [\"jq\", \"tree\"]\n", "", 1))
 
-		_, err := e.Install(t.Context(), toolRequest)
+		_, err := e.Install(t.Context(), local)
 		require.NoError(t, err)
+		assert.Empty(t, packageAttrs(t, repo, toolKey))
 
 		e.state = &listRepo{Repo: repo}
 
 		require.NoError(t, e.Remove(t.Context(), toolKey, false))
 		assert.False(t, f.Unit(toolUnit).Enabled)
+
+		_, err = repo.FindByKey(toolKey)
+		require.ErrorIs(t, err, state.ErrNotFound)
+	})
+
+	// A downloaded build records the CA certificates, which the machine had
+	// before bale. bale hands back none of its packages, so the remove needs
+	// no other instance either.
+	t.Run("remove_with_packages_from_before", func(t *testing.T) {
+		e, f, repo := newToolEngine(t)
+		e.recipes = toolCatalog(t, strings.Replace(toolRecipe, "[apt]\npackages = [\"jq\", \"tree\"]\n", "", 1))
+		f.PutPackage("ca-certificates", false)
+
+		_, err := e.Install(t.Context(), toolRequest)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"ca-certificates": "{}"}, packageAttrs(t, repo, toolKey))
+
+		e.state = &listRepo{Repo: repo}
+
+		require.NoError(t, e.Remove(t.Context(), toolKey, false))
+		assert.Equal(t, map[string]string{"ca-certificates": "manual"}, marks(t, f, "ca-certificates"))
 
 		_, err = repo.FindByKey(toolKey)
 		require.ErrorIs(t, err, state.ErrNotFound)
@@ -994,7 +1024,7 @@ func TestPackages_StateErrors(t *testing.T) {
 		e.recipes = toolCatalog(t, strings.Replace(toolRecipe, "[apt]\npackages = [\"jq\", \"tree\"]\n", "", 1))
 		e.host = &breakOnStart{Fake: f}
 
-		_, err := e.Install(t.Context(), toolRequest)
+		_, err := e.Install(t.Context(), local)
 		require.ErrorContains(t, err, "unit failed to start")
 		assert.NotContains(t, err.Error(), "could not undo")
 
@@ -1013,7 +1043,7 @@ func TestPackages_StateErrors(t *testing.T) {
 		require.ErrorContains(t, err, "could not read instance: ze0s/broken")
 
 		assert.Equal(t, map[string]string{"jq": "manual", "tree": "manual"}, marks(t, f, "jq", "tree"))
-		assert.Equal(t, []string{"package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
+		assert.Equal(t, []string{"package ca-certificates", "package jq", "package tree", "artifact " + toolLink, "unit " + toolUnit}, recordedOf(t, repo, toolKey))
 	})
 
 	// badPackage is a package as no bale records it.

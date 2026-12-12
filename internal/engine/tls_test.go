@@ -184,7 +184,11 @@ func TestInstall_Proxy_Domain(t *testing.T) {
 		"create dir " + tlsRedirects,
 		"create proxy_file " + tlsRedirect,
 		"create timer bale-renew.timer",
-	}, summary(plan)[6:])
+	}, summary(plan)[7:])
+
+	// bale checks the authority against the machine's CA certificates, so
+	// their package is the instance's while it has a domain.
+	assert.Equal(t, []string{"none package ca-certificates", "create package nginx"}, summary(plan)[1:3])
 
 	assert.Equal(t, []string{tlsAuthority + " me@example.com " + tlsDomain}, authority.Asked)
 
@@ -333,6 +337,9 @@ func TestInstall_Proxy_DomainRemoved(t *testing.T) {
 		"keep dir " + tlsRedirects,
 		"delete proxy_file " + tlsServer,
 		"keep certificate " + tlsDomain,
+		// Without a domain bale asks no authority, and needs no
+		// certificates to check one against.
+		"keep package ca-certificates",
 	}, changes(plan))
 
 	missing(t, f, tlsServer, tlsRedirect, tlsTimer, tlsService)

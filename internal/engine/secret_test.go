@@ -566,6 +566,7 @@ func TestInstall_Secrets_Derived(t *testing.T) {
 	// The seeded config keeps the form it was seeded with.
 	assert.Equal(t, []string{
 		"update file " + keeperSecrets,
+		"none package ca-certificates",
 		"none artifact " + testStateDir + "/instances/ze0s/keeper/current",
 		"none dir " + keeperConfig,
 		"none file " + keeperConfig + "/keeper.conf",

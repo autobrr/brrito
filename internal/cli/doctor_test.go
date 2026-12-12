@@ -61,6 +61,7 @@ ze0s/second: ok
 		"health": "http://127.0.0.1:7474/healthz",
 		"changes": true,
 		"steps": [
+			{"action": "none", "kind": "package", "id": "ca-certificates"},
 			{"action": "none", "kind": "artifact", "id": "/var/lib/bale/instances/ze0s/demo/current"},
 			{"action": "none", "kind": "dir", "id": "/home/ze0s/.config/demo"},
 			{"action": "none", "kind": "file", "id": "/home/ze0s/.config/demo/config.toml"},

@@ -69,7 +69,7 @@ func TestPlan_Variants(t *testing.T) {
 			assert.Equal(t, tt.wantVariants, plan.Instance.Variants)
 			assert.Equal(t, tt.wantURL, plannedArtifact(t, plan).URL)
 
-			build, ok := plan.Steps[1].resource.(*resource.File)
+			build, ok := plan.Steps[2].resource.(*resource.File)
 			require.True(t, ok)
 			assert.Equal(t, sum("libtorrent="+tt.wantVariants["libtorrent"]+"\n"), build.SHA256, "the variant reaches templates")
 		})
@@ -99,15 +99,16 @@ func TestInstall_Variants_Recorded(t *testing.T) {
 	assert.Equal(t, "5.3.0", plan.Instance.Version)
 	assert.Equal(t, "https://example.com/5.3.0_v2.1/torrent", plannedArtifact(t, plan).URL)
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"update artifact /var/lib/bale/instances/ze0s/torrent/current",
 		"update file /home/ze0s/.config/torrent/build.conf",
 		"none unit bale-torrent.service",
 	}, summary(plan))
 
 	// Both store directories are 5.3.0, so the variant says what changes.
-	require.Len(t, plan.Steps[0].Differences, 2)
-	assert.Equal(t, resource.Difference{Field: "variants.libtorrent", Have: "1.2", Want: "2.1"}, plan.Steps[0].Differences[0])
-	assert.Equal(t, "artifact", plan.Steps[0].Differences[1].Field)
+	require.Len(t, plan.Steps[1].Differences, 2)
+	assert.Equal(t, resource.Difference{Field: "variants.libtorrent", Have: "1.2", Want: "2.1"}, plan.Steps[1].Differences[0])
+	assert.Equal(t, "artifact", plan.Steps[1].Differences[1].Field)
 
 	recorded, err = repo.FindByKey(state.Key{Owner: "ze0s", Name: "torrent"})
 	require.NoError(t, err)

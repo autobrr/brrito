@@ -46,6 +46,10 @@ const (
 	packageTimeout = 5 * time.Minute
 
 	balePath = "/usr/local/bin/bale"
+
+	// caBundle holds every CA certificate the machine trusts, once the
+	// ca-certificates package is installed.
+	caBundle = "/etc/ssl/certs/ca-certificates.crt"
 )
 
 // launch returns a booted instance with the binary under test installed as
@@ -86,11 +90,9 @@ func launch(t *testing.T) *incus.Instance {
 	return instance
 }
 
-// online waits until the instance reaches the internet and trusts what it
-// finds there, which a test that downloads a release needs. An instance has
-// booted before its network is up, and a minimal image may come without the
-// certificates a TLS download is checked against.
-func online(t *testing.T, instance *incus.Instance) {
+// connected waits until the instance reaches the internet. An instance has
+// booted before its network is up.
+func connected(t *testing.T, instance *incus.Instance) {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(t.Context(), onlineTimeout)
@@ -102,7 +104,7 @@ func online(t *testing.T, instance *incus.Instance) {
 	for {
 		_, err := instance.Exec(ctx, "timeout", "5", "bash", "-c", connect)
 		if err == nil {
-			break
+			return
 		}
 
 		select {
@@ -111,12 +113,22 @@ func online(t *testing.T, instance *incus.Instance) {
 		case <-time.After(time.Second):
 		}
 	}
+}
 
-	if _, err := instance.Exec(ctx, "test", "-s", "/etc/ssl/certs/ca-certificates.crt"); err == nil {
+// online waits until the instance reaches the internet and trusts what it
+// finds there, which a test that downloads a release needs. A minimal image
+// may come without the certificates a TLS download is checked against.
+// TestNoCACertificates is the test that starts without them.
+func online(t *testing.T, instance *incus.Instance) {
+	t.Helper()
+
+	connected(t, instance)
+
+	if _, err := instance.Exec(t.Context(), "test", "-s", caBundle); err == nil {
 		return
 	}
 
-	ctx, cancel = context.WithTimeout(t.Context(), packageTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), packageTimeout)
 	defer cancel()
 
 	_, err := instance.Exec(ctx, "sh", "-c", "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes ca-certificates")

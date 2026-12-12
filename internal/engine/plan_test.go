@@ -70,6 +70,7 @@ func TestPlan_NewInstance(t *testing.T) {
 	}, plan.Instance)
 
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"create artifact /var/lib/bale/instances/ze0s/demo/current",
 		"create dir /home/ze0s/.config/demo",
 		"create dir /home/ze0s/.config/demo/logs",
@@ -81,31 +82,31 @@ func TestPlan_NewInstance(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:7474/healthz", plan.Health)
 	assert.True(t, plan.Changes())
 
-	artifact, ok := plan.Steps[0].resource.(*resource.Artifact)
+	artifact, ok := plan.Steps[1].resource.(*resource.Artifact)
 	require.True(t, ok)
 	assert.Equal(t, "https://example.com/demo_2.0.0_linux_x86_64.tar.gz", artifact.URL)
 	assert.Equal(t, testStoreDir+"/demo/"+store.Artifact{Version: "2.0.0", SHA256: testSHA256, Format: store.FormatTarGz, Bins: []string{"demo"}}.ID(), artifact.Dir)
 
 	owner := resource.Owner{UID: 1000, GID: 1000}
 
-	dir, ok := plan.Steps[1].resource.(*resource.Dir)
+	dir, ok := plan.Steps[2].resource.(*resource.Dir)
 	require.True(t, ok)
 	assert.Equal(t, resource.Perm(0o700), dir.Perm)
 	assert.Equal(t, owner, dir.Owner)
 
 	// A directory whose recipe names no permission gets the usual one.
-	logs, ok := plan.Steps[2].resource.(*resource.Dir)
+	logs, ok := plan.Steps[3].resource.(*resource.Dir)
 	require.True(t, ok)
 	assert.Equal(t, resource.Perm(0o755), logs.Perm)
 
-	config, ok := plan.Steps[3].resource.(*resource.File)
+	config, ok := plan.Steps[4].resource.(*resource.File)
 	require.True(t, ok)
 	assert.Equal(t, resource.ModeSeed, config.Mode)
 	assert.Equal(t, resource.Perm(0o600), config.Perm)
 	assert.Equal(t, owner, config.Owner)
 	assert.Equal(t, sum("host = \"127.0.0.1\"\nport = 7474\n"), config.SHA256)
 
-	managed, ok := plan.Steps[4].resource.(*resource.File)
+	managed, ok := plan.Steps[5].resource.(*resource.File)
 	require.True(t, ok)
 	assert.Equal(t, resource.ModeManaged, managed.Mode)
 	assert.Equal(t, resource.Perm(0o644), managed.Perm)
@@ -208,6 +209,7 @@ func TestPlan_SecondInstance(t *testing.T) {
 	// Nothing of the second instance shares a name with the first, and it
 	// got ports of its own without being told any.
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"create artifact /var/lib/bale/instances/ze0s/demo-racing/current",
 		"create dir /home/ze0s/.config/demo-racing",
 		"create dir /home/ze0s/.config/demo-racing/logs",
@@ -323,6 +325,7 @@ func TestPlan_Recorded(t *testing.T) {
 	assert.Equal(t, map[string]string{"host": "0.0.0.0", "port": "7474", "peer_port": "51413"}, plan.Instance.Inputs)
 
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"create artifact /var/lib/bale/instances/ze0s/demo/current",
 		"create dir /home/ze0s/.config/demo",
 		"create dir /home/ze0s/.config/demo/logs",
@@ -560,7 +563,7 @@ func TestPlan_VersionLeftTheLock(t *testing.T) {
 			assert.Equal(t, "0.9.0", plan.Instance.Version)
 			assert.Equal(t, "127.0.0.1", plan.Instance.Inputs["host"])
 
-			artifact, ok := plan.Steps[0].resource.(*resource.Artifact)
+			artifact, ok := plan.Steps[1].resource.(*resource.Artifact)
 			require.True(t, ok)
 			assert.Equal(t, "https://example.com/demo_0.9.0.tar.gz", artifact.URL)
 			assert.Equal(t, testSHA256, artifact.SHA256)

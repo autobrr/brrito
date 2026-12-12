@@ -216,8 +216,9 @@ func demoCatalog(t *testing.T, recipeTOML string) *catalog.Catalog {
 	return c
 }
 
-// newEngine returns an engine on a machine that has one user and nothing
-// installed.
+// newEngine returns an engine on a machine that has one user and no app
+// installed. It has the CA certificates a download is checked against, as
+// most machines do, installed by hand.
 func newEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo) {
 	t.Helper()
 
@@ -226,6 +227,7 @@ func newEngine(t *testing.T) (*Engine, *host.Fake, *state.Repo) {
 	require.NoError(t, f.MkdirAll(testHome, 0o755))
 	require.NoError(t, f.Chown(testHome, 1000, 1000))
 	require.NoError(t, f.MkdirAll("/etc/systemd/system", 0o755))
+	f.PutPackage("ca-certificates", false)
 
 	return withEngine(t, f)
 }

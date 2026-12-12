@@ -25,6 +25,7 @@ delete file /home/ze0s/.config/demo/managed.conf
 keep file /home/ze0s/.config/demo/config.toml
 keep dir /home/ze0s/.config/demo
 delete artifact /var/lib/bale/instances/ze0s/demo/current
+keep package ca-certificates
 ze0s/demo is removed
 `,
 			wantConfig: true,
@@ -37,6 +38,7 @@ delete file /home/ze0s/.config/demo/managed.conf
 delete file /home/ze0s/.config/demo/config.toml
 delete dir /home/ze0s/.config/demo
 delete artifact /var/lib/bale/instances/ze0s/demo/current
+keep package ca-certificates
 ze0s/demo is removed
 `,
 		},
@@ -53,6 +55,8 @@ ze0s/demo is removed
 {"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"dir","id":"/home/ze0s/.config/demo"}
 {"type":"step","owner":"ze0s","name":"demo","action":"delete","kind":"artifact","id":"/var/lib/bale/instances/ze0s/demo/current"}
 {"type":"step_done","owner":"ze0s","name":"demo","action":"delete","kind":"artifact","id":"/var/lib/bale/instances/ze0s/demo/current"}
+{"type":"step","owner":"ze0s","name":"demo","action":"keep","kind":"package","id":"ca-certificates"}
+{"type":"step_done","owner":"ze0s","name":"demo","action":"keep","kind":"package","id":"ca-certificates"}
 `,
 		},
 	}

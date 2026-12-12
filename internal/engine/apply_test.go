@@ -237,6 +237,7 @@ func TestInstall_New(t *testing.T) {
 	assert.Equal(t, map[string]string{"host": "127.0.0.1", "port": "7474", "peer_port": "10000"}, instance.Inputs)
 
 	assert.Equal(t, []string{
+		"package ca-certificates",
 		"artifact " + demoLink,
 		"dir " + demoConfig,
 		"dir " + demoConfig + "/logs",
@@ -418,7 +419,7 @@ func TestInstall_Upgrade(t *testing.T) {
 	instance, err := repo.FindByKey(demoKey)
 	require.NoError(t, err)
 	assert.Equal(t, "2.0.0", instance.Version)
-	assert.Len(t, instance.Resources, 6)
+	assert.Len(t, instance.Resources, 7)
 
 	// The version before stays in the store, for a way back.
 	_, err = f.Stat(storeDir("1.0.0") + "/bin/demo")
@@ -866,7 +867,7 @@ func TestInstall_RolledBack_Retry(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, demoHome(), picture(t, f, testHome))
-	assert.Len(t, recorded(t, repo), 6)
+	assert.Len(t, recorded(t, repo), 7)
 }
 
 func TestInstall_RolledBack_Change(t *testing.T) {
@@ -1155,6 +1156,7 @@ func TestInstall_Killed(t *testing.T) {
 		// State knows of all that is on the machine, and the journal of
 		// what was there before.
 		assert.Equal(t, []string{
+			"package ca-certificates",
 			"artifact " + demoLink,
 			"dir " + demoConfig,
 			"dir " + demoConfig + "/logs",
@@ -1181,6 +1183,7 @@ func TestInstall_Killed(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, []string{
+			"none package ca-certificates",
 			"none artifact " + demoLink,
 			"none dir " + demoConfig,
 			"none dir " + demoConfig + "/logs",
@@ -1192,7 +1195,7 @@ func TestInstall_Killed(t *testing.T) {
 
 		assert.Equal(t, demoHome(), picture(t, f, testHome))
 		assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
-		assert.Len(t, recorded(t, repo), 6)
+		assert.Len(t, recorded(t, repo), 7)
 
 		_, err = f.Stat(demoJournal)
 		require.ErrorIs(t, err, syscall.ENOENT)
@@ -1358,6 +1361,7 @@ func TestInstall_Killed_Change(t *testing.T) {
 	})
 
 	assert.Equal(t, []string{
+		"package ca-certificates",
 		"artifact " + demoLink,
 		"dir " + demoConfig,
 		"dir " + demoConfig + "/logs",
@@ -1424,6 +1428,7 @@ func TestInstall_RolledBack_Killed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1.0.0", plan.Instance.Version)
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"none artifact " + demoLink,
 		"none dir " + demoConfig,
 		"none dir " + demoConfig + "/logs",
@@ -1517,7 +1522,7 @@ func TestInstall_UndoFails(t *testing.T) {
 
 	// State and the journal stay, as the account of what is left. The
 	// journal holds config files as they were, so only root reads it.
-	assert.Len(t, recorded(t, repo), 6)
+	assert.Len(t, recorded(t, repo), 7)
 
 	journal, err := f.Stat(demoJournal)
 	require.NoError(t, err)
@@ -1617,6 +1622,7 @@ func TestRepair(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
+		"none package ca-certificates",
 		"none artifact " + demoLink,
 		"none dir " + demoConfig,
 		"none dir " + demoConfig + "/logs",
@@ -1726,6 +1732,8 @@ func TestRemove(t *testing.T) {
 				"step_done keep dir " + demoConfig,
 				"step delete artifact " + demoLink,
 				"step_done delete artifact " + demoLink,
+				"step keep package ca-certificates",
+				"step_done keep package ca-certificates",
 			},
 		},
 		{
@@ -1748,6 +1756,8 @@ func TestRemove(t *testing.T) {
 				"step_done delete dir " + demoConfig,
 				"step delete artifact " + demoLink,
 				"step_done delete artifact " + demoLink,
+				"step keep package ca-certificates",
+				"step_done keep package ca-certificates",
 			},
 		},
 	}
@@ -1836,7 +1846,7 @@ func TestRemove_FailsHalfway(t *testing.T) {
 	_, untouched := errors.AsType[*UntouchedError](err)
 	assert.False(t, untouched, "the unit went before the remove failed")
 
-	assert.Equal(t, []string{"artifact " + demoLink, "dir " + demoConfig}, recorded(t, repo))
+	assert.Equal(t, []string{"package ca-certificates", "artifact " + demoLink, "dir " + demoConfig}, recorded(t, repo))
 
 	stuck.path = ""
 
@@ -1857,7 +1867,7 @@ func TestRemove_Reinstall(t *testing.T) {
 	require.NoError(t, err)
 
 	// The config that stayed is the user's, and a new install leaves it.
-	step := plan.Steps[3]
+	step := plan.Steps[4]
 	assert.Equal(t, "file", step.Kind)
 	assert.Equal(t, ActionNone, step.Action)
 
@@ -1867,7 +1877,7 @@ func TestRemove_Reinstall(t *testing.T) {
 
 	// What was there already is the instance's all the same, and goes
 	// with it on a purge.
-	assert.Len(t, recorded(t, repo), 6)
+	assert.Len(t, recorded(t, repo), 7)
 
 	require.NoError(t, e.Remove(t.Context(), demoKey, true))
 

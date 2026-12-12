@@ -292,7 +292,7 @@ remove ze0s/demo
 `, mustRun(t, a, "apply", "--dry-run"))
 
 	out = mustRun(t, a, "apply")
-	assert.True(t, strings.HasSuffix(out, "keep file /home/ze0s/.config/demo/config.toml\nkeep dir /home/ze0s/.config/demo\ndelete artifact /var/lib/bale/instances/ze0s/demo/current\nze0s/demo is removed\n"), out)
+	assert.True(t, strings.HasSuffix(out, "keep file /home/ze0s/.config/demo/config.toml\nkeep dir /home/ze0s/.config/demo\ndelete artifact /var/lib/bale/instances/ze0s/demo/current\nkeep package ca-certificates\nze0s/demo is removed\n"), out)
 
 	_, err := f.Stat(testConfig + "/config.toml")
 	require.NoError(t, err)

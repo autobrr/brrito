@@ -125,7 +125,7 @@ func withHooks(err error, hooks []error) error {
 // removal reads what a remove needs before its first step: the instance, and
 // the packages other instances need. Reading them first means a remove that
 // cannot read them leaves the app as it was. An instance with no package
-// reads none of them.
+// that bale installed reads none of them.
 func (e *Engine) removal(key state.Key) (*state.Instance, map[string]bool, error) {
 	instance, err := e.state.FindByKey(key)
 	if err != nil {
@@ -136,7 +136,7 @@ func (e *Engine) removal(key state.Key) (*state.Instance, map[string]bool, error
 		return nil, nil, err
 	}
 
-	if !recordsPackage(instance.Resources) {
+	if !recordsBalePackage(instance.Resources) {
 		return instance, nil, nil
 	}
 

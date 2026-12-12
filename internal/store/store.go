@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"io"
 	"io/fs"
@@ -31,6 +32,14 @@ var ErrChecksum = errors.Sentinel("checksum mismatch")
 var errStalled = errors.Sentinel("download stalled")
 
 const (
+	// CAPackage is the apt package that holds the CA certificates a download
+	// over https is checked against. Go reads them once per process, so it
+	// has to be installed before the first download of a run.
+	CAPackage = "ca-certificates"
+
+	// caBundle is where Go looks for them first on Debian and Ubuntu.
+	caBundle = "/etc/ssl/certs/ca-certificates.crt"
+
 	// stallTimeout is how long a server may send nothing. A download may take
 	// as long as it needs, but the apply lock is held all the while, and a
 	// connection that went quiet would hold it for good.
@@ -336,6 +345,10 @@ func (s *Store) transfer(ctx context.Context, rawURL, name string, stall *time.T
 			err = urlErr.Err
 		}
 
+		if s.noCertificates(err) {
+			return errors.Wrap(err, "could not download: %s: the machine has no CA certificates to check the server against, which the %s package installs", rawURL, CAPackage)
+		}
+
 		return errors.Wrap(err, "could not download: %s", rawURL)
 	}
 
@@ -408,4 +421,20 @@ func (s *Store) verify(name string, a Artifact) error {
 	_ = s.files.RemoveAll(name)
 
 	return errors.Wrap(ErrChecksum, "could not verify download: %s: sha256 is %s, expected %s", a.URL, got, a.SHA256)
+}
+
+// noCertificates reports whether a download failed for want of the
+// machine's CA certificates, rather than for a server whose certificate
+// nobody vouches for.
+func (s *Store) noCertificates(err error) bool {
+	_, unknown := errors.AsType[x509.UnknownAuthorityError](err)
+	_, none := errors.AsType[x509.SystemRootsError](err)
+
+	if !unknown && !none {
+		return false
+	}
+
+	_, statErr := s.files.Stat(caBundle)
+
+	return errors.Is(statErr, fs.ErrNotExist)
 }
