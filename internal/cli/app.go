@@ -15,7 +15,6 @@ import (
 	"github.com/autobrr/bale/internal/host"
 	"github.com/autobrr/bale/internal/proxy"
 	"github.com/autobrr/bale/internal/recipe"
-	"github.com/autobrr/bale/internal/roots"
 	"github.com/autobrr/bale/internal/state"
 	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
@@ -109,14 +108,7 @@ func newEngine() (engineService, error) {
 	transport.ResponseHeaderTimeout = downloadHeaderTimeout
 
 	local := host.NewLocal()
-
-	// An apply can install the CA certificates a download is checked
-	// against, which Go would not see for the rest of the run.
-	trusted := func(base *http.Transport) http.RoundTripper {
-		return roots.NewTransport(base, local, os.Getenv)
-	}
-
-	artifacts := store.NewStore(local, &http.Client{Transport: trusted(transport)}, storeDir, cacheDir)
+	artifacts := store.NewStore(local, &http.Client{Transport: transport}, storeDir, cacheDir)
 
 	e := engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts)
 
@@ -126,7 +118,7 @@ func newEngine() (engineService, error) {
 		return nil, errors.Wrap(err, "could not find the path of bale")
 	}
 
-	e.SetCertificates(acme.NewClient(local, trusted, proxy.ChallengeFile, "bale/"+buildinfo.Version), self)
+	e.SetCertificates(acme.NewClient(local, nil, proxy.ChallengeFile, "bale/"+buildinfo.Version), self)
 
 	return e, nil
 }

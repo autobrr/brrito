@@ -997,6 +997,27 @@ func TestPackages_StateErrors(t *testing.T) {
 		require.ErrorIs(t, err, state.ErrNotFound)
 	})
 
+	// A downloaded build records the CA certificates, which the machine had
+	// before bale. bale hands back none of its packages, so the remove needs
+	// no other instance either.
+	t.Run("remove_with_packages_from_before", func(t *testing.T) {
+		e, f, repo := newToolEngine(t)
+		e.recipes = toolCatalog(t, strings.Replace(toolRecipe, "[apt]\npackages = [\"jq\", \"tree\"]\n", "", 1))
+		f.PutPackage("ca-certificates", false)
+
+		_, err := e.Install(t.Context(), toolRequest)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"ca-certificates": "{}"}, packageAttrs(t, repo, toolKey))
+
+		e.state = &listRepo{Repo: repo}
+
+		require.NoError(t, e.Remove(t.Context(), toolKey, false))
+		assert.Equal(t, map[string]string{"ca-certificates": "manual"}, marks(t, f, "ca-certificates"))
+
+		_, err = repo.FindByKey(toolKey)
+		require.ErrorIs(t, err, state.ErrNotFound)
+	})
+
 	// An undo with no package needs no other instance either.
 	t.Run("undo_without_packages", func(t *testing.T) {
 		e, f, repo := newToolEngine(t)

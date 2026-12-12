@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -846,6 +847,47 @@ func TestStore_Add_DownloadErrors(t *testing.T) {
 
 			_, err = f.Stat(testAppDir)
 			assert.ErrorIs(t, err, fs.ErrNotExist)
+		})
+	}
+}
+
+// A download that fails for want of the machine's CA certificates says
+// which package holds them. One that fails on a server nobody vouches for,
+// on a machine that has them, says nothing of the package.
+func TestStore_Add_NoCACertificates(t *testing.T) {
+	data := release(t)
+
+	tests := []struct {
+		name   string
+		err    error
+		bundle bool
+		want   bool
+	}{
+		{name: "unknown_authority", err: x509.UnknownAuthorityError{}, want: true},
+		{name: "no_system_roots", err: x509.SystemRootsError{}, want: true},
+		{name: "unknown_authority_with_bundle", err: x509.UnknownAuthorityError{}, bundle: true},
+		{name: "other_error", err: io.ErrUnexpectedEOF},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := host.NewFake()
+
+			if tt.bundle {
+				require.NoError(t, f.MkdirAll("/etc/ssl/certs", 0o755))
+				require.NoError(t, f.WriteFile(caBundle, []byte("certificates"), 0o644))
+			}
+
+			s := NewStore(f, &fakeHTTP{err: tt.err}, testDir, testCache)
+
+			_, err := s.Add(t.Context(), artifact(data))
+			require.ErrorIs(t, err, tt.err)
+
+			hint := "the machine has no CA certificates to check the server against, which the ca-certificates package installs"
+			if tt.want {
+				require.ErrorContains(t, err, "could not download: "+testURL+": "+hint)
+			} else {
+				require.NotContains(t, err.Error(), hint)
+			}
 		})
 	}
 }

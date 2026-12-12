@@ -44,9 +44,7 @@ type files interface {
 // Client gets certificates from an authority.
 type Client struct {
 	files files
-	// transport stands in for the transport lego talks to the authority
-	// through, which it is given. Nil leaves lego's.
-	transport func(base *http.Transport) http.RoundTripper
+	http  *http.Client
 	// answers is where the answer for a token goes.
 	answers   func(token string) string
 	userAgent string
@@ -54,14 +52,13 @@ type Client struct {
 
 // NewClient returns a client that writes the answer for a token to the
 // path answers gives, where the proxy serves /.well-known/acme-challenge/
-// from. It talks to the authority through what transport makes of lego's
-// own transport, and through lego's own when transport is nil.
-func NewClient(f files, transport func(base *http.Transport) http.RoundTripper, answers func(token string) string, userAgent string) *Client {
+// from.
+func NewClient(f files, client *http.Client, answers func(token string) string, userAgent string) *Client {
 	// lego logs each step it takes to the process's standard error. bale
 	// says what it does itself, and reports what lego returns.
 	legolog.SetDefault(slog.New(slog.DiscardHandler))
 
-	return &Client{files: f, transport: transport, answers: answers, userAgent: userAgent}
+	return &Client{files: f, http: client, answers: answers, userAgent: userAgent}
 }
 
 // account is bale's account with one authority, as its file keeps it.
@@ -131,9 +128,8 @@ func (c *Client) obtain(ctx context.Context, user *account, accountPath, domain 
 	config.CADirURL = user.Server
 	config.UserAgent = c.userAgent
 
-	// lego's client keeps its timeouts, and the certificates LEGO_CA_* name.
-	if base, ok := config.HTTPClient.Transport.(*http.Transport); ok && c.transport != nil {
-		config.HTTPClient.Transport = c.transport(base)
+	if c.http != nil {
+		config.HTTPClient = c.http
 	}
 
 	client, err := lego.NewClient(config)

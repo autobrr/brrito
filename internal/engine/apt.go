@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json/v2"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -8,8 +9,8 @@ import (
 
 	"github.com/autobrr/bale/internal/recipe"
 	"github.com/autobrr/bale/internal/resource"
-	"github.com/autobrr/bale/internal/roots"
 	"github.com/autobrr/bale/internal/state"
+	"github.com/autobrr/bale/internal/store"
 	"github.com/autobrr/bale/pkg/errors"
 )
 
@@ -72,8 +73,8 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 
 	names = slices.Clone(names)
 
-	if i.fetches() && !slices.Contains(names, roots.Package) {
-		names = slices.Insert(names, 0, roots.Package)
+	if i.fetches() && !slices.Contains(names, store.CAPackage) {
+		names = slices.Insert(names, 0, store.CAPackage)
 	}
 
 	if i.recipe.Source.Package != nil {
@@ -236,9 +237,30 @@ func (e *Engine) sharePackages(key state.Key, resources []managed) error {
 	return nil
 }
 
-// recordsPackage says whether recorded holds an apt package.
-func recordsPackage(recorded []state.Resource) bool {
-	return slices.ContainsFunc(recorded, func(r state.Resource) bool { return r.Kind == resource.KindPackage })
+// recordsBalePackage says whether recorded holds an apt package that bale
+// installed. Only such a package is handed back, so only its remove needs to
+// know which packages the other instances need. Every instance bale
+// downloads for records the CA certificates, which most machines had before
+// bale: reading the others for those would let one unreadable instance
+// block the remove of every app.
+func recordsBalePackage(recorded []state.Resource) bool {
+	return slices.ContainsFunc(recorded, func(r state.Resource) bool {
+		if r.Kind != resource.KindPackage {
+			return false
+		}
+
+		var attrs struct {
+			InstalledByBale bool `json:"installed_by_bale"`
+		}
+
+		// A record that cannot be read counts as bale's, so the remove
+		// reads the others as it did before.
+		if err := json.Unmarshal(r.Attrs, &attrs); err != nil {
+			return true
+		}
+
+		return attrs.InstalledByBale
+	})
 }
 
 // share tells r, when it is a package, whether one of others needs it.
