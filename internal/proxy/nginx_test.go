@@ -8,6 +8,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// The files of nginx, by what they hold. The golden texts below are what
+// bale has written since before nginx was one provider among others.
+func nginxRoute(r Route) (string, error) {
+	file, err := Nginx{}.Route(r)
+
+	return file.Content, err
+}
+
+func nginxRedirect(domain string) (string, error) {
+	file, err := Nginx{}.Redirect(domain)
+
+	return file.Content, err
+}
+
+func nginxLogins(user, hash string) (string, error) {
+	file, err := Nginx{}.Logins(user, hash)
+
+	return file.Content, err
+}
+
+// Where each file goes is part of what state records, so it stays too.
+func TestNginxPaths(t *testing.T) {
+	n := Nginx{}
+
+	assert.Equal(t, "/etc/nginx/conf.d/bale.conf", n.Server().Path)
+	assert.Equal(t, "/etc/nginx/conf.d/bale-tls.conf", n.TLSServer("chain", "key").Path)
+	assert.Equal(t, []string{"/etc/nginx/bale", "/etc/nginx/bale/routes"}, n.Dirs())
+	assert.Equal(t, "www-data", n.User())
+	assert.Equal(t, "/usr/sbin/nginx -t -q", n.Check().String())
+
+	link, parked := n.DefaultSite()
+	assert.Equal(t, "/etc/nginx/sites-enabled/default", link)
+	assert.Equal(t, "/etc/nginx/bale/default-site", parked)
+
+	logins, err := n.Logins("ze0s", testHash)
+	require.NoError(t, err)
+	assert.Equal(t, "/etc/nginx/bale/htpasswd", logins.Path)
+
+	redirect, err := n.Redirect("box.example.com")
+	require.NoError(t, err)
+	assert.Equal(t, "/etc/nginx/bale/redirect/https.conf", redirect.Path)
+
+	route, err := n.Route(Route{Instance: "autobrr", Port: "7474"})
+	require.NoError(t, err)
+	assert.Equal(t, "/etc/nginx/bale/routes/autobrr.conf", route.Path)
+	assert.Equal(t, route.Path, n.RoutePath("autobrr"))
+}
+
 func TestNginxServer(t *testing.T) {
 	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
 
@@ -45,7 +93,7 @@ server {
         return 404;
     }
 }
-`, NginxServer())
+`, Nginx{}.Server().Content)
 }
 
 func TestNginxTLSServer(t *testing.T) {
@@ -68,11 +116,11 @@ server {
         return 404;
     }
 }
-`, NginxTLSServer("/var/lib/bale/certificates/box.example.com/fullchain.pem", "/var/lib/bale/certificates/box.example.com/privkey.pem"))
+`, Nginx{}.TLSServer("/var/lib/bale/certificates/box.example.com/fullchain.pem", "/var/lib/bale/certificates/box.example.com/privkey.pem").Content)
 }
 
 func TestNginxRedirect(t *testing.T) {
-	got, err := NginxRedirect("box.example.com")
+	got, err := nginxRedirect("box.example.com")
 	require.NoError(t, err)
 
 	// The authority's question stays on port 80, where it asks it.
@@ -83,7 +131,7 @@ if ($uri !~ "^/\.well-known/acme-challenge/") {
 }
 `, got)
 
-	_, err = NginxRedirect("box.example.com$uri")
+	_, err = nginxRedirect("box.example.com$uri")
 	require.ErrorContains(t, err, "invalid domain 'box.example.com$uri'")
 }
 
@@ -138,7 +186,7 @@ func TestChallengeFile(t *testing.T) {
 }
 
 func TestNginxRoute(t *testing.T) {
-	got, err := NginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true})
+	got, err := nginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true})
 	require.NoError(t, err)
 
 	assert.Equal(t, `# Written by bale, which writes it again on every apply. A change made here is lost.
@@ -174,7 +222,7 @@ location /autobrr/ {
 
 	// Without the login the app's own stands alone, and gets the header a
 	// client sends it.
-	open, err := NginxRoute(Route{Instance: "qbittorrent-racing", Port: "8081"})
+	open, err := nginxRoute(Route{Instance: "qbittorrent-racing", Port: "8081"})
 	require.NoError(t, err)
 
 	assert.Contains(t, open, "location /qbittorrent-racing/ {\n    proxy_pass http://127.0.0.1:8081;\n")
@@ -182,22 +230,22 @@ location /autobrr/ {
 	assert.NotContains(t, open, "Authorization")
 
 	// An app that answers at the root gets the path without its base URL.
-	stripped, err := NginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true, Strip: true})
+	stripped, err := nginxRoute(Route{Instance: "autobrr", Port: "7474", BasicAuth: true, Strip: true})
 	require.NoError(t, err)
 	assert.Equal(t, strings.Replace(got, "proxy_pass http://127.0.0.1:7474;", "proxy_pass http://127.0.0.1:7474/;", 1), stripped)
 	assert.NotEqual(t, got, stripped)
 
-	assert.Equal(t, "/etc/nginx/bale/routes/qbittorrent-racing.conf", NginxRoutePath("qbittorrent-racing"))
+	assert.Equal(t, "/etc/nginx/bale/routes/qbittorrent-racing.conf", Nginx{}.RoutePath("qbittorrent-racing"))
 	assert.Equal(t, "/qbittorrent-racing", BaseURL("qbittorrent-racing"))
 }
 
 // A path that skips the login gets locations of its own, with all the route
 // has but the login: one for the path, and one for what is under it.
 func TestNginxRoute_SkipAuth(t *testing.T) {
-	got, err := NginxRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true, SkipAuth: []string{"/api", "/feed"}})
+	got, err := nginxRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true, SkipAuth: []string{"/api", "/feed"}})
 	require.NoError(t, err)
 
-	whole, err := NginxRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true})
+	whole, err := nginxRoute(Route{Instance: "sonarr", Port: "8989", BasicAuth: true})
 	require.NoError(t, err)
 
 	rest, ok := strings.CutPrefix(got, whole)
@@ -233,7 +281,7 @@ func TestNginxRoute_SkipAuth(t *testing.T) {
 	// An app that answers at the root gets each path without its base URL.
 	// A dot in a name or a path stands for itself where nginx reads a
 	// pattern.
-	stripped, err := NginxRoute(Route{Instance: "app.2", Port: "8080", BasicAuth: true, Strip: true, SkipAuth: []string{"/api/v2.1"}})
+	stripped, err := nginxRoute(Route{Instance: "app.2", Port: "8080", BasicAuth: true, Strip: true, SkipAuth: []string{"/api/v2.1"}})
 	require.NoError(t, err)
 
 	asked := `    # The path is as the client wrote it, and not one that only reads
@@ -249,10 +297,10 @@ func TestNginxRoute_SkipAuth(t *testing.T) {
 	assert.Contains(t, stripped, "location /app.2/api/v2.1/ {\n"+asked+nginxNoLogin+"    proxy_pass http://127.0.0.1:8080/api/v2.1/;\n")
 
 	// With no login on the route there is nothing to skip.
-	open, err := NginxRoute(Route{Instance: "sonarr", Port: "8989", SkipAuth: []string{"/api"}})
+	open, err := nginxRoute(Route{Instance: "sonarr", Port: "8989", SkipAuth: []string{"/api"}})
 	require.NoError(t, err)
 
-	plain, err := NginxRoute(Route{Instance: "sonarr", Port: "8989"})
+	plain, err := nginxRoute(Route{Instance: "sonarr", Port: "8989"})
 	require.NoError(t, err)
 	assert.Equal(t, plain, open)
 }
@@ -288,7 +336,7 @@ func TestNginxRoute_Errors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NginxRoute(tt.route)
+			got, err := nginxRoute(tt.route)
 			require.ErrorContains(t, err, tt.wantErr)
 			assert.Empty(t, got)
 		})
@@ -299,7 +347,7 @@ func TestNginxRoute_Errors(t *testing.T) {
 const testHash = "$2y$05$bvIG6Nmid91Mu9RcmmWZfO5HJIMCT8riNW0hEp8f6/FuA2/mHZFpe"
 
 func TestNginxLogins(t *testing.T) {
-	got, err := NginxLogins("ze0s", testHash)
+	got, err := nginxLogins("ze0s", testHash)
 	require.NoError(t, err)
 	assert.Equal(t, "ze0s:"+testHash+"\n", got)
 
@@ -310,12 +358,12 @@ func TestNginxLogins(t *testing.T) {
 
 func TestNginxLogins_Errors(t *testing.T) {
 	for _, user := range []string{"", "a:b", "a b", "a\n", "-a", ".a", "a\tb", "é", strings.Repeat("u", 65)} {
-		_, err := NginxLogins(user, testHash)
+		_, err := nginxLogins(user, testHash)
 		require.ErrorContains(t, err, "for the proxy's login", "%q", user)
 	}
 
 	for _, hash := range []string{"", "secret", testHash + "\n", testHash + "x", testHash[:len(testHash)-1], "$1$" + testHash[3:], "x:" + testHash, strings.Replace(testHash, "/", ":", 1)} {
-		_, err := NginxLogins("ze0s", hash)
+		_, err := nginxLogins("ze0s", hash)
 		require.ErrorContains(t, err, "the password of ze0s is no bcrypt hash", "%q", hash)
 	}
 }

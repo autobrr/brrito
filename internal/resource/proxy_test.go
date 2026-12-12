@@ -19,7 +19,23 @@ const (
 	testSiteTarget = "/etc/nginx/sites-available/default"
 )
 
-var rootOwner = Owner{}
+var (
+	rootOwner = Owner{}
+
+	// testProxyCheck is the command the proxy of the tests checks its
+	// config with, as nginx's kind gives it.
+	testProxyCheck = host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}
+)
+
+// testCheckOf gives the check of the proxy that runs as a unit, as the
+// engine does for a resource from state.
+func testCheckOf(unit string) host.Command {
+	if unit != testProxyUnit {
+		return host.Command{}
+	}
+
+	return testProxyCheck
+}
 
 // newProxyHost returns a machine with nginx installed and, if running says
 // so, started. Its nginx refuses a config in which a file bale wrote, or the
@@ -66,7 +82,7 @@ func tests(f *host.Fake) int {
 }
 
 func newRoute(f *host.Fake, content string) *ProxyFile {
-	return NewProxyFile(f, f, testProxyUnit, testRoute, []byte(content), 0o644, rootOwner)
+	return NewProxyFile(f, f, testProxyCheck, testProxyUnit, testRoute, []byte(content), 0o644, rootOwner)
 }
 
 func TestProxyFile(t *testing.T) {
@@ -108,7 +124,7 @@ func TestProxyFile(t *testing.T) {
 	assert.Contains(t, string(attrs), `"unit":"nginx.service"`)
 	assert.Contains(t, string(attrs), `"mode":"managed"`)
 
-	loaded, err := LoadProxyFile(f, f, testRoute, attrs)
+	loaded, err := LoadProxyFile(f, f, testCheckOf, testRoute, attrs)
 	require.NoError(t, err)
 	assert.Equal(t, testProxyUnit, loaded.Unit)
 
@@ -337,7 +353,7 @@ func TestProxyFile_Restore(t *testing.T) {
 		attrs, err := p.Attrs()
 		require.NoError(t, err)
 
-		loaded, err := LoadProxyFile(f, f, testRoute, attrs)
+		loaded, err := LoadProxyFile(f, f, testCheckOf, testRoute, attrs)
 		require.NoError(t, err)
 		require.NoError(t, loaded.Restore(t.Context(), snapshot))
 
@@ -388,17 +404,17 @@ func TestProxyFile_Restore(t *testing.T) {
 func TestLoadProxyFile_Errors(t *testing.T) {
 	f := newProxyHost(t, true)
 
-	_, err := LoadProxyFile(f, f, testRoute, []byte(`{"unit":`))
+	_, err := LoadProxyFile(f, f, testCheckOf, testRoute, []byte(`{"unit":`))
 	require.ErrorContains(t, err, "could not read proxy file from state: "+testRoute)
 
-	_, err = LoadProxyFile(f, f, testRoute, []byte(`{"unit":"nginx.service","file":{"mode":"odd"}}`))
+	_, err = LoadProxyFile(f, f, testCheckOf, testRoute, []byte(`{"unit":"nginx.service","file":{"mode":"odd"}}`))
 	require.ErrorContains(t, err, "which this bale does not know")
 }
 
 const testParked = "/etc/nginx/bale/default-site"
 
 func newSite(f *host.Fake) *DisabledSite {
-	return NewDisabledSite(f, f, testProxyUnit, testSite, testParked)
+	return NewDisabledSite(f, f, testProxyCheck, testProxyUnit, testSite, testParked)
 }
 
 // linkAt returns where the link at name points, and "" when there is none.
@@ -423,7 +439,7 @@ func loadSite(t *testing.T, f *host.Fake, d *DisabledSite) *DisabledSite {
 	attrs, err := d.Attrs()
 	require.NoError(t, err)
 
-	loaded, err := LoadDisabledSite(f, f, testSite, attrs)
+	loaded, err := LoadDisabledSite(f, f, testCheckOf, testSite, attrs)
 	require.NoError(t, err)
 
 	return loaded
@@ -629,10 +645,10 @@ func TestDisabledSite_Restore(t *testing.T) {
 	assert.Equal(t, "/etc/nginx/sites-available/mine", linkAt(t, f, testSite))
 	assert.Empty(t, linkAt(t, f, testParked), "the link bale kept has no place to go back to")
 
-	_, err = LoadDisabledSite(f, f, testSite, []byte(`{"unit":"nginx.service"}`))
+	_, err = LoadDisabledSite(f, f, testCheckOf, testSite, []byte(`{"unit":"nginx.service"}`))
 	require.ErrorContains(t, err, "no place to keep its link")
 
-	_, err = LoadDisabledSite(f, f, testSite, []byte(`{`))
+	_, err = LoadDisabledSite(f, f, testCheckOf, testSite, []byte(`{`))
 	require.ErrorContains(t, err, "could not read disabled site from state: "+testSite)
 
 	require.ErrorContains(t, loaded.Restore(t.Context(), []byte(`{`)), "could not read snapshot of site: "+testSite)
@@ -713,4 +729,70 @@ func TestDisabledSite_Delete(t *testing.T) {
 
 		require.ErrorContains(t, d.Delete(t.Context(), false), "could not test the config of nginx")
 	})
+}
+
+// The kind of proxy gives the command that checks its config. Another kind
+// than nginx is asked with its own, and a refusal names its program. The
+// attrs are what they were before the command came from outside, so state
+// from an earlier bale loads.
+func TestProxyFile_CheckOfItsKind(t *testing.T) {
+	f := newProxyHost(t, true)
+
+	check := host.Command{Name: "/opt/gate/bin/gate", Args: []string{"validate", "--config", "/etc/gate/gate.conf"}}
+	refuse := false
+
+	f.OnRun(func(cmd host.Command) (host.Result, error) {
+		if cmd.String() == check.String() && refuse {
+			return host.Result{ExitCode: 1, Stderr: "gate.conf:3: no such directive\n"}, nil
+		}
+
+		return host.Result{}, nil
+	})
+
+	p := NewProxyFile(f, f, check, testProxyUnit, testRoute, []byte("route one\n"), 0o644, rootOwner)
+
+	require.NoError(t, p.Apply(t.Context()))
+	assert.Equal(t, []host.Command{check}, f.Commands())
+	assert.Equal(t, 1, f.Unit(testProxyUnit).Reloads)
+
+	attrs, err := p.Attrs()
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"unit":"nginx.service","file":{"mode":"managed","perm":"0644","owner":{"uid":0,"gid":0},"sha256":"`+p.File.SHA256+`"}}`, string(attrs))
+
+	refuse = true
+	changed := NewProxyFile(f, f, check, testProxyUnit, testRoute, []byte("route two\n"), 0o644, rootOwner)
+
+	err = changed.Apply(t.Context())
+	require.EqualError(t, err, "gate refuses its config with "+testRoute+": gate.conf:3: no such directive")
+	assert.Equal(t, "route one\n", string(mustRead(t, f, testRoute)))
+	assert.Equal(t, 1, f.Unit(testProxyUnit).Reloads)
+	assert.Zero(t, tests(f), "nginx is asked nothing about another proxy's file")
+}
+
+// State keeps the unit and no command. A file whose unit no proxy of this
+// bale runs as is not tested, since nothing says how: it can still be taken
+// away, and the unit reads its config again.
+func TestLoadProxyFile_UnknownUnit(t *testing.T) {
+	f := newProxyHost(t, true)
+
+	require.NoError(t, newRoute(f, "location /autobrr/ {}\n").Apply(t.Context()))
+
+	attrs, err := newRoute(f, "location /autobrr/ {}\n").Attrs()
+	require.NoError(t, err)
+
+	asked := ""
+	loaded, err := LoadProxyFile(f, f, func(unit string) host.Command {
+		asked = unit
+
+		return host.Command{}
+	}, testRoute, attrs)
+	require.NoError(t, err)
+	assert.Equal(t, testProxyUnit, asked)
+
+	require.NoError(t, loaded.Delete(t.Context(), false))
+	assert.Equal(t, 1, tests(f), "the one test is the write's")
+	assert.Equal(t, 2, f.Unit(testProxyUnit).Reloads)
+
+	_, err = f.Stat(testRoute)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }

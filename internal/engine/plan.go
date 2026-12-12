@@ -93,6 +93,9 @@ type Plan struct {
 	// build is the store directory of the build the apply puts the instance
 	// on, none for an instance that runs no artifact.
 	build string
+	// server is where the server that reads the routes goes, for a plan of
+	// a proxy.
+	server string
 }
 
 // Changes reports whether an apply of the plan would change the machine.
@@ -144,6 +147,10 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 	}
 
 	if plan.Health, err = i.health(); err != nil {
+		return nil, err
+	}
+
+	if plan.server, err = i.server(); err != nil {
 		return nil, err
 	}
 
@@ -669,11 +676,11 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 	case resource.KindHook:
 		r, err = resource.LoadHook(recorded.ID, recorded.Attrs)
 	case resource.KindProxyFile:
-		r, err = resource.LoadProxyFile(e.host, e.host, recorded.ID, recorded.Attrs)
+		r, err = resource.LoadProxyFile(e.host, e.host, e.proxyCheck, recorded.ID, recorded.Attrs)
 	case resource.KindDisabledSite:
-		r, err = resource.LoadDisabledSite(e.host, e.host, recorded.ID, recorded.Attrs)
+		r, err = resource.LoadDisabledSite(e.host, e.host, e.proxyCheck, recorded.ID, recorded.Attrs)
 	case resource.KindCertificate:
-		r, err = resource.LoadCertificate(e.host, e.host, recorded.ID, recorded.Attrs)
+		r, err = resource.LoadCertificate(e.host, e.host, e.proxyCheck, recorded.ID, recorded.Attrs)
 	case resource.KindTimer:
 		r, err = resource.LoadTimer(e.host, e.host, recorded.ID, recorded.Attrs)
 	case resource.KindData:

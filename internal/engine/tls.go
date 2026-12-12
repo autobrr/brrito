@@ -103,6 +103,11 @@ func (e *Engine) tlsConfig(i *instance) ([]managed, error) {
 		return nil, nil
 	}
 
+	p, err := provider(i.recipe)
+	if err != nil {
+		return nil, err
+	}
+
 	var (
 		unit = i.unit()
 		root = resource.Owner{}
@@ -121,25 +126,23 @@ func (e *Engine) tlsConfig(i *instance) ([]managed, error) {
 		return config, nil
 	}
 
-	certificate := resource.NewCertificate(e.host, e.host, e.issuer, unit, filepath.Join(certificatesDir, domain), accountPath, domain,
+	certificate := resource.NewCertificate(e.host, e.host, e.issuer, p.Check(), unit, filepath.Join(certificatesDir, domain), accountPath, domain,
 		i.inputs[recipe.ProxyServerInput], i.inputs[recipe.ProxyEmailInput])
-
-	server := proxy.NginxTLSServer(certificate.ChainPath(), certificate.KeyPath())
 
 	config = append(config,
 		certificate,
-		resource.NewProxyFile(e.host, e.host, unit, proxy.NginxTLSServerPath, []byte(server), proxyFilePerm, root),
+		e.proxyFile(p, unit, p.TLSServer(certificate.ChainPath(), certificate.KeyPath()), proxyFilePerm, root),
 	)
 
 	if i.inputs[recipe.ProxyRedirectInput] == "true" {
-		redirect, err := proxy.NginxRedirect(domain)
+		redirect, err := p.Redirect(domain)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not plan instance: %s", i.key)
 		}
 
 		config = append(config,
-			resource.NewDir(e.host, proxy.NginxRedirectDir, proxyDirPerm, root),
-			resource.NewProxyFile(e.host, e.host, unit, proxy.NginxRedirectPath, []byte(redirect), proxyFilePerm, root),
+			resource.NewDir(e.host, filepath.Dir(redirect.Path), proxyDirPerm, root),
+			e.proxyFile(p, unit, redirect, proxyFilePerm, root),
 		)
 	}
 
