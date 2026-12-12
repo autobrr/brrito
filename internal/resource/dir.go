@@ -32,7 +32,21 @@ type Dir struct {
 	// empty.
 	Lasting bool `json:"lasting,omitzero"`
 
+	// lookup finds the owner when the directory is compared and applied,
+	// and pending says the last look found no such user yet.
+	lookup  OwnerLookup
+	pending bool
+
 	files dirFiles
+}
+
+// OwnedLater has the directory look its owner up when it is compared and
+// when it is applied, for a user that a step before it makes. State keeps
+// the numbers the apply found.
+func (d *Dir) OwnedLater(lookup OwnerLookup) *Dir {
+	d.lookup = lookup
+
+	return d
 }
 
 func NewDir(files dirFiles, path string, perm Perm, owner Owner) *Dir {
@@ -82,6 +96,11 @@ func (d *Dir) Attrs() (jsontext.Value, error) {
 }
 
 func (d *Dir) Diff(_ context.Context) (Change, error) {
+	var err error
+	if d.pending, err = own(&d.Owner, d.lookup); err != nil {
+		return Change{}, errors.Wrap(err, "could not find the owner of directory: %s", d.Path)
+	}
+
 	if err := checkLinks(d.files, d.Path, d.Owner); err != nil {
 		return Change{}, err
 	}
@@ -120,7 +139,11 @@ func (d *Dir) Diff(_ context.Context) (Change, error) {
 		differences = append(differences, Difference{Field: "perm", Have: have.String(), Want: d.Perm.String()})
 	}
 
-	if have := (Owner{UID: info.UID, GID: info.GID}); have != d.Owner {
+	switch have := (Owner{UID: info.UID, GID: info.GID}); {
+	case d.pending:
+		// A directory from before the user is the user's once it is made.
+		differences = append(differences, Difference{Field: "owner", Have: have.String(), Want: laterOwner})
+	case have != d.Owner:
 		differences = append(differences, Difference{Field: "owner", Have: have.String(), Want: d.Owner.String()})
 	}
 
@@ -131,6 +154,10 @@ func (d *Dir) Apply(ctx context.Context) error {
 	change, err := d.Diff(ctx)
 	if err != nil {
 		return err
+	}
+
+	if d.pending {
+		return errors.New("could not create directory %s: the user it belongs to is not there", d.Path)
 	}
 
 	switch change.Action {

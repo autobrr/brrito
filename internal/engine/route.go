@@ -81,6 +81,8 @@ func provider(r *recipe.Recipe) (proxyProvider, error) {
 	switch r.Proxy.Type {
 	case recipe.ProxyNginx:
 		return proxy.Nginx{}, nil
+	case recipe.ProxyCaddy:
+		return proxy.Caddy{}, nil
 	default:
 		return nil, errors.New("recipe %s is a proxy of type '%s', which this bale does not know", r.Name, r.Proxy.Type)
 	}
@@ -138,6 +140,31 @@ func (e *Engine) proxyCheck(unit string) resource.ProxyCheck {
 	return resource.ProxyCheck{}
 }
 
+// checkOneProxy refuses a proxy on a machine that has another. Both take
+// ports 80 and 443, and an app has one base URL. An instance the request
+// names as leaving does not count, and neither does the instance's own
+// earlier apply.
+func (e *Engine) checkOneProxy(r *recipe.Recipe, key state.Key, recorded *state.Instance, leaving []state.Key) error {
+	if r.Proxy == nil || recorded != nil {
+		return nil
+	}
+
+	others, err := e.others(key)
+	if err != nil {
+		return err
+	}
+
+	for _, other := range others {
+		if other.recipe.Proxy == nil || slices.Contains(leaving, other.key) {
+			continue
+		}
+
+		return errors.Invalid("%s is the proxy of this machine, and a machine has one: remove %s before %s is installed, and bale apply then routes the apps through %s", other.key, other.key, r.Name, r.Name)
+	}
+
+	return nil
+}
+
 // proxyFor returns the recipe of the proxy that serves an instance's route,
 // or nil when the machine has none. An app with a route installs either
 // way, and gets its route on the apply that finds a proxy.
@@ -166,7 +193,7 @@ func (e *Engine) proxyFor(key state.Key, req Request) (*recipe.Recipe, error) {
 	}
 
 	for _, r := range e.recipes.List() {
-		if r.Proxy != nil {
+		if r.Proxy != nil && (req.Proxy == "" || req.Proxy == r.Name) {
 			return r, nil
 		}
 	}
@@ -465,7 +492,7 @@ func (i *instance) site() proxy.Site {
 	}
 }
 
-// proxyConfig builds what a proxy has beside its package: the directories
+// proxyConfig builds what a proxy has beside its program: the directories
 // of bale's part of the config, the package's default site turned off, the
 // login, and the server that reads the routes. The site goes before the
 // server, since nginx takes one default server and refuses a second. An app
@@ -480,15 +507,9 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 		return nil, err
 	}
 
-	// The logins are for the proxy to read, and for no one else.
-	reader, err := e.host.LookupUser(p.User())
+	logins, err := e.proxyLogins(i, p)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not find the user %s runs as: %s", i.recipe.Proxy.Type, p.User())
-	}
-
-	logins, err := p.Logins(i.inputs[recipe.ProxyUserInput], i.secrets[recipe.ProxyPasswordSecret].Rendered())
-	if err != nil {
-		return nil, errors.Wrap(err, "could not plan instance: %s", i.key)
+		return nil, err
 	}
 
 	server, err := p.Server(i.site())
@@ -515,10 +536,39 @@ func (e *Engine) proxyConfig(i *instance) ([]managed, error) {
 		config = append(config, site)
 	}
 
-	return append(config,
-		e.proxyFile(p, logins, proxyLoginsPerm, resource.Owner{GID: reader.GID}),
-		e.proxyFile(p, server, proxyFilePerm, root),
-	), nil
+	return append(config, logins, e.proxyFile(p, server, proxyFilePerm, root)), nil
+}
+
+// proxyLogins builds the login in front of the routes, which is for the
+// proxy to read and for no one else: the file is root's, and the group of
+// the user the proxy runs as reads it.
+//
+// The user of a proxy that comes as a package is on the machine before the
+// package is. One that bale makes for the proxy is not there when a first
+// install is planned, so the file finds its group as it is written.
+func (e *Engine) proxyLogins(i *instance, p serving) (*resource.ProxyFile, error) {
+	logins, err := p.Logins(i.inputs[recipe.ProxyUserInput], i.secrets[recipe.ProxyPasswordSecret].Rendered())
+	if err != nil {
+		return nil, errors.Wrap(err, "could not plan instance: %s", i.key)
+	}
+
+	if i.recipe.User != nil {
+		file := e.proxyFile(p, logins, proxyLoginsPerm, resource.Owner{})
+		file.File.OwnedLater(func() (resource.Owner, error) {
+			reader, err := e.host.LookupUser(p.User())
+
+			return resource.Owner{GID: reader.GID}, err //nolint:wrapcheck // The file says whose owner it could not find.
+		})
+
+		return file, nil
+	}
+
+	reader, err := e.host.LookupUser(p.User())
+	if err != nil {
+		return nil, errors.Wrap(err, "could not find the user %s runs as: %s", i.recipe.Proxy.Type, p.User())
+	}
+
+	return e.proxyFile(p, logins, proxyLoginsPerm, resource.Owner{GID: reader.GID}), nil
 }
 
 // disabledSite turns off the package's default site, whose link is at link

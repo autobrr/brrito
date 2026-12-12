@@ -15,8 +15,10 @@ import (
 // unitTemplate is the service every native instance runs as.
 //
 // Type=exec makes a start fail when the program cannot be run at all, where
-// the default would report success and fail a moment later. The app runs as
-// its owner and never as root.
+// the default would report success and fail a moment later. An app that
+// tells systemd when it is ready gets Type=notify, and its start fails when
+// it gives up before that. The app runs as its owner, or as the user bale
+// made for it, and never as root.
 //
 // Restart=always starts the app again after it exits on its own, a clean
 // exit included. Sonarr 4 restarts from its web UI by starting a copy of
@@ -29,10 +31,10 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=exec
+Type={{type}}
 User={{owner}}
-{{environment}}ExecStart={{exec}}
-Restart=always
+{{own}}{{environment}}ExecStart={{exec}}
+{{reload}}Restart=always
 RestartSec=5
 
 [Install]
@@ -44,9 +46,19 @@ var rxpExpression = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 
 // unitText renders the instance's unit file.
 func (i *instance) unitText() (string, error) {
-	command, err := i.execLine()
+	command, err := i.commandLine(i.recipe.Service.Exec)
 	if err != nil {
 		return "", err
+	}
+
+	reload := ""
+	if i.recipe.Service.Reload != "" {
+		line, err := i.commandLine(i.recipe.Service.Reload)
+		if err != nil {
+			return "", err
+		}
+
+		reload = "ExecReload=" + line + "\n"
 	}
 
 	environment, err := i.unitEnvironment()
@@ -54,12 +66,25 @@ func (i *instance) unitText() (string, error) {
 		return "", err
 	}
 
+	serviceType := "exec"
+	if i.recipe.Service.Notify {
+		serviceType = "notify"
+	}
+
+	owner := i.key.Owner
+	if i.recipe.User != nil {
+		owner = i.recipe.User.Name
+	}
+
 	text, err := recipe.Render(unitTemplate, map[string]string{
 		"description": unitValue(i.recipe.Description),
 		"instance":    unitValue(i.key.Name),
-		"owner":       unitValue(i.key.Owner),
+		"type":        serviceType,
+		"owner":       unitValue(owner),
+		"own":         i.unitOwn(),
 		"environment": environment,
 		"exec":        command,
+		"reload":      reload,
 	})
 	if err != nil {
 		return "", errors.Wrap(err, "could not render unit of instance: %s", i.key)
@@ -68,15 +93,38 @@ func (i *instance) unitText() (string, error) {
 	return text, nil
 }
 
-// execLine renders the service's command line. The recipe writes it in
-// systemd's syntax, and every value that goes in is escaped to stay one
+// unitOwn renders what the unit of an app with a user of its own has on
+// top: the capabilities its recipe gives it, and a directory in /run that
+// is the user's and its group's alone, named as the unit is. The app has
+// no other place for a socket that only it may open. systemd makes the
+// directory at each start and takes it away at each stop.
+func (i *instance) unitOwn() string {
+	if i.recipe.User == nil {
+		return ""
+	}
+
+	var lines strings.Builder
+
+	if capabilities := strings.Join(i.recipe.Service.Capabilities, " "); capabilities != "" {
+		lines.WriteString("AmbientCapabilities=" + capabilities + "\n")
+	}
+
+	lines.WriteString("RuntimeDirectory=" + unitValue(strings.TrimSuffix(unitName(i.key), ".service")) + "\n")
+	lines.WriteString("RuntimeDirectoryMode=0750\n")
+
+	return lines.String()
+}
+
+// commandLine renders a command line of the service: the one that starts
+// it, or the one that has it read its config again. The recipe writes it
+// in systemd's syntax, and every value that goes in is escaped to stay one
 // literal piece of the word it lands in. Tried on systemd 262.
 //
 // systemd splits the line at spaces and quotes, reads C escapes and %
 // specifiers, and expands $VAR and ${VAR} in the arguments. It leaves a $ in
 // the program's path as it is, so the program's word is escaped without that.
-func (i *instance) execLine() (string, error) {
-	exec := strings.ReplaceAll(i.recipe.Service.Exec, "%", "%%")
+func (i *instance) commandLine(line string) (string, error) {
+	exec := strings.ReplaceAll(line, "%", "%%")
 
 	// The program's word ends at the first space outside an expression.
 	masked := rxpExpression.ReplaceAllStringFunc(exec, func(expression string) string {

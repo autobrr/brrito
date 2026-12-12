@@ -55,6 +55,9 @@ type User struct {
 	UID  int
 	GID  int
 	Home string
+	// Comment is the free text the host keeps about the user, which is a
+	// person's full name or what a service user is for.
+	Comment string
 }
 
 type Command struct {

@@ -21,16 +21,19 @@ import (
 
 const initLong = `Set the machine up, or change what it has, by answering a few questions.
 
-bale init asks who the apps run as, which apps to have, whether to put them
-behind nginx, with the user of its login, a domain and an email for the
-certificate, and which libtorrent line qBittorrent is built against. It shows
-the /etc/bale/bale.toml the answers make and what an apply of it would change,
-and asks before it writes the file and applies it, as bale apply does.
+bale init asks who the apps run as, which apps to have, which proxy to put
+them behind, nginx, Caddy or none, with the user of its login, a domain and
+an email for the certificate, and which libtorrent line qBittorrent is built
+against. It shows the /etc/bale/bale.toml the answers make and what an apply
+of it would change, and asks before it writes the file and applies it, as
+bale apply does.
 
 On a machine that has apps the questions come filled in with what is there.
 bale init changes the owner's own apps, the ones that go by their recipe's
-name, and nginx. An app you uncheck is removed, and its config and data stay.
-Every other entry of the file stays as it is: another owner's app, a second
+name, and the proxy. An app you uncheck is removed, and its config and data
+stay. Another proxy takes the place of the one that is there, with the
+login's user, the domain and the email that one had, and a password of its
+own. Every other entry of the file stays as it is: another owner's app, a second
 instance under a name of its own, a build from --url. What bale init does not
 ask for keeps the value the file has, or the recipe's default: the versions,
 the ports and every other input. Secrets are made as bale install makes them.
@@ -158,8 +161,9 @@ type setup struct {
 	recorded map[state.Key]state.Instance
 	// owner is the user the apps run as.
 	owner string
-	// proxy is the recipe of the proxy the run asks about, nil when bale
-	// ships none.
+	// proxy is the recipe of the machine's proxy: the one the file has
+	// going in, and the one the answers pick from then on. It is nil for a
+	// machine with none.
 	proxy *recipe.Recipe
 	// removes are the instances the shown plan removes, which the person
 	// confirmed.
@@ -201,10 +205,11 @@ func (a *app) newSetup(ctx context.Context, e engineService, ask *prompter, out 
 	return s, nil
 }
 
-// proxyRecipe is the proxy the file has, or else the first one bale ships.
-func (s *setup) proxyRecipe() *recipe.Recipe {
-	var first *recipe.Recipe
+// noProxy is the answer that leaves the apps with no proxy.
+const noProxy = "none"
 
+// proxyRecipe is the proxy the file has, or nil for a file with none.
+func (s *setup) proxyRecipe() *recipe.Recipe {
 	for _, r := range s.engine.Recipes() {
 		if r.Proxy == nil {
 			continue
@@ -213,13 +218,42 @@ func (s *setup) proxyRecipe() *recipe.Recipe {
 		if entry, ok := s.named(r.Name); ok && entry.Recipe == r.Name {
 			return r
 		}
-
-		if first == nil {
-			first = r
-		}
 	}
 
-	return first
+	return nil
+}
+
+// proxies returns the proxies a person can pick: every one bale ships, but
+// one whose name an entry has that is not init's to change. One that comes
+// as a package goes first, and is what a new machine is offered: apt keeps
+// it patched with the rest of the machine.
+func (s *setup) proxies() []*recipe.Recipe {
+	var proxies []*recipe.Recipe
+
+	for _, r := range s.engine.Recipes() {
+		if r.Proxy == nil {
+			continue
+		}
+
+		if entry, ok := s.named(r.Name); ok && !s.owns(entry, r) {
+			continue
+		}
+
+		proxies = append(proxies, r)
+	}
+
+	slices.SortStableFunc(proxies, func(a, b *recipe.Recipe) int {
+		switch {
+		case a.Packaged() == b.Packaged():
+			return 0
+		case a.Packaged():
+			return -1
+		default:
+			return 1
+		}
+	})
+
+	return proxies
 }
 
 // questions asks every question, a screen at a time, and folds each answer
@@ -382,42 +416,121 @@ func (s *setup) offered() []*recipe.Recipe {
 	return offered
 }
 
-// askProxy asks whether the apps go behind the proxy, and with a yes for
-// what its recipe marks as asked.
+// askProxy asks which proxy the apps go behind, if any, and for what the
+// recipe of the one picked marks as asked. A machine has one proxy, so
+// another one takes the place of the one that is there.
 func (s *setup) askProxy(ctx context.Context, apps []*recipe.Recipe) error {
-	r := s.proxy
-	if r == nil {
+	// A proxy that is not init's to change stays, and no other goes
+	// beside it.
+	was := s.proxy
+	if was != nil {
+		if entry, _ := s.named(was.Name); !s.owns(entry, was) {
+			return nil
+		}
+	}
+
+	proxies := s.proxies()
+	if len(proxies) == 0 {
 		return nil
 	}
 
-	entry, listed := s.named(r.Name)
-	if listed && !s.owns(entry, r) {
-		return nil
-	}
-
-	// A machine that has apps and no proxy said no before.
-	yes := listed || (len(s.base.Instances) == 0 && slices.ContainsFunc(apps, func(app *recipe.Recipe) bool { return app.Route != nil }))
-
-	err := s.ask.ask(ctx, question{
-		title: "Put the apps behind " + r.Name + "?",
-		help:  "It serves every app under one address, each at /<app>/, with one login in front of them.",
-		yes:   &yes,
-	})
+	choice, err := s.pickProxy(ctx, proxies, apps)
 	if err != nil {
 		return err
 	}
 
-	if !yes {
-		s.file.Delete(s.key(r))
+	s.proxy = nil
 
+	if n := slices.IndexFunc(proxies, func(r *recipe.Recipe) bool { return r.Name == choice }); n >= 0 {
+		s.proxy = proxies[n]
+	}
+
+	var carried map[string]string
+
+	if was != nil && was != s.proxy {
+		if s.proxy != nil {
+			carried = s.carried(was, s.proxy)
+		}
+
+		s.file.Delete(s.key(was))
+	}
+
+	if s.proxy == nil {
 		return nil
 	}
 
-	if err := s.list(r, nil); err != nil {
+	if err := s.list(s.proxy, carried); err != nil {
 		return err
 	}
 
-	return s.askRecipe(ctx, r)
+	return s.askRecipe(ctx, s.proxy)
+}
+
+// pickProxy asks which of the proxies the apps go behind, and returns the
+// name of the one picked, or noProxy. The proxy the machine has comes
+// filled in. A new machine with an app that has a route is offered the
+// first proxy, and a machine that has apps and no proxy said no before.
+func (s *setup) pickProxy(ctx context.Context, proxies, apps []*recipe.Recipe) (string, error) {
+	choice := noProxy
+
+	switch {
+	case s.proxy != nil:
+		choice = s.proxy.Name
+	case len(s.base.Instances) == 0 && slices.ContainsFunc(apps, func(app *recipe.Recipe) bool { return app.Route != nil }):
+		choice = proxies[0].Name
+	}
+
+	q := question{
+		title:  "Which proxy should the apps go behind?",
+		help:   "A proxy serves every app under one address, each at /<app>/, with one login in front of them.",
+		choice: &choice,
+	}
+
+	if s.proxy != nil {
+		q.help += " Another one takes the place of " + s.proxy.Name + ", which is removed."
+	}
+
+	names := make([]string, 0, len(proxies)+1)
+	descriptions := make([]string, 0, len(proxies)+1)
+
+	for _, r := range proxies {
+		names = append(names, r.Name)
+		descriptions = append(descriptions, r.Description)
+	}
+
+	names = append(names, noProxy)
+	descriptions = append(descriptions, "No proxy: each app answers on its own port")
+
+	for n, label := range labels(names, descriptions) {
+		q.options = append(q.options, option{label: label, value: names[n]})
+	}
+
+	if err := s.ask.ask(ctx, q); err != nil {
+		return "", err
+	}
+
+	return choice, nil
+}
+
+// carried returns what the proxy that leaves was told, for the one that
+// takes its place: the value of each input the two share, where it is not
+// the next one's default. The questions for the next proxy then come
+// filled in with the login's user, the domain and the email the machine
+// has. The password is the instance's own, and the next proxy makes one.
+func (s *setup) carried(from, to *recipe.Recipe) map[string]string {
+	set := make(map[string]string)
+
+	for name := range to.Inputs {
+		if _, shared := from.Inputs[name]; !shared {
+			continue
+		}
+
+		if value := s.answer(from, name).value; value != defaultOf(to, name) {
+			set[name] = value
+		}
+	}
+
+	return set
 }
 
 // answer is the value of one input or variant: what it was going into the

@@ -219,17 +219,17 @@ debian-13      = []
 		{
 			name:    "exec",
 			edit:    replace(`unit = "nginx.service"`, `exec = "/usr/sbin/nginx"`),
-			wantErr: "service exec and env go into a unit bale writes, and source.package brings its own: name it with unit",
+			wantErr: "service exec, env, reload, notify and capabilities go into a unit bale writes, and source.package brings its own: name it with unit",
 		},
 		{
 			name:    "exec_and_unit",
 			edit:    replace(`unit = "nginx.service"`, "unit = \"nginx.service\"\nexec = \"/usr/sbin/nginx\""),
-			wantErr: "service exec and env go into a unit bale writes",
+			wantErr: "service exec, env, reload, notify and capabilities go into a unit bale writes",
 		},
 		{
 			name:    "env",
 			edit:    replace(`unit = "nginx.service"`, "unit = \"nginx.service\"\n\n[service.env]\nTZ = \"UTC\""),
-			wantErr: "service exec and env go into a unit bale writes",
+			wantErr: "service exec, env, reload, notify and capabilities go into a unit bale writes",
 		},
 		{
 			name:    "no_unit",

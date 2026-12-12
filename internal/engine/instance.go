@@ -42,8 +42,8 @@ const (
 type Request struct {
 	Recipe string
 	// Owner is the user the app runs as. An app that is installed once for
-	// the machine, such as one from a package, takes none, and no Name,
-	// Version, URL or SHA256 either.
+	// the machine takes none, and no Name. One of those that comes as a
+	// package takes no Version, URL or SHA256 either.
 	Owner string
 	// Name defaults to the recipe's name. A second instance of an app needs
 	// one of its own.
@@ -77,6 +77,11 @@ type Request struct {
 	// installed. A dry run of several instances sets it for one whose
 	// provider is planned ahead of it, and so is not on the machine yet.
 	Provided []string
+	// Proxy names the recipe of the proxy among what Provided stands for.
+	// bale ships more than one kind, and a dry run shows the route as the
+	// kind that is planned writes it. With none, it is the first proxy of
+	// the catalog.
+	Proxy string
 	// Leaving names instances that are about to be removed. A proxy among
 	// them serves no route of this one. The remove of a proxy sets it for
 	// the apps it serves, and a dry run for a file that drops instances.
@@ -224,32 +229,16 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 }
 
 // resolveMachine resolves a request for an app that is installed once for the
-// whole machine: one that comes as a package. It has one instance, named
-// after its recipe, and no owner. apt picks its version, so the request can
-// name none. Only a proxy declares what a user could set: the login in front
-// of the routes.
+// whole machine: one that comes as a package, or one that runs as a user of
+// its own. It has one instance, named after its recipe, and no owner. apt
+// picks the version of a package, so the request can name none. Only a
+// proxy declares what a user could set: the login in front of the routes,
+// and the name it serves https under.
 func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Request) (*instance, error) {
-	switch {
-	case req.Owner != "":
-		return nil, errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
-	case req.Name != "" && req.Name != r.Name:
-		return nil, errors.Invalid("recipe %s is installed once for the machine, as %s, and takes no other name", r.Name, r.Name)
-	case req.Version != "" || req.URL != "" || req.SHA256 != "":
-		return nil, errors.Invalid("recipe %s installs the package %s in the version this machine's release ships, and takes no version, url or sha256", r.Name, r.Source.Package.Name)
-	}
-
 	key := state.Key{Name: r.Name}
 
-	if err := e.nameFree(key); err != nil {
-		return nil, err
-	}
-
-	recorded, err := e.recorded(key, r)
+	recorded, err := e.checkMachine(r, key, req)
 	if err != nil {
-		return nil, err
-	}
-
-	if err := e.checkRequires(r, key, recorded, req.Provided); err != nil {
 		return nil, err
 	}
 
@@ -267,6 +256,17 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 		values:   map[string]string{recipe.VarInstance: key.Name},
 	}
 
+	// An app bale downloads has a version from the lock, or a build of the
+	// user's, as an owner's app has.
+	if !r.Packaged() {
+		if err := e.resolveBuild(i, req); err != nil {
+			return nil, err
+		}
+
+		i.values[recipe.VarBin] = filepath.Join(e.link(key), "bin")
+		i.values[recipe.VarVersion] = i.version
+	}
+
 	if err := e.resolveLogin(ctx, i, inputs); err != nil {
 		return nil, err
 	}
@@ -277,6 +277,39 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 	}
 
 	return i, nil
+}
+
+// checkMachine checks a request for an app of the machine against what such
+// an app takes and against the instances that are there, and returns what
+// is recorded of its own.
+func (e *Engine) checkMachine(r *recipe.Recipe, key state.Key, req Request) (*state.Instance, error) {
+	switch {
+	case req.Owner != "":
+		return nil, errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
+	case req.Name != "" && req.Name != r.Name:
+		return nil, errors.Invalid("recipe %s is installed once for the machine, as %s, and takes no other name", r.Name, r.Name)
+	case r.Packaged() && (req.Version != "" || req.URL != "" || req.SHA256 != ""):
+		return nil, errors.Invalid("recipe %s installs the package %s in the version this machine's release ships, and takes no version, url or sha256", r.Name, r.Source.Package.Name)
+	}
+
+	if err := e.nameFree(key); err != nil {
+		return nil, err
+	}
+
+	recorded, err := e.recorded(key, r)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := e.checkRequires(r, key, recorded, req.Provided); err != nil {
+		return nil, err
+	}
+
+	if err := e.checkOneProxy(r, key, recorded, req.Leaving); err != nil {
+		return nil, err
+	}
+
+	return recorded, nil
 }
 
 // splitSet sorts what the user set into inputs and variants.

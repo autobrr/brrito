@@ -285,10 +285,7 @@ func (l *lineReader) Read(p []byte) (int, error) {
 		l.partial += m
 
 		if err != nil {
-			l.starved = l.starved || l.partial == 0
-			l.partial = 0
-
-			return n, err //nolint:wrapcheck // A reader hands on what it reads from, io.EOF as it is.
+			return l.ended(p, n, err)
 		}
 
 		if m > 0 && p[n-1] == '\n' {
@@ -299,6 +296,30 @@ func (l *lineReader) Read(p []byte) (int, error) {
 	}
 
 	return n, nil
+}
+
+// ended is the read that found the input at its end, or broken. huh stops
+// reading there and takes the answer it read last, one it just refused
+// included, and a choice then picks an option that is not there. So the
+// error waits behind a line huh checks as an answer: the line break that the
+// last line lacks, and then one empty line, which sets starved and so ends
+// the questions.
+func (l *lineReader) ended(p []byte, n int, err error) (int, error) {
+	switch {
+	case n == len(p):
+		// No room for the line break: the next read finds the end again.
+		return n, nil
+	case l.partial > 0:
+		l.partial = 0
+	case !l.starved:
+		l.starved = true
+	default:
+		return n, err
+	}
+
+	p[n] = '\n'
+
+	return n + 1, nil
 }
 
 // labels lines the options up: each name, padded to the longest, and what

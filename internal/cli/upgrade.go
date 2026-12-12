@@ -211,7 +211,7 @@ func (a *app) upgradable(ctx context.Context, out *printer, e engineService, f *
 		switch r, err := e.Recipe(entry.Recipe); {
 		case !ok:
 			out.line("%s is not installed, and bale apply installs it", key)
-		case err == nil && r.Machine():
+		case err == nil && r.Packaged():
 			out.line("%s comes as a package, which apt upgrades", key)
 		case instance.URL != "" || entry.URL != "":
 			out.line("%s runs a build of your own, which only --url or --version changes", key)

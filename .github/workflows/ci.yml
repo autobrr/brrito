@@ -161,7 +161,9 @@ jobs:
     # A VM needs /dev/kvm on the runner. Monk CI's runners have none, and
     # Blacksmith's support nested virtualization.
     runs-on: ${{ matrix.vm && 'blacksmith-2vcpu-ubuntu-2404' || 'monkci-ubuntu-24.04-2' }}
-    timeout-minutes: 20
+    # Above the 30 minutes `make e2e` gives the suite, so a test that hangs
+    # ends with go's stack dump and not with the job cut off.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

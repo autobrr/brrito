@@ -78,6 +78,37 @@ func (o Owner) String() string {
 	return strconv.Itoa(o.UID) + ":" + strconv.Itoa(o.GID)
 }
 
+// OwnerLookup finds the owner of a directory or a file that belongs to a
+// user an earlier step of the same apply makes, such as the system user of
+// an app with no owner. No plan can know that user's numbers. Until the
+// user is there it fails with an error that matches host.ErrUserNotFound.
+type OwnerLookup func() (Owner, error)
+
+// laterOwner is what a difference names as the owner while the user is
+// still to be made.
+const laterOwner = "a user this apply makes"
+
+// own sets owner to what a lookup finds, for a resource that has one. It
+// reports whether the user is still to be made.
+func own(owner *Owner, lookup OwnerLookup) (bool, error) {
+	if lookup == nil {
+		return false, nil
+	}
+
+	found, err := lookup()
+	if errors.Is(err, host.ErrUserNotFound) {
+		return true, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	*owner = found
+
+	return false, nil
+}
+
 // Perm is a permission. State shows it the way people write one, as "0640".
 type Perm fs.FileMode
 

@@ -733,6 +733,8 @@ func (l *Local) LookupUser(name string) (User, error) {
 		UID:  uid,
 		GID:  gid,
 		Home: u.HomeDir,
+		// os/user calls the comment field the user's name.
+		Comment: u.Name,
 	}, nil
 }
 

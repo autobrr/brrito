@@ -236,6 +236,31 @@ default = "true"
 [secrets.password]`,
 ).Replace(testGateRecipe)
 
+// testCaddyRecipe is the other kind of proxy: one bale downloads, which
+// runs as a user of its own and gets its own certificate. It takes what
+// the shield takes.
+var testCaddyRecipe = strings.NewReplacer(
+	`name        = "shield"`, `name        = "caddy"`,
+	"The proxy in front of the apps", "The proxy that gets its own certificates",
+	"[source]\ndefault = \"package\"\n\n[source.package]\nname = \"shield\"\n", `[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["demo"]
+
+[user]
+name = "caddy"
+home = "/var/lib/caddy"
+`,
+	"[service]\nunit = \"shield.service\"\n", `[service]
+exec         = "{{bin}}/demo run --config /etc/caddy/Caddyfile"
+reload       = "{{bin}}/demo reload --config /etc/caddy/Caddyfile"
+notify       = true
+capabilities = ["CAP_NET_BIND_SERVICE"]
+`,
+	`type = "nginx"`, `type = "caddy"`,
+).Replace(testShieldRecipe)
+
 // testRoutedRecipe is the demo app with a route, told its base URL.
 var testRoutedRecipe = strings.NewReplacer(
 	`name        = "demo"`, `name        = "routed"`,
@@ -389,6 +414,8 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hen/templates/managed.conf":    {Data: []byte("port={{inputs.port}}\n")},
 		"gate/recipe.toml":              {Data: []byte(testGateRecipe)},
 		"shield/recipe.toml":            {Data: []byte(testShieldRecipe)},
+		"caddy/recipe.toml":             {Data: []byte(testCaddyRecipe)},
+		"caddy/versions.lock":           {Data: []byte(lock)},
 		"routed/recipe.toml":            {Data: []byte(testRoutedRecipe)},
 		"routed/versions.lock":          {Data: []byte(lock)},
 		"routed/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},

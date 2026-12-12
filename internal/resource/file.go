@@ -62,7 +62,20 @@ type File struct {
 	// recorded marks a file built from state, which keeps the hash and not
 	// the content. It can be deleted and restored, and not written.
 	recorded bool
-	files    fileFiles
+	// lookup finds the owner when the file is compared and applied, and
+	// pending says the last look found no such user yet.
+	lookup  OwnerLookup
+	pending bool
+	files   fileFiles
+}
+
+// OwnedLater has the file look its owner up when it is compared and when it
+// is applied, for a user that a step before it makes. State keeps the
+// numbers the apply found.
+func (f *File) OwnedLater(lookup OwnerLookup) *File {
+	f.lookup = lookup
+
+	return f
 }
 
 func NewFile(files fileFiles, path string, content []byte, mode Mode, perm Perm, owner Owner) *File {
@@ -114,6 +127,11 @@ func (f *File) Attrs() (jsontext.Value, error) {
 }
 
 func (f *File) Diff(_ context.Context) (Change, error) {
+	var err error
+	if f.pending, err = own(&f.Owner, f.lookup); err != nil {
+		return Change{}, errors.Wrap(err, "could not find the owner of file: %s", f.Path)
+	}
+
 	if err := checkLinks(f.files, filepath.Dir(f.Path), f.Owner); err != nil {
 		return Change{}, err
 	}
@@ -167,7 +185,11 @@ func (f *File) Diff(_ context.Context) (Change, error) {
 		differences = append(differences, Difference{Field: "perm", Have: have.String(), Want: f.Perm.String()})
 	}
 
-	if have := (Owner{UID: info.UID, GID: info.GID}); have != f.Owner {
+	switch have := (Owner{UID: info.UID, GID: info.GID}); {
+	case f.pending:
+		// A file from before the user is the user's once it is made.
+		differences = append(differences, Difference{Field: "owner", Have: have.String(), Want: laterOwner})
+	case have != f.Owner:
 		differences = append(differences, Difference{Field: "owner", Have: have.String(), Want: f.Owner.String()})
 	}
 
@@ -186,6 +208,10 @@ func (f *File) Apply(ctx context.Context) error {
 
 	if change.Action == ActionNone {
 		return nil
+	}
+
+	if f.pending {
+		return errors.New("could not write file %s: the user it belongs to is not there", f.Path)
 	}
 
 	if err := createParents(f.files, f.Path, f.Owner); err != nil {
