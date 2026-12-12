@@ -119,10 +119,11 @@ func TestCaddy(t *testing.T) {
 			"awk '/^(CapEff|CapBnd|CapAmb):/ { printf \"%s%s\", sep, $2; sep = \" \" }' /proc/"+caddyPID(t, instance)+"/status"))
 
 		// systemd takes NoNewPrivileges from the unit. The kernel's own flag
-		// is not checked: Ubuntu 24.04 under Incus runs Caddy with it unset
-		// while the unit asks for it, and the bounding set above still
-		// keeps Caddy to the one capability.
+		// is logged and not checked: Ubuntu under Incus runs Caddy with it
+		// unset while the unit asks for it, and the bounding set above
+		// still keeps Caddy to the one capability.
 		assert.Equal(t, "yes", sh(t, instance, "systemctl show --property NoNewPrivileges --value "+caddyUnit))
+		t.Logf("NoNewPrivs of caddy: %s", sh(t, instance, "awk '/^NoNewPrivs:/ { print $2 }' /proc/"+caddyPID(t, instance)+"/status"))
 
 		// bale's server answers on port 80, and has no route to serve yet.
 		code, server := nginxGet(t, instance, "/")
