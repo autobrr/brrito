@@ -78,8 +78,12 @@ func checkTLS(inputs map[string]string) error {
 	return nil
 }
 
-// tlsConfig builds what a proxy that can serve https has on top of
-// proxyConfig. Every one has the directories: where the answer to a
+// tlsConfig builds what a proxy that serves https with a certificate of
+// bale's has on top of proxyConfig. A proxy that gets its own certificate
+// has none of it: its server says all there is, and it keeps what the
+// authority gave it with its own data.
+//
+// Every one has the directories: where the answer to a
 // certificate authority goes, and where the certificates and the account
 // with the authority are kept. They are there without a domain too, so that
 // a purge takes a certificate that an earlier remove, or a domain that was
@@ -103,10 +107,17 @@ func (e *Engine) tlsConfig(i *instance) ([]managed, error) {
 		return nil, nil
 	}
 
-	var (
-		unit = i.unit()
-		root = resource.Owner{}
-	)
+	p, err := e.serving(i.recipe)
+	if err != nil {
+		return nil, err
+	}
+
+	taker, ok := p.proxyProvider.(certified)
+	if !ok {
+		return nil, nil
+	}
+
+	root := resource.Owner{}
 
 	config := []managed{
 		resource.NewDir(e.host, proxy.ChallengeDir, challengeDirPerm, root),
@@ -121,25 +132,23 @@ func (e *Engine) tlsConfig(i *instance) ([]managed, error) {
 		return config, nil
 	}
 
-	certificate := resource.NewCertificate(e.host, e.host, e.issuer, unit, filepath.Join(certificatesDir, domain), accountPath, domain,
+	certificate := resource.NewCertificate(e.host, e.host, e.issuer, p.check, p.unit, filepath.Join(certificatesDir, domain), accountPath, domain,
 		i.inputs[recipe.ProxyServerInput], i.inputs[recipe.ProxyEmailInput])
-
-	server := proxy.NginxTLSServer(certificate.ChainPath(), certificate.KeyPath())
 
 	config = append(config,
 		certificate,
-		resource.NewProxyFile(e.host, e.host, unit, proxy.NginxTLSServerPath, []byte(server), proxyFilePerm, root),
+		e.proxyFile(p, taker.TLSServer(certificate.ChainPath(), certificate.KeyPath()), proxyFilePerm, root),
 	)
 
 	if i.inputs[recipe.ProxyRedirectInput] == "true" {
-		redirect, err := proxy.NginxRedirect(domain)
+		redirect, err := taker.Redirect(domain)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not plan instance: %s", i.key)
 		}
 
 		config = append(config,
-			resource.NewDir(e.host, proxy.NginxRedirectDir, proxyDirPerm, root),
-			resource.NewProxyFile(e.host, e.host, unit, proxy.NginxRedirectPath, []byte(redirect), proxyFilePerm, root),
+			resource.NewDir(e.host, filepath.Dir(redirect.Path), proxyDirPerm, root),
+			e.proxyFile(p, redirect, proxyFilePerm, root),
 		)
 	}
 

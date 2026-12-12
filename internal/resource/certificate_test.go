@@ -47,7 +47,7 @@ func newCertificate(t *testing.T) (*Certificate, *host.Fake, *acme.Fake, *time.T
 	clock := func() time.Time { return now }
 	authority := &acme.Fake{Now: clock}
 
-	c := NewCertificate(f, f, authority, testProxyUnit, testCertificateDir, testAccount, testDomain, testAuthority, testCertificateMail)
+	c := NewCertificate(f, f, authority, testProxyCheck, testProxyUnit, testCertificateDir, testAccount, testDomain, testAuthority, testCertificateMail)
 	c.now = clock
 
 	return c, f, authority, &now
@@ -108,7 +108,7 @@ func TestCertificate(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"dir":"`+testCertificateDir+`","account":"`+testAccount+`","server":"`+testAuthority+`","email":"`+testCertificateMail+`","unit":"nginx.service"}`, string(attrs))
 
-	loaded, err := LoadCertificate(f, f, testDomain, attrs)
+	loaded, err := LoadCertificate(f, f, testCheckOf, testDomain, attrs)
 	require.NoError(t, err)
 
 	loaded.now = c.now
@@ -470,7 +470,7 @@ func TestCertificate_Diff_Authority(t *testing.T) {
 	require.NoError(t, c.Apply(t.Context()))
 	assert.Equal(t, testAuthority+"\n", string(mustRead(t, f, testCertificateDir+"/authority")))
 
-	other := NewCertificate(f, f, authority, testProxyUnit, testCertificateDir, testAccount, testDomain, "https://other.example.com/directory", testCertificateMail)
+	other := NewCertificate(f, f, authority, testProxyCheck, testProxyUnit, testCertificateDir, testAccount, testDomain, "https://other.example.com/directory", testCertificateMail)
 	other.now = c.now
 
 	change, err := other.Diff(t.Context())

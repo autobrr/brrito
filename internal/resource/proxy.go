@@ -18,11 +18,6 @@ const (
 	KindDisabledSite = "disabled_site"
 )
 
-// nginxTest has nginx read its whole config and say what is wrong with it,
-// and nothing when it is fine. The path is where Debian and Ubuntu put it:
-// bale may run with a PATH that leaves /usr/sbin out.
-var nginxTest = host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}
-
 type proxyServer interface {
 	UnitState(ctx context.Context, name string) (host.UnitState, error)
 	ReloadUnit(ctx context.Context, name string) error
@@ -35,51 +30,89 @@ type proxyFiles interface {
 	Rename(oldname, newname string) error
 }
 
-// refusedError is a config nginx would not load.
+// ProxyCheck is how a kind of proxy checks its config.
+type ProxyCheck struct {
+	// Command has the proxy read its whole config. It exits with an error,
+	// and says why, for a config that would not load.
+	Command host.Command
+	// Refusal picks what is wrong with the config out of what the command
+	// printed as it failed, for a proxy that prints more than that. With
+	// none, all it printed is what is wrong.
+	Refusal func(output string) string
+}
+
+// refusal is what the proxy said is wrong with its config.
+func (c ProxyCheck) refusal(output string) string {
+	if c.Refusal == nil {
+		return strings.TrimSpace(output)
+	}
+
+	return c.Refusal(output)
+}
+
+// program is the proxy that is asked, for an error.
+func (c ProxyCheck) program() string {
+	return filepath.Base(c.Command.Name)
+}
+
+// refusedError is a config the proxy would not load.
 type refusedError struct {
-	// what names the change that was tested, and output is what nginx said.
-	what, output string
+	// program is the proxy that was asked, what names the change that was
+	// tested, and output is what the proxy said.
+	program, what, output string
 }
 
 func (e *refusedError) Error() string {
-	return "nginx refuses its config with " + e.what + ": " + e.output
+	return e.program + " refuses its config with " + e.what + ": " + e.output
 }
 
-// isRefused reports whether an error is nginx refusing its config, and not
-// bale failing to ask it.
+// isRefused reports whether an error is the proxy refusing its config, and
+// not bale failing to ask it.
 func isRefused(err error) bool {
 	_, ok := errors.AsType[*refusedError](err)
 
 	return ok
 }
 
-// checkConfig has nginx read its whole config, and returns a *refusedError
-// when it would not load. what names the change, for the error.
+// checkConfig has the proxy read its whole config with the command its kind
+// gives for that, and returns a *refusedError when the config would not
+// load. what names the change, for the error.
 //
-// A machine can have the unit and no nginx: `apt remove nginx` leaves the
+// A machine can have the unit and no proxy: `apt remove nginx` leaves the
 // unit, which is nginx-common's, until an autoremove. Nothing reads the
-// config then, and there is nothing to test.
-func checkConfig(ctx context.Context, server proxyServer, what string) error {
-	res, err := server.Run(ctx, nginxTest)
+// config then, and there is nothing to test. A resource from state whose
+// proxy this bale does not know has no command, and nothing to test with.
+func checkConfig(ctx context.Context, server proxyServer, check ProxyCheck, what string) error {
+	if check.Command.Name == "" {
+		return nil
+	}
+
+	program := check.program()
+
+	res, err := server.Run(ctx, check.Command)
 
 	switch {
 	case err == nil, errors.Is(err, fs.ErrNotExist):
 		return nil
 	default:
 		if _, exited := errors.AsType[*host.ExitError](err); exited {
-			return &refusedError{what: what, output: strings.TrimSpace(res.Stderr)}
+			return &refusedError{program: program, what: what, output: check.refusal(res.Stderr)}
 		}
 
-		return errors.Wrap(err, "could not test the config of nginx")
+		return errors.Wrap(err, "could not test the config of %s", program)
 	}
 }
 
-// settle has nginx take a change to its config: it tests the config, and
-// reloads a unit that runs. what names the change, for the error.
+// settle has the proxy take a change to its config: it tests the config,
+// and reloads a unit that runs. what names the change, for the error.
 //
-// A machine whose nginx is gone has nothing that reads the config, and a
+// A machine whose proxy is gone has nothing that reads the config, and a
 // unit that does not run reads it when it starts.
-func settle(ctx context.Context, server proxyServer, unit, what string) error {
+//
+// A proxy this bale does not know has no command to test its config with,
+// so the reload is the first to read it. One that fails is then the config
+// refused, by the unit, which is the one name bale has for that proxy.
+func settle(ctx context.Context, server proxyServer, check ProxyCheck, unit, what string) error {
 	state, err := server.UnitState(ctx, unit)
 	if err != nil {
 		return errors.Wrap(err, "could not check unit: %s", unit)
@@ -89,7 +122,7 @@ func settle(ctx context.Context, server proxyServer, unit, what string) error {
 		return nil
 	}
 
-	if err := checkConfig(ctx, server, what); err != nil {
+	if err := checkConfig(ctx, server, check, what); err != nil {
 		return err
 	}
 
@@ -98,41 +131,58 @@ func settle(ctx context.Context, server proxyServer, unit, what string) error {
 	}
 
 	if err := server.ReloadUnit(ctx, unit); err != nil {
-		return errors.Wrap(err, "could not have nginx take %s", what)
+		if check.Command.Name != "" {
+			return errors.Wrap(err, "could not have %s take %s", check.program(), what)
+		}
+
+		// A reload that was cut short says nothing of the config.
+		if ctx.Err() != nil {
+			return errors.Wrap(err, "could not have %s take %s", unit, what)
+		}
+
+		return &refusedError{program: unit, what: what, output: err.Error()}
 	}
 
 	return nil
 }
 
-// ProxyFile is a file of nginx's config that bale writes whole: the server
-// that holds the routes, a route, or the logins. What bale writes is tested
-// by nginx before nginx is told to read it, and taken back when nginx
-// refuses it, so bale never leaves a config that does not load.
+// ProxyFile is a file of a proxy's config that bale writes whole: the
+// server that holds the routes, a route, or the logins. What bale writes is
+// tested by the proxy before the proxy is told to read it, and taken back
+// when the proxy refuses it, so bale never leaves a config that does not
+// load.
 type ProxyFile struct {
-	// Unit is the unit nginx runs as.
+	// Unit is the unit the proxy runs as.
 	Unit string `json:"unit"`
 	// File is the file as state keeps it.
 	File *File `json:"file"`
 
-	// reread has Apply tell nginx of a file that is as it should be.
+	// check has the proxy read its whole config. State keeps none: the
+	// kind of proxy that runs as Unit gives it.
+	check ProxyCheck
+	// reread has Apply tell the proxy of a file that is as it should be.
 	reread bool
 
 	server proxyServer
 }
 
-// Reread has the next Apply tell nginx of the file even when it is as it
-// should be. An apply that was killed may have written the file and never
-// told nginx, and nothing on the machine says which.
+// Reread has the next Apply tell the proxy of the file even when it is as
+// it should be. An apply that was killed may have written the file and
+// never told the proxy, and nothing on the machine says which.
 func (p *ProxyFile) Reread() {
 	p.reread = true
 }
 
-func NewProxyFile(files fileFiles, server proxyServer, unit, path string, content []byte, perm Perm, owner Owner) *ProxyFile {
-	return &ProxyFile{Unit: unit, File: NewFile(files, path, content, ModeManaged, perm, owner), server: server}
+// NewProxyFile builds a file of the config of the proxy that runs as unit,
+// which reads its whole config when it is run as check.
+func NewProxyFile(files fileFiles, server proxyServer, check ProxyCheck, unit, path string, content []byte, perm Perm, owner Owner) *ProxyFile {
+	return &ProxyFile{Unit: unit, File: NewFile(files, path, content, ModeManaged, perm, owner), check: check, server: server}
 }
 
 // LoadProxyFile builds a file of the proxy's from what state keeps of it.
-func LoadProxyFile(files fileFiles, server proxyServer, id string, attrs jsontext.Value) (*ProxyFile, error) {
+// State keeps the unit, and checkOf gives the command that has the proxy
+// that runs as it check its config.
+func LoadProxyFile(files fileFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*ProxyFile, error) {
 	var recorded struct {
 		Unit string         `json:"unit"`
 		File jsontext.Value `json:"file"`
@@ -147,7 +197,7 @@ func LoadProxyFile(files fileFiles, server proxyServer, id string, attrs jsontex
 		return nil, err
 	}
 
-	return &ProxyFile{Unit: recorded.Unit, File: file, server: server}, nil
+	return &ProxyFile{Unit: recorded.Unit, File: file, check: checkOf(recorded.Unit), server: server}, nil
 }
 
 func (p *ProxyFile) Kind() string {
@@ -171,8 +221,8 @@ func (p *ProxyFile) Diff(ctx context.Context) (Change, error) {
 	return p.File.Diff(ctx)
 }
 
-// Apply writes the file and has nginx take it. A file nginx refuses is put
-// back as it was before the error is returned.
+// Apply writes the file and has the proxy take it. A file the proxy refuses
+// is put back as it was before the error is returned.
 func (p *ProxyFile) Apply(ctx context.Context) error {
 	change, err := p.File.Diff(ctx)
 	if err != nil {
@@ -184,7 +234,7 @@ func (p *ProxyFile) Apply(ctx context.Context) error {
 			return nil
 		}
 
-		return settle(ctx, p.server, p.Unit, p.File.Path)
+		return settle(ctx, p.server, p.check, p.Unit, p.File.Path)
 	}
 
 	before, err := p.File.Snapshot(ctx)
@@ -196,9 +246,9 @@ func (p *ProxyFile) Apply(ctx context.Context) error {
 		return err
 	}
 
-	if err := settle(ctx, p.server, p.Unit, p.File.Path); err != nil {
-		// nginx runs on with the config it had, and the file goes back to
-		// what that config read.
+	if err := settle(ctx, p.server, p.check, p.Unit, p.File.Path); err != nil {
+		// The proxy runs on with the config it had, and the file goes back
+		// to what that config read.
 		if undo := p.File.Restore(ctx, before); undo != nil {
 			return errors.Join(err, undo)
 		}
@@ -214,18 +264,18 @@ func (p *ProxyFile) Stays(_ bool) bool {
 	return false
 }
 
-// Delete removes the file and has nginx drop what it said.
+// Delete removes the file and has the proxy drop what it said.
 //
-// A config nginx refuses without the file was broken before, by a file
+// A config the proxy refuses without the file was broken before, by a file
 // that is not bale's: taking one of bale's away breaks nothing. The file
-// goes all the same, or the instance could never be removed, and nginx
+// goes all the same, or the instance could never be removed, and the proxy
 // serves what it has in memory until its config loads again.
 func (p *ProxyFile) Delete(ctx context.Context, purge bool) error {
 	if err := p.File.Delete(ctx, purge); err != nil {
 		return err
 	}
 
-	if err := settle(ctx, p.server, p.Unit, "no "+p.File.Path); err != nil && !isRefused(err) {
+	if err := settle(ctx, p.server, p.check, p.Unit, "no "+p.File.Path); err != nil && !isRefused(err) {
 		return err
 	}
 
@@ -236,9 +286,9 @@ func (p *ProxyFile) Snapshot(ctx context.Context) (jsontext.Value, error) {
 	return p.File.Snapshot(ctx)
 }
 
-// Restore puts the file back as Snapshot found it, and has nginx take that.
-// A file that is as it was has nothing for nginx to read again: Apply took
-// back the one nginx refused.
+// Restore puts the file back as Snapshot found it, and has the proxy take
+// that. A file that is as it was has nothing for the proxy to read again:
+// Apply took back the one the proxy refused.
 func (p *ProxyFile) Restore(ctx context.Context, snapshot jsontext.Value) error {
 	if now, err := p.File.Snapshot(ctx); err == nil && bytes.Equal(now, snapshot) {
 		return nil
@@ -248,7 +298,7 @@ func (p *ProxyFile) Restore(ctx context.Context, snapshot jsontext.Value) error 
 		return err
 	}
 
-	return settle(ctx, p.server, p.Unit, "the "+p.File.Path+" from before")
+	return settle(ctx, p.server, p.check, p.Unit, "the "+p.File.Path+" from before")
 }
 
 // DisabledSite is a site the package of nginx turns on that bale turns off:
@@ -266,6 +316,8 @@ type DisabledSite struct {
 	// Parked is where bale keeps the link while the site is off.
 	Parked string `json:"parked"`
 
+	// check has nginx read its whole config, as ProxyFile's does.
+	check ProxyCheck
 	// applied says an apply turned the site off before, as state records.
 	applied bool
 
@@ -276,12 +328,13 @@ type DisabledSite struct {
 // NewDisabledSite turns off the site whose link is path, and keeps the link
 // at parked, for an instance that has not done so before. One that has is
 // loaded from state.
-func NewDisabledSite(files proxyFiles, server proxyServer, unit, path, parked string) *DisabledSite {
-	return &DisabledSite{Path: path, Unit: unit, Parked: parked, files: files, server: server}
+func NewDisabledSite(files proxyFiles, server proxyServer, check ProxyCheck, unit, path, parked string) *DisabledSite {
+	return &DisabledSite{Path: path, Unit: unit, Parked: parked, check: check, files: files, server: server}
 }
 
-// LoadDisabledSite builds a disabled site from what state keeps of it.
-func LoadDisabledSite(files proxyFiles, server proxyServer, id string, attrs jsontext.Value) (*DisabledSite, error) {
+// LoadDisabledSite builds a disabled site from what state keeps of it, with
+// the check of the proxy that runs as its unit.
+func LoadDisabledSite(files proxyFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*DisabledSite, error) {
 	d := &DisabledSite{Path: id, applied: true, files: files, server: server}
 
 	if err := json.Unmarshal(attrs, d); err != nil {
@@ -291,6 +344,8 @@ func LoadDisabledSite(files proxyFiles, server proxyServer, id string, attrs jso
 	if d.Parked == "" {
 		return nil, errors.New("could not read disabled site from state: %s: no place to keep its link", id)
 	}
+
+	d.check = checkOf(d.Unit)
 
 	return d, nil
 }
@@ -395,7 +450,7 @@ func (d *DisabledSite) park(ctx context.Context) error {
 		return errors.Wrap(err, "could not turn off site: %s", d.Path)
 	}
 
-	return settle(ctx, d.server, d.Unit, "no "+d.Path)
+	return settle(ctx, d.server, d.check, d.Unit, "no "+d.Path)
 }
 
 // Stays is always false: the link is no data of anyone's.
@@ -454,7 +509,7 @@ func (d *DisabledSite) test(ctx context.Context) error {
 		return nil //nolint:nilerr // settle reports a unit that cannot be checked.
 	}
 
-	return checkConfig(ctx, d.server, d.Path)
+	return checkConfig(ctx, d.server, d.check, d.Path)
 }
 
 // unpark moves the link back into sites-enabled and has nginx take the site.
@@ -463,7 +518,7 @@ func (d *DisabledSite) unpark(ctx context.Context) error {
 		return errors.Wrap(err, "could not turn site back on: %s", d.Path)
 	}
 
-	return settle(ctx, d.server, d.Unit, d.Path)
+	return settle(ctx, d.server, d.check, d.Unit, d.Path)
 }
 
 // drop removes a link bale has no more use for.

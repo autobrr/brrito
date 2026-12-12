@@ -1,79 +1,96 @@
-// Package proxy writes the config of the proxy that serves the routes of the
-// apps on a machine: nginx, as Debian and Ubuntu package it.
 package proxy
 
 import (
-	"net/mail"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 
-	"github.com/autobrr/bale/pkg/errors"
+	"github.com/autobrr/bale/internal/host"
 )
+
+// Nginx is nginx as Debian and Ubuntu package it. bale gets its certificate
+// for it, and has it serve https from a server of its own.
+type Nginx struct{}
 
 // Where bale's part of nginx's config is. nginx.conf reads conf.d/*.conf
 // inside http on both distros, and the rest is bale's own directory, which
 // the package and the admin leave alone.
 const (
-	// NginxServerPath holds the server that takes every request on port 80
+	// nginxServerPath holds the server that takes every request on port 80
 	// and reads the routes.
-	NginxServerPath = "/etc/nginx/conf.d/bale.conf"
-	// NginxLoginsPath holds the login in front of the routes.
-	NginxLoginsPath = NginxDir + "/htpasswd"
-	// NginxDefaultSite is the link of the site the package turns on, which
+	nginxServerPath = "/etc/nginx/conf.d/bale.conf"
+	// nginxLoginsPath holds the login in front of the routes.
+	nginxLoginsPath = nginxDir + "/htpasswd"
+	// nginxDefaultSite is the link of the site the package turns on, which
 	// claims the same requests as bale's server.
-	NginxDefaultSite = "/etc/nginx/sites-enabled/default"
-	// NginxParkedSite is where bale keeps that link while the site is off.
-	NginxParkedSite = NginxDir + "/default-site"
-	// NginxUser is the user nginx's workers run as, who reads the logins.
-	NginxUser = "www-data"
+	nginxDefaultSite = "/etc/nginx/sites-enabled/default"
+	// nginxParkedSite is where bale keeps that link while the site is off.
+	nginxParkedSite = nginxDir + "/default-site"
+	// nginxUser is the user nginx's workers run as, who reads the logins.
+	nginxUser = "www-data"
 
-	// NginxDir holds what is bale's alone, and NginxRoutesDir the routes.
-	NginxDir       = "/etc/nginx/bale"
-	NginxRoutesDir = NginxDir + "/routes"
+	// nginxDir holds what is bale's alone, and nginxRoutesDir the routes.
+	nginxDir       = "/etc/nginx/bale"
+	nginxRoutesDir = nginxDir + "/routes"
 
-	// NginxTLSServerPath holds the server that takes every request on port
+	// nginxTLSServerPath holds the server that takes every request on port
 	// 443, once the machine has a certificate.
-	NginxTLSServerPath = "/etc/nginx/conf.d/bale-tls.conf"
-	// NginxRedirectDir holds what the server on port 80 reads ahead of its
-	// routes, and NginxRedirectPath what sends its requests on to https.
-	NginxRedirectDir  = NginxDir + "/redirect"
-	NginxRedirectPath = NginxRedirectDir + "/https.conf"
-	// ChallengeDir is where the answer to a certificate authority's
-	// question goes, which the server on port 80 hands out. It is outside
-	// /etc, since it holds nothing but what an apply puts there and takes
-	// away again.
-	ChallengeDir = "/var/lib/bale/acme-challenge"
+	nginxTLSServerPath = "/etc/nginx/conf.d/bale-tls.conf"
+	// nginxRedirectDir holds what the server on port 80 reads ahead of its
+	// routes, and nginxRedirectPath what sends its requests on to https.
+	nginxRedirectDir  = nginxDir + "/redirect"
+	nginxRedirectPath = nginxRedirectDir + "/https.conf"
 )
 
-// challengePath is where a certificate authority asks for the proof that a
-// machine answers for a name, as RFC 8555 has it.
-const challengePath = "/.well-known/acme-challenge/"
-
-// ChallengeFile is where the answer for a token goes.
-func ChallengeFile(token string) string {
-	return ChallengeDir + "/" + token
+// Check has nginx read its whole config and say what is wrong with it, and
+// nothing when it is fine. The path is where Debian and Ubuntu put nginx:
+// bale may run with a PATH that leaves /usr/sbin out.
+func (Nginx) Check(_ string) host.Command {
+	return host.Command{Name: "/usr/sbin/nginx", Args: []string{"-t", "-q"}}
 }
 
-// NginxRoutePath is where the route of an instance is.
-func NginxRoutePath(instance string) string {
-	return NginxRoutesDir + "/" + instance + ".conf"
+// Refusal is what nginx printed when it refused its config: with -q it
+// prints what is wrong, and nothing else.
+func (Nginx) Refusal(output string) string {
+	return strings.TrimSpace(output)
 }
 
-// BaseURL is the path the proxy serves an instance under, which the app is
-// told as its base URL.
-func BaseURL(instance string) string {
-	return "/" + instance
+// ServerPath is where the server that reads the routes is.
+func (Nginx) ServerPath() string {
+	return nginxServerPath
+}
+
+// User is the user nginx's workers run as, who reads the logins.
+func (Nginx) User() string {
+	return nginxUser
+}
+
+// Dirs are the directories that hold bale's part of the config, in the
+// order they are made.
+func (Nginx) Dirs() []string {
+	return []string{nginxDir, nginxRoutesDir}
+}
+
+// DefaultSite is the link of the site the package turns on, which bale's
+// server takes the place of, and where bale keeps the link meanwhile.
+func (Nginx) DefaultSite() (link, parked string) {
+	return nginxDefaultSite, nginxParkedSite
+}
+
+// RoutePath is where the route of an instance is.
+func (Nginx) RoutePath(instance string) string {
+	return nginxRoutesDir + "/" + instance + ".conf"
 }
 
 const nginxHeader = "# Written by bale, which writes it again on every apply. A change made here is lost.\n"
 
-// NginxServer returns the server that takes every request on port 80 that
-// no other server names, and reads the routes into it. A request for no
-// route gets a 404.
-func NginxServer() string {
-	return nginxHeader + `
+// Server returns the server that takes every request on port 80 that no
+// other server names, and reads the routes into it. A request for no route
+// gets a 404.
+//
+// It is the same for every site: with a domain, a server of its own takes
+// port 443, once bale has the certificate it serves with.
+func (Nginx) Server(_ Site) (File, error) {
+	return File{Path: nginxServerPath, Content: nginxHeader + `
 # An app that talks over a WebSocket asks for an upgrade, and the others get
 # a connection that closes.
 map $http_upgrade $bale_connection {
@@ -100,25 +117,25 @@ server {
 
     # With a certificate, what sends every other request on to https. The
     # directory is there with a certificate alone.
-    include ` + NginxRedirectDir + `/*.conf;
+    include ` + nginxRedirectDir + `/*.conf;
 
-    include ` + NginxRoutesDir + `/*.conf;
+    include ` + nginxRoutesDir + `/*.conf;
 
     location / {
         return 404;
     }
 }
-`
+`}, nil
 }
 
-// NginxTLSServer returns the server that takes every request on port 443
+// TLSServer returns the server that takes every request on port 443
 // that no other server names, with the routes port 80 has. nginx reads the
 // certificate and its key as root, when it starts and at each reload.
 //
 // The protocols are named here, since the nginx.conf of the older releases
 // still allows TLS 1.0.
-func NginxTLSServer(certificate, key string) string {
-	return nginxHeader + `
+func (Nginx) TLSServer(certificate, key string) File {
+	return File{Path: nginxTLSServerPath, Content: nginxHeader + `
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
@@ -130,42 +147,16 @@ server {
 
     absolute_redirect off;
 
-    include ` + NginxRoutesDir + `/*.conf;
+    include ` + nginxRoutesDir + `/*.conf;
 
     location / {
         return 404;
     }
 }
-`
+`}
 }
 
-// A name of the machine, as a certificate has it: labels of letters, digits
-// and dashes with dots between them, and at least two of them. It goes into
-// nginx's config and into a path as it is.
-var rxpDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
-
-// CheckDomain reports whether a name can be the one a machine has a
-// certificate for. A certificate authority gives none for an address, and
-// one for *.example.com takes a proof this bale cannot give.
-func CheckDomain(domain string) error {
-	if len(domain) > 253 || !rxpDomain.MatchString(domain) {
-		return errors.New("invalid domain '%s': must be a name such as box.example.com, in lower case, and no address", domain)
-	}
-
-	return nil
-}
-
-// CheckEmail reports whether an address can be the one a certificate
-// authority writes to: the address alone, with no name around it.
-func CheckEmail(email string) error {
-	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email {
-		return errors.New("invalid email '%s': must be an address such as me@example.com", email)
-	}
-
-	return nil
-}
-
-// NginxRedirect returns what the server on port 80 reads once the machine
+// Redirect returns what the server on port 80 reads once the machine
 // has a certificate: every request goes on to https under the name the
 // certificate is for, but the one a certificate authority asks, which it
 // asks on port 80. nginx reads an if of the server ahead of its locations.
@@ -173,64 +164,21 @@ func CheckEmail(email string) error {
 // The path is tested as nginx makes it out, with each .. taken, and not as
 // the request spells it: a path that starts as the authority's and leads
 // back out with .. is an app's, and would be served here without https.
-func NginxRedirect(domain string) (string, error) {
+func (Nginx) Redirect(domain string) (File, error) {
 	if err := CheckDomain(domain); err != nil {
-		return "", err
+		return File{}, err
 	}
 
-	return nginxHeader + `
+	return File{Path: nginxRedirectPath, Content: nginxHeader + `
 if ($uri !~ "^` + regexp.QuoteMeta(challengePath) + `") {
     return 301 https://` + domain + `$request_uri;
 }
-`, nil
-}
-
-// Route is one instance as the proxy serves it.
-type Route struct {
-	// Instance names the instance, which is served under /<instance>/.
-	Instance string
-	// Port is the app's port on loopback.
-	Port string
-	// BasicAuth puts the proxy's login in front of the route.
-	BasicAuth bool
-	// Strip takes /<instance> off the path before the app gets the request,
-	// for an app that answers at the root. nginx then sends the path on as
-	// it reads it, decoded, so a %2F in it reaches the app as a slash.
-	Strip bool
-	// SkipAuth lists the paths under the route that the login is not in
-	// front of, such as /api for an API that takes a key of the app's.
-	SkipAuth []string
-}
-
-var (
-	// A name goes into a path, a file name and nginx's config as it is.
-	rxpInstance = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
-	// A path that skips the login goes into nginx's config as it is. Each
-	// part starts with a letter or a digit, so none is a . that nginx
-	// takes out of a path before it looks for the location.
-	rxpSkipAuth = regexp.MustCompile(`^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$`)
-)
-
-// checkSkipAuth reports whether the paths can be ones the login is not in
-// front of: each made of whole parts of letters, digits and . _ -, with no
-// slash at the end, and listed once.
-func checkSkipAuth(paths []string) error {
-	for n, path := range paths {
-		if !rxpSkipAuth.MatchString(path) {
-			return errors.New("skip_auth path '%s' must be a path such as /api, of letters, digits and . _ -, with no slash at its end", path)
-		}
-
-		if slices.Contains(paths[:n], path) {
-			return errors.New("skip_auth lists '%s' twice", path)
-		}
-	}
-
-	return nil
+`}, nil
 }
 
 // The login in front of a route. The app never gets it.
 const nginxLogin = `    auth_basic "bale";
-    auth_basic_user_file ` + NginxLoginsPath + `;
+    auth_basic_user_file ` + nginxLoginsPath + `;
 
     # The login is the proxy's, and the app has no use for it.
     proxy_set_header Authorization "";
@@ -271,27 +219,20 @@ const nginxForward = `    proxy_http_version 1.1;
 }
 `
 
-// NginxRoute returns the locations of a route. The app is told its base
+// Route returns the locations of a route. The app is told its base
 // URL, so the request goes on as it came, with its path whole, unless the
 // route strips it: a proxy_pass that ends in a path has nginx put that path
-// in place of the location's.
+// in place of the location's. nginx then sends the path on as it reads it,
+// decoded, so a %2F in it reaches the app as a slash.
 //
 // A path that skips the login gets two locations of its own: the path
 // itself, and what is under it, which nginx picks over the route's for
 // being the longer one. One location that ends in a slash would have nginx
 // answer the path itself with a redirect to the slash. A route with no
 // login has nothing to skip.
-func NginxRoute(r Route) (string, error) {
-	if !rxpInstance.MatchString(r.Instance) || strings.Contains(r.Instance, "..") {
-		return "", errors.New("could not write route: instance name '%s' is not safe in a path", r.Instance)
-	}
-
-	if port, err := strconv.Atoi(r.Port); err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != r.Port {
-		return "", errors.New("could not write route of %s: '%s' is no port", r.Instance, r.Port)
-	}
-
-	if err := checkSkipAuth(r.SkipAuth); err != nil {
-		return "", errors.Wrap(err, "could not write route of %s", r.Instance)
+func (n Nginx) Route(r Route) (File, error) {
+	if err := r.check(); err != nil {
+		return File{}, err
 	}
 
 	var b strings.Builder
@@ -305,18 +246,16 @@ func NginxRoute(r Route) (string, error) {
 
 	r.location(&b, "", "/", "", login)
 
-	if !r.BasicAuth {
-		return b.String(), nil
+	if r.BasicAuth {
+		for _, path := range r.SkipAuth {
+			asked := r.asked(path)
+
+			r.location(&b, "= ", path, asked, nginxNoLogin)
+			r.location(&b, "", path+"/", asked, nginxNoLogin)
+		}
 	}
 
-	for _, path := range r.SkipAuth {
-		asked := r.asked(path)
-
-		r.location(&b, "= ", path, asked, nginxNoLogin)
-		r.location(&b, "", path+"/", asked, nginxNoLogin)
-	}
-
-	return b.String(), nil
+	return File{Path: n.RoutePath(r.Instance), Content: b.String()}, nil
 }
 
 // asked returns what has a path that skips the login refuse a request that
@@ -353,34 +292,13 @@ func (r Route) location(b *strings.Builder, match, path, refuse, login string) {
 	b.WriteString(nginxForward)
 }
 
-var (
-	// A user name goes ahead of the colon in a line of the file.
-	rxpLoginUser = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
-	// A bcrypt hash, the one form of a password nginx reads on every
-	// release without a module.
-	rxpBcrypt = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
-)
-
-// CheckLoginUser reports whether a name can be the user of the proxy's
-// login.
-func CheckLoginUser(user string) error {
-	if !rxpLoginUser.MatchString(user) {
-		return errors.New("invalid user '%s' for the proxy's login: must be 1 to 64 letters, digits and . _ @ -, and start with a letter or digit", user)
+// Logins returns the file nginx checks a login against: one user, with the
+// bcrypt hash of the password, the one form of a password nginx reads on
+// every release without a module.
+func (Nginx) Logins(user, hash string) (File, error) {
+	if err := checkLogin(user, hash); err != nil {
+		return File{}, err
 	}
 
-	return nil
-}
-
-// NginxLogins returns the file nginx checks a login against: one user, with
-// the bcrypt hash of the password.
-func NginxLogins(user, hash string) (string, error) {
-	if err := CheckLoginUser(user); err != nil {
-		return "", err
-	}
-
-	if !rxpBcrypt.MatchString(hash) {
-		return "", errors.New("could not write the proxy's login: the password of %s is no bcrypt hash", user)
-	}
-
-	return user + ":" + hash + "\n", nil
+	return File{Path: nginxLoginsPath, Content: user + ":" + hash + "\n"}, nil
 }

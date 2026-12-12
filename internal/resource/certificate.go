@@ -73,6 +73,8 @@ type Certificate struct {
 	// reads it again at a reload.
 	Unit string `json:"unit"`
 
+	// check has the proxy read its whole config, as ProxyFile's does.
+	check ProxyCheck
 	// reread has Apply tell the proxy of a certificate that is as it
 	// should be.
 	reread bool
@@ -83,7 +85,7 @@ type Certificate struct {
 	now    func() time.Time
 }
 
-func NewCertificate(files certificateFiles, server proxyServer, authority issuer, unit, dir, account, domain, directory, email string) *Certificate {
+func NewCertificate(files certificateFiles, server proxyServer, authority issuer, check ProxyCheck, unit, dir, account, domain, directory, email string) *Certificate {
 	return &Certificate{
 		Domain:  domain,
 		Dir:     dir,
@@ -91,6 +93,7 @@ func NewCertificate(files certificateFiles, server proxyServer, authority issuer
 		Server:  directory,
 		Email:   email,
 		Unit:    unit,
+		check:   check,
 		files:   files,
 		server:  server,
 		issuer:  authority,
@@ -98,14 +101,17 @@ func NewCertificate(files certificateFiles, server proxyServer, authority issuer
 	}
 }
 
-// LoadCertificate builds a certificate from what state keeps of it. It can
-// be deleted and restored, and asks no authority for anything.
-func LoadCertificate(files certificateFiles, server proxyServer, id string, attrs jsontext.Value) (*Certificate, error) {
+// LoadCertificate builds a certificate from what state keeps of it, with
+// the check of the proxy that runs as its unit. It can be deleted and
+// restored, and asks no authority for anything.
+func LoadCertificate(files certificateFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*Certificate, error) {
 	c := &Certificate{Domain: id, files: files, server: server, now: time.Now}
 
 	if err := json.Unmarshal(attrs, c); err != nil {
 		return nil, errors.Wrap(err, "could not read certificate from state: %s", id)
 	}
+
+	c.check = checkOf(c.Unit)
 
 	return c, nil
 }
@@ -237,14 +243,14 @@ func (c *Certificate) Apply(ctx context.Context) error {
 			return nil
 		}
 
-		return settle(ctx, c.server, c.Unit, "the certificate of "+c.Domain)
+		return settle(ctx, c.server, c.check, c.Unit, "the certificate of "+c.Domain)
 	}
 
 	if c.issuer == nil {
 		return errors.New("could not get a certificate for %s: this bale has no way to ask for one", c.Domain)
 	}
 
-	if err := checkConfig(ctx, c.server, "what is there now, so bale asks for no certificate"); err != nil && !c.refusedForItself(err) {
+	if err := checkConfig(ctx, c.server, c.check, "what is there now, so bale asks for no certificate"); err != nil && !c.refusedForItself(err) {
 		return err
 	}
 
@@ -274,10 +280,10 @@ func (c *Certificate) Apply(ctx context.Context) error {
 		return errors.Wrap(err, "could not write the authority of certificate: %s", c.Domain)
 	}
 
-	return settle(ctx, c.server, c.Unit, "the certificate of "+c.Domain)
+	return settle(ctx, c.server, c.check, c.Unit, "the certificate of "+c.Domain)
 }
 
-// refusedForItself reports whether nginx refuses its config over this
+// refusedForItself reports whether the proxy refuses its config over this
 // certificate or its key, which it names by their path, and nothing before
 // them: nginx stops at the first thing it refuses.
 func (c *Certificate) refusedForItself(err error) bool {
@@ -395,7 +401,7 @@ func (c *Certificate) Restore(ctx context.Context, encoded jsontext.Value) error
 		return nil
 	}
 
-	return settle(ctx, c.server, c.Unit, "the certificate of "+c.Domain+" from before")
+	return settle(ctx, c.server, c.check, c.Unit, "the certificate of "+c.Domain+" from before")
 }
 
 // putBack writes each file of the certificate as the snapshot has it, and
