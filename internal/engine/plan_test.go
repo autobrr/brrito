@@ -782,9 +782,10 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, r := range shipped.List() {
-		// A recipe with apt packages names some for each release.
+		// A recipe with apt packages names some for each release, and one
+		// can name releases it does not install on.
 		releases := []string{"debian-13"}
-		if r.Apt != nil {
+		if r.Apt != nil || len(r.Unsupported) > 0 {
 			releases = recipe.Releases
 		}
 
@@ -809,6 +810,13 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 					require.NoError(t, f.WriteFile(osRelease, []byte("ID="+id+"\nVERSION_ID=\""+version+"\"\n"), 0o644))
 
 					plan, err := e.Plan(t.Context(), req)
+
+					if reason, ok := r.Unsupported[release]; ok {
+						require.EqualError(t, err, "recipe "+r.Name+" does not install on "+release+": "+reason)
+
+						return
+					}
+
 					require.NoError(t, err)
 					assert.True(t, plan.Changes())
 					assert.NotEmpty(t, plan.Steps)

@@ -234,3 +234,21 @@ func TestApply_Machine_UnknownRecipe(t *testing.T) {
 	require.ErrorContains(t, err, "could not find recipe: nope")
 	assert.Equal(t, []string{"web"}, listed(t, a))
 }
+
+// A package with nothing to run is installed and listed with no unit, no
+// state and no health, and doctor goes by the package alone.
+func TestInstall_Machine_NoService(t *testing.T) {
+	a, _ := newTestApp(t)
+
+	assert.Equal(t, "create package kit\nkit is installed\n", mustRun(t, a, "install", "kit"))
+	assert.Equal(t, "kit is up to date\n", mustRun(t, a, "install", "kit"))
+
+	assert.Equal(t, `NAME  OWNER  RECIPE  VERSION  STATE
+kit   -      kit     -        -
+`, mustRun(t, a, "list"))
+
+	assert.Equal(t, "Instance: kit\nRecipe:   kit\n", mustRun(t, a, "status", "kit"))
+	assert.Equal(t, "kit: ok\n", mustRun(t, a, "doctor"))
+
+	assert.Equal(t, "keep package kit\nkit is removed\n", mustRun(t, a, "remove", "kit"))
+}

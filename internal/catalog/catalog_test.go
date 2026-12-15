@@ -3,11 +3,13 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -930,5 +932,52 @@ func TestProwlarrHook_URLBase(t *testing.T) {
 				"passwordConfirmation": "hunter22",
 			}, put)
 		})
+	}
+}
+
+func TestCatalog_Podman(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("podman")
+	require.NoError(t, err)
+
+	// Podman is the distro's package, once for the machine. It runs no
+	// daemon, so there is no unit and nothing to ask whether it is up.
+	assert.True(t, r.Machine())
+	assert.Equal(t, recipe.SourcePackage, r.Source.Default)
+	assert.Equal(t, "podman", r.Source.Package.Name)
+	assert.Nil(t, r.Service)
+	assert.Nil(t, r.Health)
+	assert.Empty(t, r.Lock.Versions)
+
+	// It is what an app from an image runs in, and no proxy.
+	assert.Equal(t, []string{recipe.CapabilityContainerRuntime}, r.Provides)
+	assert.Nil(t, r.Proxy)
+
+	// The two releases whose Podman has no Quadlet are named with the
+	// reason, and need no package beside it.
+	old := []string{"debian-12", "ubuntu-22.04"}
+	assert.ElementsMatch(t, old, slices.Collect(maps.Keys(r.Unsupported)))
+
+	for _, release := range recipe.Releases {
+		names, err := r.Apt.For(release)
+		require.NoError(t, err, release)
+
+		// Podman checks a registry against the machine's certificates.
+		assert.Contains(t, names, "ca-certificates", release)
+
+		if slices.Contains(old, release) {
+			assert.Equal(t, []string{"ca-certificates"}, names, release)
+			assert.Contains(t, r.Unsupported[release], "Quadlet", release)
+
+			continue
+		}
+
+		// netavark goes in ahead of Podman, which comes last, so apt takes
+		// it for the network stack and leaves the CNI plugins out. It needs
+		// a firewall tool its package only recommends.
+		assert.Contains(t, names, "netavark", release)
+		assert.True(t, slices.Contains(names, "nftables") || slices.Contains(names, "iptables"), "%s: %v", release, names)
 	}
 }

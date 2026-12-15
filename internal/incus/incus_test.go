@@ -66,6 +66,17 @@ func TestClient_Launch(t *testing.T) {
 			wantCalls: [][]string{{"launch", "images:debian/13", "box", "--vm"}},
 		},
 		{
+			name:      "nesting",
+			args:      args{opts: LaunchOptions{Image: "images:debian/13", Name: "box", Nesting: true}},
+			wantCalls: [][]string{{"launch", "images:debian/13", "box", "--config", "security.nesting=true"}},
+		},
+		{
+			// The option is a container's. A VM has a kernel of its own.
+			name:      "nesting_vm",
+			args:      args{opts: LaunchOptions{Image: "images:debian/13", Name: "box", VM: true, Nesting: true}},
+			wantCalls: [][]string{{"launch", "images:debian/13", "box", "--vm"}},
+		},
+		{
 			name:      "launch_fails",
 			args:      args{opts: LaunchOptions{Image: "images:nope", Name: "box"}},
 			results:   []Result{{ExitCode: 1, Stderr: "Error: Image not found\n"}},

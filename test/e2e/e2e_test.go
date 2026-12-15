@@ -57,17 +57,32 @@ const (
 func launch(t *testing.T) *incus.Instance {
 	t.Helper()
 
+	return launchWith(t, incus.LaunchOptions{})
+}
+
+// launchNesting is launch for a test that runs containers in the instance.
+func launchNesting(t *testing.T) *incus.Instance {
+	t.Helper()
+
+	return launchWith(t, incus.LaunchOptions{Nesting: true})
+}
+
+// launchWith is launch with options beyond the ones every test gets from the
+// environment: the image, the name and whether it is a virtual machine.
+func launchWith(t *testing.T, opts incus.LaunchOptions) *incus.Instance {
+	t.Helper()
+
 	binary := os.Getenv(envBinary)
 	require.NotEmpty(t, binary, "%s must point at the brrito binary under test", envBinary)
 
 	ctx, cancel := context.WithTimeout(t.Context(), launchTimeout)
 	defer cancel()
 
-	instance, err := incus.NewClient().Launch(ctx, incus.LaunchOptions{
-		Image: cmp.Or(os.Getenv(envImage), defaultImage),
-		Name:  instancePrefix + strings.ToLower(rand.Text()[:8]),
-		VM:    os.Getenv(envVM) == "1",
-	})
+	opts.Image = cmp.Or(os.Getenv(envImage), defaultImage)
+	opts.Name = instancePrefix + strings.ToLower(rand.Text()[:8])
+	opts.VM = os.Getenv(envVM) == "1"
+
+	instance, err := incus.NewClient().Launch(ctx, opts)
 	require.NoError(t, err)
 
 	t.Cleanup(func() {

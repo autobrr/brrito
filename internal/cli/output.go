@@ -385,12 +385,14 @@ func (p *printer) list(statuses []engine.Status) error {
 
 	for _, status := range statuses {
 		// An app from a package has no owner, and no version brrito records.
+		// One with no unit, such as a runtime that others start, has no
+		// state either.
 		fmt.Fprintln(table, strings.Join([]string{
 			status.Instance.Name,
 			cmp.Or(status.Instance.Owner, "-"),
 			status.Instance.Recipe,
 			cmp.Or(build(status.Instance), "-"),
-			status.Active,
+			cmp.Or(status.Active, "-"),
 		}, "\t"))
 	}
 

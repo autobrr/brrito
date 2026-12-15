@@ -136,6 +136,20 @@ perm     = "0600"
 exec = "{{bin}}/demo"
 `
 
+// testKitRecipe is a package with nothing to run: a runtime the machine has
+// for other apps to use.
+const testKitRecipe = `
+schema      = 1
+name        = "kit"
+description = "A runtime from the distro's package, with no service"
+
+[source]
+default = "package"
+
+[source.package]
+name = "kit"
+`
+
 // testWebRecipe is an app that comes as a package: installed once for the
 // machine, with no owner.
 const testWebRecipe = `
@@ -329,6 +343,9 @@ func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
 	f.AddMirrorPackage("nginx")
 	f.ShipUnit("nginx", testWebUnit, true)
 
+	// And a package that ships no unit.
+	f.AddMirrorPackage("kit")
+
 	// And the package of the proxy, whose workers run as www-data.
 	f.AddMirrorPackage("gate")
 	f.ShipUnit("gate", "gate.service", true)
@@ -407,6 +424,7 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hooked/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
 		"hooked/hooks/setup.sh":         {Data: []byte("#!/bin/bash\ntrue\n")},
 		"web/recipe.toml":               {Data: []byte(testWebRecipe)},
+		"kit/recipe.toml":               {Data: []byte(testKitRecipe)},
 		"egg/recipe.toml":               {Data: []byte(testEggRecipe)},
 		"egg/versions.lock":             {Data: []byte(lock)},
 		"egg/templates/config.toml":     {Data: []byte("port = {{inputs.port}}\n")},

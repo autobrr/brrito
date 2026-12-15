@@ -1,0 +1,47 @@
+schema      = 1
+name        = "podman"
+description = "Container runtime, for apps installed from an image"
+homepage    = "https://podman.io"
+provides    = ["container-runtime"]
+
+# brrito installs packages without the ones they recommend, so what Podman
+# needs beside it is listed here. ca-certificates is what it checks a registry
+# against.
+#
+# netavark is Podman's network backend. It comes before Podman, so that apt
+# takes it for the network stack Podman's packages ask for and leaves out the
+# CNI plugins, which Podman 5 no longer reads. On Ubuntu 24.04 that also makes
+# netavark the backend of a new machine, as on the other releases. netavark
+# sets the firewall up through nft, or through iptables on Ubuntu 24.04, and
+# its package only recommends the tool. Without it no container on Podman's
+# own network starts, with a published port or without.
+[apt]
+packages = ["ca-certificates"]
+
+[apt.release]
+debian-12      = []
+debian-13      = ["netavark", "nftables"]
+"ubuntu-22.04" = []
+"ubuntu-24.04" = ["netavark", "iptables"]
+"ubuntu-26.04" = ["netavark", "nftables"]
+
+# Podman comes from the distro's repos, which keep it patched, and apt
+# upgrades it with the rest of the machine. A Podman that apt installed
+# before brrito is used as it is, with its containers, images and config left
+# alone: brrito only ever writes units of its own, named brrito-*. brrito
+# does not look for a Podman that came another way, and installs the package
+# beside it.
+#
+# It has no service for brrito to keep up. A container runs under a unit of
+# its own, which systemd makes from the container's file when it reloads.
+[source]
+default = "package"
+
+[source.package]
+name = "podman"
+
+# brrito runs a container from a Quadlet file, which systemd reads through a
+# generator that Podman ships from 4.4 on.
+[unsupported]
+debian-12      = "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+"ubuntu-22.04" = "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"

@@ -452,6 +452,9 @@ type Service struct {
 // on the machine.
 const CapabilityProxy = "proxy"
 
+// CapabilityContainerRuntime is what runs an app that comes as an image.
+const CapabilityContainerRuntime = "container-runtime"
+
 // SetBasicAuth is the setting every app with a route takes beside its
 // inputs, as --set basic_auth=false: whether its route sits behind the login
 // of the proxy. It is on unless set to false.
