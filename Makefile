@@ -74,10 +74,15 @@ fmt:
 tidy:
 	go mod tidy
 
-## snapshot: build the release binaries for every target without publishing
+## snapshot: build a release for every target into dist/ without publishing
 .PHONY: snapshot
 snapshot:
-	goreleaser build --snapshot --clean
+	goreleaser release --snapshot --clean
+
+## install-test: have install.sh install from the snapshot in dist/
+.PHONY: install-test
+install-test: snapshot
+	BRRITO_INSTALL_DIST='$(CURDIR)/dist' go test -count=1 -run '^TestSnapshot$$' -v ./test/install
 
 ## precommit: fmt + lint + test, before pushing any code change
 .PHONY: precommit

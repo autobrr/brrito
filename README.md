@@ -16,6 +16,32 @@ brrito is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, 
 - An end-to-end test for every recipe.
 - Import of an existing swizzin install.
 
+## Install
+
+brrito runs on Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04, on x86_64 and arm64.
+
+```sh
+curl -fsSL https://github.com/autobrr/brrito/releases/latest/download/install.sh | sudo sh
+```
+
+The script downloads the latest release for the machine's architecture, checks the archive against the release's sha256 checksums, and puts `brrito` in `/usr/local/bin`. It asks nothing and needs no terminal, so it runs from cloud-init or over ssh as it is. On another distro or architecture it stops and installs nothing, and so it does when the checksum is off. Run it again to move to a newer release.
+
+`--version` installs one release and no other:
+
+```sh
+curl -fsSL https://github.com/autobrr/brrito/releases/latest/download/install.sh | sudo sh -s -- --version 0.1.0
+```
+
+| Flag | Environment | What it sets |
+|---|---|---|
+| `--version` | `BRRITO_VERSION` | The release to install, such as `0.1.0`. The latest when unset. |
+| `--install-dir` | `BRRITO_INSTALL_DIR` | Where the binary goes. `/usr/local/bin` when unset. |
+| `--base-url` | `BRRITO_BASE_URL` | Where the releases are, for a mirror. `https://github.com/autobrr/brrito/releases` when unset. |
+
+sudo leaves the environment behind, so with `sudo sh` use the flags, or put the variable after `sudo`.
+
+To install by hand, download the archive for your architecture and `checksums.txt` from the [releases](https://github.com/autobrr/brrito/releases), run `sha256sum --check --ignore-missing checksums.txt`, and copy `brrito` out of the archive to `/usr/local/bin`.
+
 ## Usage
 
 brrito runs as root. An app runs as the user named with `--owner`, which defaults to the user who ran `sudo`.

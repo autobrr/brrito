@@ -17,7 +17,8 @@ You need the Go version named in `go.mod`, and `make`. brrito is pure Go and bui
 | `make lint` | Run golangci-lint. `make lint-fix` applies its fixes |
 | `make fmt` | Format with gofmt and gci |
 | `make precommit` | fmt, lint and test. Run it before you push |
-| `make snapshot` | Build the release binaries for both archs with goreleaser |
+| `make snapshot` | Build a release for both archs with goreleaser, into `dist/`, without publishing |
+| `make install-test` | Build that snapshot and have `install.sh` install from it |
 | `make e2e` | Run the e2e suite in Incus instances |
 
 `make tools` installs the golangci-lint version CI pins. A different local version can disagree with CI.
@@ -45,6 +46,12 @@ Set `BRRITO_E2E_KEEP=1` to keep the instance of a failed test. Its name is in th
 2. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#summary) for commits and for the PR title, such as `feat(engine): ...` or `fix(recipe): ...`. PRs are squash-merged, so the PR title becomes the commit.
 3. Run `make precommit`.
 4. Open a PR against `main` and fill in the template. A change lands with its tests, beside the code as `*_test.go`.
+
+## Releases
+
+A tag `v<version>` on `main` publishes a release. The `release` workflow runs goreleaser, which uploads the archives for linux amd64 and arm64, `checksums.txt` and `install.sh`. A tag with a pre-release part, such as `v0.1.0-rc.1`, publishes a pre-release, which `install.sh` installs only when `--version` names it.
+
+`install.sh` goes out with each release, and the one of the latest release is what the README points at. A change to the script reaches users with the next release. Its tests are in `test/install`, and `make install-test` runs it against a snapshot.
 
 ## AI usage
 
