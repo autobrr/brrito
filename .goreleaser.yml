@@ -55,5 +55,12 @@ changelog:
       order: 999
 
 release:
+  # A tag with a pre-release part, such as v0.1.0-rc.1, is not the latest
+  # release, which is what install.sh installs when no version is named.
+  prerelease: auto
+  # The script goes out with the archives it installs, so the one under
+  # releases/latest/download always knows their names.
+  extra_files:
+    - glob: ./install.sh
   footer: |
     **Full Changelog**: https://github.com/autobrr/brrito/compare/{{ .PreviousTag }}...{{ .Tag }}

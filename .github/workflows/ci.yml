@@ -86,8 +86,9 @@ jobs:
       - name: gitleaks scan
         run: ./gitleaks git . --config .gitleaks.toml --redact --exit-code 1
 
-  # A recipe's hooks run as shell, which no Go test reads. shellcheck is
-  # pinned by version and SHA-256, as gitleaks is.
+  # A recipe's hooks run as shell, which no Go test reads, and install.sh has
+  # to stay POSIX sh, which its tests only show for the shells they run it
+  # under. shellcheck is pinned by version and SHA-256, as gitleaks is.
   shellcheck:
     name: shellcheck
     runs-on: monkci-ubuntu-24.04-2
@@ -107,6 +108,8 @@ jobs:
           ./shellcheck --version
       - name: shellcheck hooks
         run: find recipes -path '*/hooks/*' -type f -print0 | xargs -0 --no-run-if-empty ./shellcheck
+      - name: shellcheck install.sh
+        run: ./shellcheck install.sh
 
   govulncheck:
     name: govulncheck
@@ -126,8 +129,8 @@ jobs:
       - name: govulncheck
         run: govulncheck ./...
 
-  # Validates .goreleaser.yml and builds the release binaries for both archs
-  # without publishing anything.
+  # Validates .goreleaser.yml and builds a release for both archs without
+  # publishing anything, then has install.sh install from it.
   build:
     name: build
     runs-on: monkci-ubuntu-24.04-2
@@ -147,12 +150,18 @@ jobs:
           distribution: goreleaser
           version: "~> v2"
           args: check
-      - name: goreleaser build
+      - name: goreleaser snapshot
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: build --snapshot --clean
+          args: release --snapshot --clean
+      # A skipped test passes, and this one skips when it is not told where
+      # the snapshot is, so the step looks for its pass.
+      - name: install from the snapshot
+        run: |
+          BRRITO_INSTALL_DIST="$PWD/dist" go test -count=1 -run '^TestSnapshot$' -v ./test/install | tee snapshot.out
+          grep --quiet -- "--- PASS: TestSnapshot " snapshot.out
 
   # Runs the binary on real machines. System containers cover the distros, and
   # one VM job keeps that path working for tests that need a kernel of their own.
