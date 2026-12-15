@@ -1006,3 +1006,33 @@ packages = ["curl", "jq"]
 	require.NoError(t, err)
 	assert.Equal(t, []string{"none package ca-certificates", "create package libdemo1", "none package curl", "none package jq"}, summary(plan)[:4])
 }
+
+// A recipe can have the container see the config directory at the path it
+// has on the machine, so that a path the app keeps means the same from
+// either source.
+func TestInstall_Image_ConfigAtItsPath(t *testing.T) {
+	e, f, _ := boxEngine(t)
+
+	recipeTOML := strings.NewReplacer(
+		`config = "/config"`, `config = "{{config_dir}}"`,
+		`"--config=/config"`, `"--config={{config_dir}}"`,
+	).Replace(boxRecipe(t))
+	e.recipes = boxCatalog(t, recipeTOML, boxLock)
+
+	_, err := e.Install(t.Context(), boxRequest)
+	require.NoError(t, err)
+
+	unit := readFile(t, f, boxUnitPath)
+	assert.Contains(t, unit, "Volume=/home/ze0s/.config/demo:/home/ze0s/.config/demo\nVolume=/home/ze0s:/home/ze0s\n")
+	assert.Contains(t, unit, `Exec="--config=/home/ze0s/.config/demo" "--port=7474"`)
+
+	// The data root can be elsewhere, or hold the config directory.
+	require.NoError(t, f.MkdirAll("/mnt/media", 0o755))
+
+	req := boxRequest
+	req.Set = map[string]string{recipe.SetDataRoot: "/mnt/media"}
+
+	_, err = e.Install(t.Context(), req)
+	require.NoError(t, err)
+	assert.Contains(t, readFile(t, f, boxUnitPath), "Volume=/home/ze0s/.config/demo:/home/ze0s/.config/demo\nVolume=/mnt/media:/mnt/media\n")
+}

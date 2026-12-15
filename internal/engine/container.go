@@ -103,13 +103,16 @@ func (e *Engine) resolveDataRoot(i *instance, set map[string]string) (map[string
 // checkDataRoot holds the data root to a directory that is there, that a
 // volume can name, and that leaves the image's own config directory alone.
 func (e *Engine) checkDataRoot(i *instance) error {
-	root, config := i.dataRoot, i.recipe.Source.Image.Config
+	root, image := i.dataRoot, i.recipe.Source.Image
+	config := image.Config
 
 	if err := recipe.CheckMount(root); err != nil {
 		return errors.Invalid("%s '%s' %s", recipe.SetDataRoot, root, err)
 	}
 
-	if within(root, config) || within(config, root) {
+	// A config directory at its own path is the same directory through
+	// either mount, in the data root or beside it.
+	if !image.AtItsPath() && (within(root, config) || within(config, root)) {
 		return errors.Invalid("%s '%s' and %s, where the image keeps the app's config, would be mounted one over the other", recipe.SetDataRoot, root, config)
 	}
 
@@ -170,7 +173,7 @@ func (i *instance) quadletText() (string, error) {
 		environment = "Environment=" + recipe.EnvPUID + "=" + uid + "\nEnvironment=" + recipe.EnvPGID + "=" + gid + "\n" + environment
 	}
 
-	volumes := "Volume=" + i.configDir() + ":" + image.Config + "\nVolume=" + i.dataRoot + ":" + i.dataRoot + "\n"
+	volumes := "Volume=" + i.configDir() + ":" + image.Mount(i.configDir()) + "\nVolume=" + i.dataRoot + ":" + i.dataRoot + "\n"
 
 	text, err := recipe.Render(quadletTemplate, map[string]string{
 		"description": unitValue(i.recipe.Description),

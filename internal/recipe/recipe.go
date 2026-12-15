@@ -348,6 +348,13 @@ type Image struct {
 	// Config is where the image keeps the app's config, such as /config. The
 	// instance's config directory is mounted there. A path of a dir, a file
 	// or a hook stays the one on the machine, where brrito works.
+	//
+	// {{config_dir}} mounts the directory at the path it has on the machine,
+	// for an app that is told where its config is and that keeps paths of
+	// its own in it, as a torrent client does for what it downloads. Such a
+	// path then means the same to the app from either source, and to the
+	// other apps on the machine. The container's arguments and environment
+	// can name the directory then.
 	Config string `toml:"config"`
 	// Owner is how the owner's uid and gid reach the app.
 	Owner ImageOwner `toml:"owner"`
@@ -704,6 +711,21 @@ func (r *Recipe) runs() bool {
 // imageOnly reports whether an image is the recipe's one source.
 func (r *Recipe) imageOnly() bool {
 	return r.Source.Image != nil && len(r.Source.Kinds()) == 1
+}
+
+// AtItsPath reports whether the container sees the instance's config
+// directory at the path it has on the machine.
+func (i *Image) AtItsPath() bool {
+	return i.Config == configDirPath
+}
+
+// Mount returns where the container sees a config directory.
+func (i *Image) Mount(configDir string) string {
+	if i.AtItsPath() {
+		return configDir
+	}
+
+	return i.Config
 }
 
 // Variables returns every variable the recipe may use: the engine's own, one
@@ -1095,9 +1117,17 @@ func (r *Recipe) validatePrebuilt() error {
 	return nil
 }
 
-// hostVariables are the engine's variables that hold a path on the machine.
-// A container has none of them, so the text of an image may not use one.
-var hostVariables = []string{VarBin, VarConfigDir, VarHome}
+// hostVariables are the engine's variables that hold a path on the machine
+// which a container of the recipe's image does not have, so that what the
+// container reads may not use one. It has the config directory at the
+// path the image names, unless the recipe mounts it at its own.
+func (r *Recipe) hostVariables() []string {
+	if r.Source.Image.AtItsPath() {
+		return []string{VarBin, VarHome}
+	}
+
+	return []string{VarBin, VarConfigDir, VarHome}
+}
 
 // validateImage checks the image an app can run from, and what the container
 // starts with.
@@ -1112,8 +1142,10 @@ func (r *Recipe) validateImage() error {
 		return err
 	}
 
-	if err := validateMountPath(image.Config); err != nil {
-		return err
+	if !image.AtItsPath() {
+		if err := validateMountPath(image.Config); err != nil {
+			return err
+		}
 	}
 
 	// Where the owner's data is mounted is set as an input is, with a name
@@ -1184,7 +1216,7 @@ func CheckMount(dir string) error {
 
 func validateMountPath(mount string) error {
 	if !rxpMountPath.MatchString(mount) || path.Clean(mount) != mount || len(mount) > maxMountPath {
-		return errors.New("source.image config '%s' must be the absolute path the image keeps its config at, such as /config", mount)
+		return errors.New("source.image config '%s' must be the absolute path the image keeps its config at, such as /config, or %s for the path the directory has on the machine", mount, configDirPath)
 	}
 
 	if slices.Contains(systemDirs, mount) {
@@ -1253,12 +1285,14 @@ func (r *Recipe) validateImageText(text string) error {
 
 	names, _ := Variables(text)
 
-	return checkHostVariables(names)
+	return r.checkHostVariables(names)
 }
 
 // checkHostVariables refuses a path of the machine's in what a container
 // reads.
-func checkHostVariables(names []string) error {
+func (r *Recipe) checkHostVariables(names []string) error {
+	hostVariables := r.hostVariables()
+
 	for _, name := range names {
 		if slices.Contains(hostVariables, name) {
 			return errors.New("variable '%s' is a path on the machine, which the container does not have", name)
@@ -1452,7 +1486,7 @@ func (r *Recipe) validateFileTemplate(file File) error {
 	// The app reads the file, and from an image it does so in a container.
 	// The engine's paths are the machine's, where brrito writes the file.
 	if r.Source.Image != nil {
-		if err := checkHostVariables(names); err != nil {
+		if err := r.checkHostVariables(names); err != nil {
 			return errors.Wrap(err, "template %s", file.Template)
 		}
 	}

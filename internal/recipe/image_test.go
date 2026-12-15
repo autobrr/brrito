@@ -1111,3 +1111,38 @@ func TestParse_Image_DataRoot(t *testing.T) {
 		})
 	}
 }
+
+// An app that is told where its config is can have the directory at the
+// path it has on the machine, and what the container starts with can then
+// name it.
+func TestParse_Image_ConfigAtItsPath(t *testing.T) {
+	files := newImageFS(t)
+	edit("recipe.toml", `config = "/config"`, `config = "{{config_dir}}"`)(t, files)
+	edit("recipe.toml", `owner  = "user"`, "owner  = \"user\"\nexec   = [\"--config={{config_dir}}\"]")(t, files)
+	edit("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, "AUTOBRR__HOST = \"{{inputs.host}}\"\nXDG_CONFIG_HOME = \"{{config_dir}}\"")(t, files)
+	files["templates/config.toml"] = "logPath = \"{{config_dir}}/logs\"\n"
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.True(t, got.Source.Image.AtItsPath())
+	assert.Equal(t, "/home/seed/.config/autobrr", got.Source.Image.Mount("/home/seed/.config/autobrr"))
+
+	// The owner's home and the directory of a download are still the
+	// machine's alone.
+	edit("recipe.toml", `XDG_CONFIG_HOME = "{{config_dir}}"`, `HOME = "{{home}}"`)(t, files)
+
+	_, err = Parse(toFS(files))
+	require.ErrorContains(t, err, "source.image env HOME: variable 'home' is a path on the machine, which the container does not have")
+
+	// Any other template is no path the image has.
+	files = newImageFS(t)
+	edit("recipe.toml", `config = "/config"`, `config = "{{home}}/.config"`)(t, files)
+
+	_, err = Parse(toFS(files))
+	require.ErrorContains(t, err, "source.image config '{{home}}/.config' must be the absolute path the image keeps its config at, such as /config, or {{config_dir}} for the path the directory has on the machine")
+
+	plain, err := Parse(toFS(newImageFS(t)))
+	require.NoError(t, err)
+	assert.False(t, plain.Source.Image.AtItsPath())
+	assert.Equal(t, "/config", plain.Source.Image.Mount("/home/seed/.config/autobrr"))
+}
