@@ -510,6 +510,12 @@ func TestUnit_Start_Reset(t *testing.T) {
 	require.NoError(t, f.StopUnit(t.Context(), testUnit))
 	require.NoError(t, u.Apply(t.Context()))
 	assert.Equal(t, host.FakeUnit{Enabled: true, Active: host.UnitActive, Started: testUnitV1, Starts: 2}, f.Unit(testUnit))
+
+	// systemd holds a failed unit, so a reset that fails there is no unit
+	// it dropped.
+	f.SetUnitActive(testUnit, host.UnitFailed)
+	require.EqualError(t, u.Restart(t.Context()), "could not restart unit: "+testUnit+": could not reset failed unit")
+	assert.Equal(t, 2, f.Unit(testUnit).Starts)
 }
 
 // spend uses up the starts systemd allows a unit that runs, as an apply, its

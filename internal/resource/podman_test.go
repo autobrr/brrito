@@ -135,8 +135,8 @@ func TestImage(t *testing.T) {
 		require.NoError(t, i.Apply(t.Context()))
 		assert.Equal(t, Change{Action: ActionNone}, diff(t, i))
 
-		// The pull names the tag beside the digest, which is what a person
-		// then reads in the list of images.
+		// The pull names the image as the unit's file does, so the start
+		// finds what the pull fetched.
 		if f, fake := h.(*host.Fake); fake {
 			assert.Equal(t, []string{i.Reference()}, f.Pulls())
 		}
