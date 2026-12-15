@@ -53,6 +53,7 @@ sudo brrito install autobrr --dry-run      # print what would change
 sudo brrito list                           # installed apps
 sudo brrito status autobrr                 # one app, and whether it answers
 sudo brrito logs autobrr                   # its last log lines
+sudo brrito restart autobrr                # restart it, and wait for it to answer
 sudo brrito doctor                         # check every app and change nothing
 sudo brrito repair autobrr                 # put back what doctor reports
 sudo brrito remove autobrr                 # remove, keeping config and data

@@ -469,8 +469,12 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 		return err
 	}
 
-	if err := e.waitHealthy(ctx, plan); err != nil {
-		return err
+	if plan.Health != "" {
+		watch := &healthWatch{key: key, unit: plan.unit, url: plan.Health}
+
+		if err := e.waitHealthy(ctx, watch, plan.HealthTimeout); err != nil {
+			return err
+		}
 	}
 
 	// A *HookError still records the instance as the apply left it. The
@@ -819,19 +823,16 @@ func changed(steps []Step) bool {
 	})
 }
 
-// waitHealthy waits until the app answers its health URL with a 2xx. A unit
-// that started says little: the app may still be reading its config, or be
-// about to give up on it.
-func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
-	if plan.Health == "" {
-		return nil
-	}
+// waitHealthy waits until the app answers its health URL with a 2xx, for the
+// time the recipe gives it or the engine's own. A unit that started says
+// little: the app may still be reading its config, or be about to give up on
+// it.
+func (e *Engine) waitHealthy(ctx context.Context, watch *healthWatch, timeout time.Duration) error {
+	key := watch.key
 
-	key := plan.Instance.Key
+	timeout = cmp.Or(timeout, e.healthTimeout)
 
-	timeout := cmp.Or(plan.HealthTimeout, e.healthTimeout)
-
-	e.listener(Event{Type: EventHealthWait, Instance: key, URL: plan.Health, Timeout: timeout})
+	e.listener(Event{Type: EventHealthWait, Instance: key, URL: watch.url, Timeout: timeout})
 
 	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -839,7 +840,6 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 	ticker := time.NewTicker(e.healthInterval)
 	defer ticker.Stop()
 
-	watch := &healthWatch{key: key, unit: plan.unit, url: plan.Health}
 	last := "it was never asked"
 
 	for {
@@ -849,7 +849,7 @@ func (e *Engine) waitHealthy(ctx context.Context, plan *Plan) error {
 		}
 
 		if up {
-			e.listener(Event{Type: EventHealthy, Instance: key, URL: plan.Health})
+			e.listener(Event{Type: EventHealthy, Instance: key, URL: watch.url})
 
 			return nil
 		}

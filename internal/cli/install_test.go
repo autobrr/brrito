@@ -262,6 +262,7 @@ func TestCommands_NoEngine(t *testing.T) {
 		{"status", "demo"},
 		{"list"},
 		{"logs", "demo"},
+		{"restart", "demo"},
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			out, err := run(t, a, args...)
@@ -295,6 +296,7 @@ func TestCommands_NotInstalled(t *testing.T) {
 		{"doctor", "demo"},
 		{"status", "demo"},
 		{"logs", "demo"},
+		{"restart", "demo"},
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			out, err := run(t, a, args...)
