@@ -13,6 +13,11 @@ arch   = "arm64"
 url    = "https://github.com/autobrr/autobrr/releases/download/v1.92.0/autobrr_1.92.0_linux_arm64.tar.gz"
 sha256 = "fed99e4d4c6d6f9c8f20efa25c6249c666fa7a9567e06366f15e2f3d47d3a481"
 
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/autobrr/autobrr:v1.92.0"
+digest = "sha256:31e3bddf14c9e9ade98610b3f105626dbc67e99b9574e03f3c3866dac01f5fb4"
+
 [[version]]
 version = "1.91.1"
 
@@ -25,3 +30,8 @@ sha256 = "069c886d28c55beac9355c0110e8845edcaa4d43b4edaf6e3cda3f0d8e974947"
 arch   = "arm64"
 url    = "https://github.com/autobrr/autobrr/releases/download/v1.91.1/autobrr_1.91.1_linux_arm64.tar.gz"
 sha256 = "bbd1cdb010178db154e0fc88405aa075af1401498adadd37a78970ee0d91ade1"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/autobrr/autobrr:v1.91.1"
+digest = "sha256:8c63fa0ba732eb33b2e531a84b3de3c99ae88e87c49bf077a6194020667ef92f"

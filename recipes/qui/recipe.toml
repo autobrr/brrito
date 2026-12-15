@@ -33,6 +33,23 @@ default = "prebuilt"
 [source.prebuilt]
 bins = ["qui"]
 
+# qui's own image. Started as the owner, its entrypoint runs qui as it is,
+# with the arguments here. The image has CA certificates of its own. The
+# variables are the service's. The image's updates are the image's, and
+# brrito's to make, so qui still offers none.
+[source.image]
+image  = "ghcr.io/autobrr/qui"
+config = "/config"
+owner  = "user"
+exec   = ["serve", "--config-dir=/config"]
+
+[source.image.env]
+QUI__HOST                = "{{inputs.host}}"
+QUI__PORT                = "{{inputs.port}}"
+QUI__BASE_URL            = "{{route_path}}"
+QUI__CHECK_FOR_UPDATES   = "false"
+QUI__DISABLE_SELF_UPDATE = "true"
+
 # The database in here holds the passwords of qBittorrent instances.
 [[dir]]
 path = "{{config_dir}}"

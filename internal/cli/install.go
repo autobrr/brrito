@@ -72,6 +72,7 @@ func CommandInstall(a *app) *cobra.Command {
   brrito install sonarr --owner ze0s --version 4
   brrito install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
   brrito install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
+  brrito install autobrr --owner ze0s --source image --set data_root=/mnt/media
   brrito install autobrr --owner ze0s --dry-run
   brrito install nginx`,
 		Args: cobra.ExactArgs(1),

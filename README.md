@@ -185,7 +185,7 @@ Caddy keeps its certificates, their keys and its account with the authority in `
 
 brrito writes `/etc/caddy/Caddyfile` and the files under `/etc/caddy/brrito/`, and writes the Caddyfile whole, so a change you make to it is lost at the next apply. Every change is checked with `caddy validate` before Caddy reloads, and a change Caddy refuses is taken back. Caddy's admin API listens on no port. It is a socket, `/run/brrito-caddy/admin.sock`, that only root and the `caddy` user can open.
 
-Podman is the container runtime, and comes from the distro's repos as nginx does: once for the machine, with no owner, `--name` or `--version`, and apt upgrades it. brrito runs no app in a container yet, and this is the first part of that.
+Podman is the container runtime, and comes from the distro's repos as nginx does: once for the machine, with no owner, `--name` or `--version`, and apt upgrades it. An app installed with `--source image` needs it.
 
 ```sh
 sudo brrito install podman
@@ -193,17 +193,39 @@ sudo brrito install podman
 
 brrito installs Podman with netavark, its network backend, and the firewall tool netavark needs on the release, so a container on Podman's own network starts. Podman has no service for brrito to keep up, so `brrito status podman` names no unit and `brrito list` shows no state. `brrito doctor` checks that its packages are there.
 
-Debian 12 and Ubuntu 22.04 ship a Podman from before Quadlet, which is how a container runs under systemd, and brrito refuses to install Podman there. Apps install there as on every release.
+Debian 12 and Ubuntu 22.04 ship a Podman from before Quadlet, which is how a container runs under systemd, and brrito refuses to install Podman there. Apps install there from their downloads, as on every release.
 
 A Podman that apt installed before brrito is used as it is. brrito leaves its containers, images and config alone, and only ever writes units named `brrito-*`. brrito does not look for a Podman that came another way, such as a binary in `/usr/local/bin`, and installs the distro's package beside it.
 
 A remove of Podman removes no package and stops no container. It leaves Podman to `apt autoremove` unless it was installed before brrito. Containers of your own run on until then and are gone at their next start once apt has taken Podman, so run `sudo apt-mark manual podman` first if you keep any.
 
+autobrr, qui, qBittorrent, Sonarr, Radarr and Prowlarr also come as a container image, which `--source image` runs under Podman in place of the download. The versions are the same, and an install with no `--source` takes the download.
+
+```sh
+sudo brrito install podman
+sudo brrito install qbittorrent --source image --set data_root=/mnt/media
+sudo brrito install sonarr --source image --set data_root=/mnt/media
+```
+
+An app in a container is an instance like any other. It runs under systemd, as `brrito-<name>.service`, with its config in the same directory and in the machine's time zone, and `status`, `logs`, `upgrade`, `doctor`, `repair` and `remove` treat it as they treat a download. Its image is pinned by digest, as a download is by its sha256, and only brrito changes it. Podman stays installed for as long as an app runs in a container.
+
+The app runs as the owner's user and group, and has none of the owner's other groups. A directory the owner reaches only through a group, such as a shared `media` group, is closed to the app in a container and open to the download.
+
+brrito pulls an image and never removes one. `podman image prune -a` removes every image no container uses. That takes the image of a stopped app too, which Podman pulls again when the app next starts.
+
+The container is on the machine's own network, so the app binds the address and the port its inputs name, as it does natively. A web UI on 127.0.0.1 is closed to other machines, and apps reach each other on 127.0.0.1 whichever source each runs from.
+
+The container sees two directories of the machine: the app's config directory, and the data root, which is the owner's home unless `--set data_root=` names another directory. The data root has the same path inside the container as outside, in one mount, so a path one app hands another means the same to both, and a move inside it stays a rename. A disk or a share mounted under it later shows in the container too. A directory outside it, such as a second disk, is not there for the app. Name a data root that holds everything the app works on, and give apps that hand each other paths, as Sonarr and qBittorrent do, the same one.
+
+qBittorrent's default downloads directory is in its config directory. With a data root other than the home, no other app's container sees it, so set qBittorrent's save path to a directory in the data root. The image's qBittorrent is a build of the image's own, and on amd64 it needs a CPU with x86-64-v2, which the download does not.
+
+An instance stays on the source it was installed from. To move one, remove it and install it with the other source: a remove without `--purge` keeps the config directory, and the next install starts on it. qBittorrent keeps its torrents and their paths through the move.
+
 An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command but `brrito init` runs without a terminal, and `--output=json` prints JSON in place of text.
 
 ### brrito.toml
 
-`/etc/brrito/brrito.toml` lists the apps a machine should have, as `brrito install` was asked for them: the recipe, the owner, and any name, version, custom build and `--set` values. The version is the limit `brrito upgrade` keeps to, and an upgrade leaves the file as it is. A file from a brrito that had no upgrade names the full version of every app, which holds each of them there until `brrito install <app> --version latest` lifts it. An app with no owner, as nginx or Caddy, has none in the file. It holds no secret. `brrito init`, `brrito install` and `brrito remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When brrito changes the file it writes all of it again, and a comment in it does not survive.
+`/etc/brrito/brrito.toml` lists the apps a machine should have, as `brrito install` was asked for them: the recipe, the owner, and any name, source, version, custom build and `--set` values. The version is the limit `brrito upgrade` keeps to, and an upgrade leaves the file as it is. A file from a brrito that had no upgrade names the full version of every app, which holds each of them there until `brrito install <app> --version latest` lifts it. An app with no owner, as nginx or Caddy, has none in the file. It holds no secret. `brrito init`, `brrito install` and `brrito remove` write it, and the first of them writes it from what is installed. A remove that fails partway leaves the app out of the file and says how to finish it, and until then the next apply removes the rest, keeping config and data. When brrito changes the file it writes all of it again, and a comment in it does not survive.
 
 ```toml
 schema = 1

@@ -27,6 +27,18 @@ variants = { libtorrent = "1.2" }
 url      = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.1_v1.2.20/aarch64-qbittorrent-nox"
 sha256   = "881e2faa517143594096d753395fa250350215988629289521cfdcec21dc97cc"
 
+[[version.image]]
+arch     = ["amd64", "arm64"]
+variants = { libtorrent = "2.1" }
+image    = "ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1"
+digest   = "sha256:5ca2031fc9b973fd594d0cf2d1812ec61245505d8e2c6427baf896c012718121"
+
+[[version.image]]
+arch     = ["amd64", "arm64"]
+variants = { libtorrent = "1.2" }
+image    = "ghcr.io/swizzin/qbittorrent:5.3.1-lt1.2"
+digest   = "sha256:581cab19ea202026a9895f571d51171f48f6cb1a04d5cbf5db5f23b9430ca578"
+
 [[version]]
 version = "5.3.0"
 
@@ -53,3 +65,15 @@ arch     = "arm64"
 variants = { libtorrent = "1.2" }
 url      = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/release-5.3.0_v1.2.20/aarch64-qbittorrent-nox"
 sha256   = "67c4b6ca0db9d2008293326551f120fc4617341a1e2ca1b5b6a431697f1d1100"
+
+[[version.image]]
+arch     = ["amd64", "arm64"]
+variants = { libtorrent = "2.1" }
+image    = "ghcr.io/swizzin/qbittorrent:5.3.0-lt2.1"
+digest   = "sha256:cbbea04f17ea9bba10e09bbeb0fb2b6045d82842572c29f26999a81bd1988d3a"
+
+[[version.image]]
+arch     = ["amd64", "arm64"]
+variants = { libtorrent = "1.2" }
+image    = "ghcr.io/swizzin/qbittorrent:5.3.0-lt1.2"
+digest   = "sha256:bbfd435b60bd58a79d2f660a60f540e0418ca3d45a490624d3e0ddae62ad7d08"

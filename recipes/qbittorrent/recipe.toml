@@ -37,6 +37,32 @@ default = "prebuilt"
 format = "binary"
 bins   = ["qbittorrent-nox"]
 
+# swizzin's image, one tag for each libtorrent line. Its qbittorrent-nox is
+# a build of the image's own: on amd64 it needs a CPU with x86-64-v2, which
+# the download does not. It runs as any user, hands its arguments to
+# qbittorrent-nox, and confirms the legal notice itself.
+#
+# qBittorrent keeps paths of its own: where each torrent is saved, and by
+# default a downloads directory in its profile. So the container sees the
+# config directory at the path it has on the machine, and --profile names
+# it, as the service does. A torrent's path then means the same from either
+# source, and to an app that is handed it.
+#
+# The image has its home and its XDG directories in /config, where its
+# entrypoint makes a log directory before qBittorrent starts. They follow
+# the config directory, since nothing is mounted at /config. qBittorrent
+# logs inside its profile, and leaves that directory empty but for a link.
+[source.image]
+image  = "ghcr.io/swizzin/qbittorrent"
+config = "{{config_dir}}"
+owner  = "user"
+exec   = ["--profile={{config_dir}}", "--webui-port={{inputs.webui_port}}", "--torrenting-port={{inputs.peer_port}}"]
+
+[source.image.env]
+HOME            = "{{config_dir}}"
+XDG_CONFIG_HOME = "{{config_dir}}"
+XDG_DATA_HOME   = "{{config_dir}}"
+
 # The config, the resume data and the logs live in here, and the config holds
 # the web UI password.
 [[dir]]
