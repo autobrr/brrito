@@ -74,22 +74,28 @@ tr -d '\r' <&3 || true
 // TestQui installs qui with the apt package it needs, checks what it takes
 // from brrito and from its unit, signs up its first user, and removes it.
 func TestQui(t *testing.T) {
-	instance := launch(t)
-	online(t, instance)
+	eachSource(t, testQui)
+}
 
-	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+func testQui(t *testing.T, src source) {
+	instance := src.machine(t)
 
 	// online installs ca-certificates where the image lacks it, which marks
 	// it as installed by hand, and an image can ship it so. Marked as there
-	// for another's sake, it shows what the install and the remove do.
-	sh(t, instance, "apt-mark auto ca-certificates")
+	// for another's sake, it shows what the install and the remove do. From
+	// its image qui needs no package, and Podman holds this one.
+	packages := []string{"ca-certificates"}
+	if src == prebuilt {
+		sh(t, instance, "apt-mark auto ca-certificates")
+	}
 
 	before := files(t, instance)
-	packages := []string{"ca-certificates"}
+	marksBefore := aptMarks(t, instance, packages)
 
 	step(t, "install", func(t *testing.T) {
-		out := brrito(t, instance, "install", "qui", "--owner", owner)
+		out := src.install(t, instance, "qui", "--owner", owner)
 		assertUp(t, instance, "qui")
+		runsAs(t, instance, "qui", owner)
 
 		// The session secret is as long as the recipe asks, and in the
 		// config qui reads at its start, and not in the output.
@@ -106,9 +112,9 @@ func TestQui(t *testing.T) {
 
 		assert.Equal(t, "manual", aptMarks(t, instance, packages)["ca-certificates"])
 
-		// The web UI listens on loopback alone, which the unit sets. qui
-		// listens on every address by default in a Docker or Podman
-		// container.
+		// The web UI listens on loopback alone, which the unit or the
+		// container's environment sets. qui listens on every address by
+		// default in a Docker or Podman container.
 		assert.Equal(t, []string{"127.0.0.1:" + quiPort}, slices.DeleteFunc(listening(t, instance), func(addr string) bool {
 			_, port, err := net.SplitHostPort(addr)
 
@@ -153,8 +159,8 @@ func TestQui(t *testing.T) {
 	})
 
 	step(t, "settings_from_the_unit", func(t *testing.T) {
-		// What the unit's environment says wins over config.toml, which brrito
-		// writes once and leaves to the app.
+		// What the environment of the unit or the container says wins over
+		// config.toml, which brrito writes once and leaves to the app.
 		sh(t, instance, `
 systemctl stop `+quiUnit+`
 printf 'host = "0.0.0.0"\nport = 9000\ncheckForUpdates = true\ndisableSelfUpdate = false\n' | runuser --user `+owner+` -- tee --append `+quiConfig+`/config.toml >/dev/null
@@ -190,10 +196,16 @@ exit 1
 		// qui leaves versions to brrito and offers no update. Without the
 		// setting it would name the directory it cannot write. Whether it
 		// checks for updates shows only in a trace log, which the test
-		// leaves out.
-		assert.Equal(t, status(t, instance, "qui").Version, version.Version)
+		// leaves out. The image's build puts a v before its version, and
+		// gives its container as the reason before it reads the setting.
+		running, reason := version.Version, "disabled"
+		if src == image {
+			running, reason = strings.TrimPrefix(running, "v"), "container"
+		}
+
+		assert.Equal(t, status(t, instance, "qui").Version, running)
 		assert.False(t, version.SelfUpdate)
-		assert.Equal(t, "disabled", version.Reason)
+		assert.Equal(t, reason, version.Reason)
 
 		brrito(t, instance, "doctor")
 	})
@@ -203,11 +215,19 @@ exit 1
 
 		sh(t, instance, "! test -e "+quiConfig)
 		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/secrets"))
-		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 
 		// brrito removes no package. One it marked as installed by hand goes
-		// back to apt as installed for another's sake.
-		assert.Equal(t, map[string]string{"ca-certificates": "auto"}, aptMarks(t, instance, packages))
+		// back to apt as installed for another's sake, and one Podman holds
+		// stays as it was.
+		want := map[string]string{"ca-certificates": "auto"}
+		if src == image {
+			want = marksBefore
+		}
+
+		assert.Equal(t, want, aptMarks(t, instance, packages))
+
+		src.leave(t, instance)
+		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 
 		assertNoStrays(t, before, files(t, instance))
 	})

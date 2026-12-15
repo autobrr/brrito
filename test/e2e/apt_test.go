@@ -24,10 +24,12 @@ const (
 // under test. The engine's tests install packages on a fake apt, and this
 // holds the fake to what apt and dpkg do on each distro the e2e launches.
 func TestHostApt(t *testing.T) {
-	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
-
+	// The machine comes first: a run that leaves the test out builds no
+	// suite.
 	instance := launch(t)
 	online(t, instance)
+
+	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
 
 	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
 
@@ -39,9 +41,9 @@ func TestHostApt(t *testing.T) {
 // this holds the fake to what useradd and userdel do on each distro the
 // e2e launches.
 func TestHostUsers(t *testing.T) {
-	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
-
 	instance := launch(t)
+
+	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
 
 	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
 
