@@ -61,6 +61,36 @@ func TestParseUnitState(t *testing.T) {
 			want:   UnitState{Active: UnitActive},
 		},
 		{
+			// Quadlet made the unit of a container's file, which names the
+			// target that wants it.
+			name:   "generated_and_wanted",
+			output: "WantedBy=multi-user.target\nLoadState=loaded\nActiveState=active\nUnitFileState=generated\nNeedDaemonReload=no\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitActive},
+		},
+		{
+			name:   "generated_and_required",
+			output: "RequiredBy=multi-user.target\nWantedBy=\nLoadState=loaded\nActiveState=inactive\nUnitFileState=generated\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitInactive},
+		},
+		{
+			name:   "generated_and_started_by_hand",
+			output: "WantedBy=\nLoadState=loaded\nActiveState=inactive\nUnitFileState=generated\nNeedDaemonReload=no\n",
+			want:   UnitState{Exists: true, Active: UnitInactive},
+		},
+		{
+			// What wants a unit says nothing of one with a file of its own.
+			name:   "disabled_and_wanted",
+			output: "WantedBy=other.service\nLoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
+			want:   UnitState{Exists: true, Active: UnitInactive},
+		},
+		{
+			// The file of a generated unit was deleted under it, and systemd
+			// has reloaded since.
+			name:   "generated_and_gone",
+			output: "WantedBy=\nLoadState=not-found\nActiveState=active\nUnitFileState=\nNeedDaemonReload=no\n",
+			want:   UnitState{Active: UnitActive},
+		},
+		{
 			// A unit only another unit pulls in is not enabled by itself.
 			name:   "static",
 			output: "LoadState=loaded\nActiveState=inactive\nUnitFileState=static\n",
@@ -129,7 +159,7 @@ exit 0
 
 				return err
 			},
-			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID " + testUnit,
+			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID,WantedBy,RequiredBy " + testUnit,
 			wantErr: "could not read state of unit: " + testUnit,
 		},
 		{

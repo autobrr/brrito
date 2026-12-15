@@ -67,7 +67,7 @@ func (u *Unit) applyPackaged(ctx context.Context) error {
 		return nil
 	}
 
-	if err := u.systemd.StartUnit(ctx, u.Name); err != nil {
+	if err := u.start(ctx, false); err != nil {
 		return errors.Wrap(err, "could not apply unit: %s", u.Name)
 	}
 
@@ -141,7 +141,7 @@ func (u *Unit) restorePackaged(ctx context.Context, snapshot unitSnapshot) error
 		// One that still runs is left alone. An undo stops every unit it
 		// changed before it restores anything, so a unit that runs here is
 		// one the apply never touched.
-		if err := u.systemd.StartUnit(ctx, u.Name); err != nil {
+		if err := u.start(ctx, false); err != nil {
 			return errors.Wrap(err, "could not restore unit: %s", u.Name)
 		}
 

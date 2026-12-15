@@ -36,6 +36,9 @@ type Local struct {
 	// as a user once the command has ended, or been killed, while a program
 	// it started holds the output open.
 	groupWaitDelay time.Duration
+	// podman and quadlet are the programs of the distro's Podman package.
+	podman  string
+	quadlet string
 }
 
 func NewLocal() *Local {
@@ -44,6 +47,8 @@ func NewLocal() *Local {
 		aptRetry:       defaultAptRetry,
 		aptStates:      defaultAptStates,
 		groupWaitDelay: defaultGroupWaitDelay,
+		podman:         defaultPodman,
+		quadlet:        defaultQuadlet,
 	}
 }
 

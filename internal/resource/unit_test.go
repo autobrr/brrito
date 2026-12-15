@@ -487,3 +487,167 @@ func TestUnit_State(t *testing.T) {
 	_, err = LoadUnit(f, f, u.ID(), []byte(`{"sha256":1}`))
 	assert.ErrorContains(t, err, "could not read unit from state: "+testUnit)
 }
+
+// resetFails is a systemd that cannot reset a unit.
+type resetFails struct {
+	*host.Fake
+}
+
+func (r resetFails) ResetFailedUnit(context.Context, string) error {
+	return errors.New("could not reset failed unit")
+}
+
+// Every start comes after a reset, which clears systemd's count of starts.
+// A reset that fails for a unit at rest is systemd having dropped the unit
+// from memory, count and all. For any other unit it is a failure.
+func TestUnit_Start_Reset(t *testing.T) {
+	f := running(t)
+	u := NewUnit(f, resetFails{f}, testUnit, []byte(testUnitV1))
+
+	require.EqualError(t, u.Restart(t.Context()), "could not restart unit: "+testUnit+": could not reset failed unit")
+	assert.Equal(t, 1, f.Unit(testUnit).Starts)
+
+	require.NoError(t, f.StopUnit(t.Context(), testUnit))
+	require.NoError(t, u.Apply(t.Context()))
+	assert.Equal(t, host.FakeUnit{Enabled: true, Active: host.UnitActive, Started: testUnitV1, Starts: 2}, f.Unit(testUnit))
+
+	// systemd holds a failed unit, so a reset that fails there is no unit
+	// it dropped.
+	f.SetUnitActive(testUnit, host.UnitFailed)
+	require.EqualError(t, u.Restart(t.Context()), "could not restart unit: "+testUnit+": could not reset failed unit")
+	assert.Equal(t, 2, f.Unit(testUnit).Starts)
+}
+
+// spend uses up the starts systemd allows a unit that runs, as an apply, its
+// undo and the apply after it do within seconds.
+func spend(t *testing.T, f *host.Fake, unit string) {
+	t.Helper()
+
+	require.NoError(t, f.ResetFailedUnit(t.Context(), unit))
+
+	for range 5 {
+		require.NoError(t, f.RestartUnit(t.Context(), unit))
+	}
+}
+
+// systemd refuses the sixth start of a unit within ten seconds and leaves it
+// failed. Every place that starts a unit gets past that.
+func TestUnit_Start_Limit(t *testing.T) {
+	packaged := func(t *testing.T) (*host.Fake, *Unit) {
+		t.Helper()
+
+		f := newPackagedHost(t, true)
+		installPackage(t, f)
+
+		return f, NewPackagedUnit(f, testPackagedUnit)
+	}
+
+	tests := []struct {
+		name string
+		unit string
+		run  func(t *testing.T) (*host.Fake, error)
+	}{
+		{
+			name: "apply_starts",
+			unit: testUnit,
+			run: func(t *testing.T) (*host.Fake, error) {
+				t.Helper()
+
+				f := running(t)
+				spend(t, f, testUnit)
+				require.NoError(t, f.StopUnit(t.Context(), testUnit))
+
+				return f, NewUnit(f, f, testUnit, []byte(testUnitV1)).Apply(t.Context())
+			},
+		},
+		{
+			name: "apply_restarts",
+			unit: testUnit,
+			run: func(t *testing.T) (*host.Fake, error) {
+				t.Helper()
+
+				f := running(t)
+				spend(t, f, testUnit)
+
+				return f, NewUnit(f, f, testUnit, []byte(testUnitV2)).Apply(t.Context())
+			},
+		},
+		{
+			name: "restart",
+			unit: testUnit,
+			run: func(t *testing.T) (*host.Fake, error) {
+				t.Helper()
+
+				f := running(t)
+				spend(t, f, testUnit)
+
+				return f, NewUnit(f, f, testUnit, []byte(testUnitV1)).Restart(t.Context())
+			},
+		},
+		{
+			name: "undo",
+			unit: testUnit,
+			run: func(t *testing.T) (*host.Fake, error) {
+				t.Helper()
+
+				f := running(t)
+				u := NewUnit(f, f, testUnit, []byte(testUnitV1))
+
+				snapshot, err := u.Snapshot(t.Context())
+				require.NoError(t, err)
+
+				spend(t, f, testUnit)
+
+				return f, u.Restore(t.Context(), snapshot)
+			},
+		},
+		{
+			name: "packaged_apply",
+			unit: testPackagedUnit,
+			run: func(t *testing.T) (*host.Fake, error) {
+				t.Helper()
+
+				f, u := packaged(t)
+				spend(t, f, testPackagedUnit)
+				require.NoError(t, f.StopUnit(t.Context(), testPackagedUnit))
+
+				return f, u.Apply(t.Context())
+			},
+		},
+		{
+			name: "packaged_undo",
+			unit: testPackagedUnit,
+			run: func(t *testing.T) (*host.Fake, error) {
+				t.Helper()
+
+				f, u := packaged(t)
+
+				snapshot, err := u.Snapshot(t.Context())
+				require.NoError(t, err)
+
+				spend(t, f, testPackagedUnit)
+				require.NoError(t, f.StopUnit(t.Context(), testPackagedUnit))
+
+				return f, u.Restore(t.Context(), snapshot)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, err := tt.run(t)
+			require.NoError(t, err)
+			assert.Equal(t, host.UnitActive, f.Unit(tt.unit).Active)
+		})
+	}
+
+	// The machine in these tests does refuse a start that has no reset
+	// before it.
+	t.Run("without_a_reset", func(t *testing.T) {
+		f := running(t)
+		spend(t, f, testUnit)
+
+		require.ErrorIs(t, f.RestartUnit(t.Context(), testUnit), host.ErrUnitStartLimit)
+		assert.Equal(t, host.UnitFailed, f.Unit(testUnit).Active)
+	})
+}

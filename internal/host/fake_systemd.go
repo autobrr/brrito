@@ -17,6 +17,20 @@ const fakeUnitDir = "/etc/systemd/system"
 // ErrUnitFailed is what starting a unit fails with after FailUnit.
 var ErrUnitFailed = errors.Sentinel("unit failed to start")
 
+// ErrUnitStartLimit is what a start fails with once the unit was started
+// fakeStartLimit times since its last reset.
+var ErrUnitStartLimit = errors.Sentinel("start of the unit was attempted too often")
+
+// fakeStartLimit is how many starts systemd allows a unit in ten seconds.
+// The fake has no clock, and its ten seconds never pass: every start since
+// the last reset counts. Code that starts a unit without a reset first then
+// fails here on the sixth, as it does on a machine when they come fast.
+const fakeStartLimit = 5
+
+// ErrUnitGenerated is what enabling a unit fails with when a generator made
+// it.
+var ErrUnitGenerated = errors.Sentinel("unit is transient or generated")
+
 // fakeUnit is a unit as the fake systemd holds it in memory.
 type fakeUnit struct {
 	// loaded is the unit file as systemd read it last, which is not what
@@ -31,8 +45,10 @@ type fakeUnit struct {
 	invocation string
 	started    []byte
 	starts     int
-	reloads    int
-	failing    bool
+	// recent counts the starts systemd holds against its limit.
+	recent  int
+	reloads int
+	failing bool
 }
 
 // FakeUnit is what a test can see of a unit.
@@ -114,12 +130,16 @@ func (f *Fake) unit(name string) *fakeUnit {
 }
 
 // unitFile returns the content of a unit's file, and false when it has none.
-// A file the admin put in fakeUnitDir wins over the one a package ships, as
-// /etc does over /usr/lib.
+// A file the admin put in fakeUnitDir wins over the one a generator made or
+// a package ships, as /etc does over /run and /usr/lib.
 func (f *Fake) unitFile(name string) ([]byte, bool) {
 	at, err := f.existing(path.Join(fakeUnitDir, name), true)
 	if err == nil && !at.node.isDir() {
 		return at.node.data, true
+	}
+
+	if data, ok := f.generated[name]; ok {
+		return data, true
 	}
 
 	if unit, ok := f.shipped[name]; ok && f.packages[unit.pkg] != nil {
@@ -219,14 +239,35 @@ func (f *Fake) UnitState(ctx context.Context, name string) (UnitState, error) {
 
 	// systemd answers from the definition it holds, for as long as it has one.
 	known := exists || u.loaded != nil
+	enabled := u.enabled
+
+	// A generated unit is as old as the file it was made of. A change to
+	// that file, or its removal, shows before the reload that acts on it.
+	// The unit starts at boot when the file says which target wants it.
+	if f.isGenerated(name) {
+		data, exists = f.quadletSource(name)
+		enabled = parseQuadlet(name, u.loaded).wanted
+	}
 
 	return UnitState{
 		Exists:       known,
-		Enabled:      u.enabled && known,
+		Enabled:      enabled && known,
 		Active:       u.active,
 		NeedsReload:  u.loaded != nil && (!exists || !bytes.Equal(u.loaded, data)),
 		InvocationID: u.invocation,
 	}, nil
+}
+
+// isGenerated reports whether systemd holds a unit a generator made, and no
+// file of the admin's in its place.
+func (f *Fake) isGenerated(name string) bool {
+	if at, err := f.existing(path.Join(fakeUnitDir, name), true); err == nil && !at.node.isDir() {
+		return false
+	}
+
+	_, ok := f.generated[name]
+
+	return ok
 }
 
 func (f *Fake) ReloadUnits(ctx context.Context) error {
@@ -236,6 +277,8 @@ func (f *Fake) ReloadUnits(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Wrap(err, "could not reload units")
 	}
+
+	f.generate()
 
 	for _, name := range slices.Sorted(maps.Keys(f.units)) {
 		u := f.units[name]
@@ -268,6 +311,12 @@ func (f *Fake) EnableUnit(ctx context.Context, name string) error {
 		return errors.Wrap(ErrUnitNotFound, "could not enable unit: %s", name)
 	}
 
+	// And it links no unit a generator made, which the next reload may not
+	// make again.
+	if f.isGenerated(name) {
+		return errors.Wrap(ErrUnitGenerated, "could not enable unit: %s", name)
+	}
+
 	f.unit(name).enabled = true
 
 	return nil
@@ -286,6 +335,11 @@ func (f *Fake) DisableUnit(ctx context.Context, name string) error {
 	// refuses.
 	if _, ok := f.unitFile(name); !ok {
 		return errors.Wrap(ErrUnitNotFound, "could not disable unit: %s", name)
+	}
+
+	// A generated unit has no link to take away, which is no error.
+	if f.isGenerated(name) {
+		return nil
 	}
 
 	f.unit(name).enabled = false
@@ -349,10 +403,24 @@ func (f *Fake) start(name, msg string) error {
 		return errors.Wrap(err, msg, name)
 	}
 
+	// systemd refuses the start. A unit it stopped for a restart stays down.
+	if u.recent >= fakeStartLimit {
+		u.active = UnitFailed
+
+		return errors.Wrap(ErrUnitStartLimit, msg, name)
+	}
+
+	u.recent++
 	u.starts++
 	f.run(u)
 
-	if u.failing {
+	failed := u.failing
+
+	if !failed && f.isGenerated(name) {
+		failed = f.startContainer(u.loaded) != nil
+	}
+
+	if failed {
 		u.active = UnitFailed
 
 		return errors.Wrap(ErrUnitFailed, msg, name)
@@ -385,9 +453,29 @@ func (f *Fake) StopUnit(ctx context.Context, name string) error {
 	if u != nil && u.active != UnitFailed {
 		u.active = UnitInactive
 		u.invocation = ""
+
+		// A unit at rest that nothing wants goes from systemd's memory,
+		// and the count of its starts with it.
+		if !f.held(name, u) {
+			u.recent = 0
+		}
 	}
 
 	return nil
+}
+
+// held reports whether systemd keeps a unit in memory while it rests, which
+// it does for one a target wants at boot, as long as the unit has a file.
+func (f *Fake) held(name string, u *fakeUnit) bool {
+	if _, ok := f.unitFile(name); !ok {
+		return false
+	}
+
+	if f.isGenerated(name) {
+		return parseQuadlet(name, u.loaded).wanted
+	}
+
+	return u.enabled
 }
 
 func (f *Fake) ResetFailedUnit(ctx context.Context, name string) error {
@@ -398,12 +486,14 @@ func (f *Fake) ResetFailedUnit(ctx context.Context, name string) error {
 		return errors.Wrap(err, "could not reset failed unit: %s", name)
 	}
 
-	// systemd drops a unit that is at rest from memory, and then has
-	// nothing to reset.
+	// systemd drops a unit at rest that nothing wants from memory, and then
+	// has nothing to reset.
 	u := f.units[name]
-	if u == nil || u.active == UnitInactive {
+	if u == nil || (u.active == UnitInactive && !f.held(name, u)) {
 		return errors.Wrap(ErrUnitNotFound, "could not reset failed unit: %s", name)
 	}
+
+	u.recent = 0
 
 	if u.active == UnitFailed {
 		u.active = UnitInactive
