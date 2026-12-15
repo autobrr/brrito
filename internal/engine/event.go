@@ -13,7 +13,7 @@ const (
 	EventStep     EventType = "step"
 	EventStepDone EventType = "step_done"
 	// EventRestart comes before the engine restarts an app whose unit is
-	// as it should be, because what the app runs on changed.
+	// as it should be: what the app runs on changed, or the user asked.
 	EventRestart EventType = "restart"
 	// EventHealthWait comes when the engine starts to wait for the app to
 	// answer, and EventHealthy when it did.

@@ -212,6 +212,37 @@ func TestAutobrr(t *testing.T) {
 		assert.Equal(t, "7475", status(t, instance, "autobrr2").Inputs["port"])
 	})
 
+	step(t, "restart", func(t *testing.T) {
+		mainPID := func(unit string) string {
+			return sh(t, instance, "systemctl show "+unit+" --property=MainPID --value")
+		}
+
+		first, second := mainPID("brrito-autobrr.service"), mainPID("brrito-autobrr2.service")
+
+		// The closing line comes once the app answers again, so it is up
+		// the moment the command returns.
+		assert.Contains(t, brrito(t, instance, "restart", "autobrr"), owner+"/autobrr is restarted")
+		assertUp(t, instance, "autobrr")
+
+		assert.NotEqual(t, first, mainPID("brrito-autobrr.service"), "the app runs the process it ran before")
+		assert.Equal(t, second, mainPID("brrito-autobrr2.service"), "the other instance restarted too")
+
+		// A restart starts an app that was stopped.
+		sh(t, instance, "systemctl stop brrito-autobrr.service")
+		brrito(t, instance, "restart", "autobrr")
+		assertUp(t, instance, "autobrr")
+
+		// systemd refuses the sixth start of a unit within ten seconds, and
+		// leaves it failed. A restart is never the one refused.
+		for range 6 {
+			brrito(t, instance, "restart", "autobrr")
+		}
+
+		assertUp(t, instance, "autobrr")
+
+		brrito(t, instance, "doctor")
+	})
+
 	step(t, "changed_input", func(t *testing.T) {
 		// The config is seeded: brrito wrote it once and leaves it alone. A new
 		// port reaches autobrr all the same, through its service, and the
@@ -242,6 +273,12 @@ func TestAutobrr(t *testing.T) {
 		res, err := instance.Exec(t.Context(), "brrito", "doctor")
 		require.Error(t, err, "doctor finds nothing wrong after the kill: %s", res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
+
+		// A restart would run the app on whatever the kill left.
+		res, err = instance.Exec(t.Context(), "brrito", "restart", "autobrr2")
+		require.Error(t, err, "a restart went ahead after the kill: %s", res.Stdout)
+		assert.Equal(t, 1, res.ExitCode)
+		assert.Contains(t, res.Stderr, "brrito repair autobrr2 finishes it")
 
 		// Running the same command again finishes the change.
 		brrito(t, instance, change...)

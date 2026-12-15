@@ -41,6 +41,13 @@ type ProxyCheck struct {
 	Refusal func(output string) string
 }
 
+// Test has the proxy read its whole config, and fails with what the proxy
+// said for one that would not load. what names what the config is tested
+// with, for the error. A check with no command tests nothing.
+func (c ProxyCheck) Test(ctx context.Context, server proxyServer, what string) error {
+	return checkConfig(ctx, server, c, what)
+}
+
 // refusal is what the proxy said is wrong with its config.
 func (c ProxyCheck) refusal(output string) string {
 	if c.Refusal == nil {
