@@ -248,9 +248,13 @@ func TestQuadletUnit(t *testing.T) {
 		assert.Equal(t, Change{Action: ActionNone}, diff(t, v2))
 
 		// A container that was stopped is started, with no restart of one
-		// that runs.
+		// that runs. A container that ends with an error when it is told to
+		// stop leaves its unit failed, and the start is the same from there.
 		require.NoError(t, h.StopUnit(ctx, testContainer))
-		assert.Equal(t, update([]Difference{{Field: "active", Have: host.UnitInactive, Want: host.UnitActive}}), diff(t, v2))
+
+		stopped := containerState(t, h).Active
+		assert.Contains(t, []string{host.UnitInactive, host.UnitFailed}, stopped)
+		assert.Equal(t, update([]Difference{{Field: "active", Have: stopped, Want: host.UnitActive}}), diff(t, v2))
 		require.NoError(t, v2.Apply(ctx))
 		assert.Equal(t, host.UnitActive, containerState(t, h).Active)
 
