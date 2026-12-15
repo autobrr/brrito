@@ -8,6 +8,11 @@ PKG         := ./...
 E2E_IMAGES  ?= images:debian/13 images:ubuntu/24.04
 # Set to 1 to launch virtual machines in place of system containers.
 E2E_VM      ?=
+# Set to native or container to run the e2e tests of that runtime alone. CI
+# runs each in a job of its own, with half an hour for it. A run of both gets
+# an hour.
+E2E_RUNTIME ?=
+E2E_TIMEOUT := $(if $(E2E_RUNTIME),30m,60m)
 
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
@@ -45,8 +50,8 @@ vet:
 e2e: build
 	@for image in $(E2E_IMAGES); do \
 		echo "==> e2e on $$image"; \
-		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' \
-			go test -tags e2e -count=1 -timeout 30m -v ./test/e2e/... || exit 1; \
+		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' BRRITO_E2E_RUNTIME='$(E2E_RUNTIME)' \
+			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v ./test/e2e/... || exit 1; \
 	done
 
 ## e2e-clean: delete instances an interrupted e2e run left behind

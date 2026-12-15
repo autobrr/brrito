@@ -34,9 +34,12 @@ The e2e suite in `test/e2e` runs brrito on real machines. Each test launches a t
 | `make e2e` | Run the suite on Debian 13 and Ubuntu 24.04 system containers |
 | `make e2e E2E_IMAGES=images:debian/12` | Run it on another image |
 | `make e2e E2E_VM=1` | Run it in virtual machines, which needs QEMU on the host |
+| `make e2e E2E_RUNTIME=container` | Run only the tests that run apps in containers. `native` runs the others |
 | `make e2e-clean` | Delete instances an interrupted run left behind |
 
-A test that installs an app downloads its release, so instances need a way out to the internet. On a host that also runs Docker they have none until Docker's firewall rules let them through, which the Incus docs [describe](https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker).
+An app that has an image is tested from its release and from its image, as the subtests `prebuilt` and `image` of one test. The second runs Podman in the instance, which a system container may only with `security.nesting`. The suite sets it. Debian 12 and Ubuntu 22.04 have no Podman that brrito can use, so the `image` subtests skip there.
+
+A test that installs an app downloads its release or pulls its image, so instances need a way out to the internet. On a host that also runs Docker they have none until Docker's firewall rules let them through, which the Incus docs [describe](https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker).
 
 Set `BRRITO_E2E_KEEP=1` to keep the instance of a failed test. Its name is in the test log, and `incus exec <name> -- bash` opens a shell in it.
 

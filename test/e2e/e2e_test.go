@@ -8,6 +8,7 @@
 //	BRRITO_E2E_BINARY  path to the brrito binary under test, required
 //	BRRITO_E2E_IMAGE   Incus image to launch, images:debian/13 when unset
 //	BRRITO_E2E_VM      1 launches a virtual machine in place of a system container
+//	BRRITO_E2E_RUNTIME native or container runs the tests of that runtime alone
 //	BRRITO_E2E_KEEP    1 keeps the instance of a failed test for inspection
 package e2e
 
@@ -27,10 +28,16 @@ import (
 )
 
 const (
-	envBinary = "BRRITO_E2E_BINARY"
-	envImage  = "BRRITO_E2E_IMAGE"
-	envVM     = "BRRITO_E2E_VM"
-	envKeep   = "BRRITO_E2E_KEEP"
+	envBinary  = "BRRITO_E2E_BINARY"
+	envImage   = "BRRITO_E2E_IMAGE"
+	envVM      = "BRRITO_E2E_VM"
+	envRuntime = "BRRITO_E2E_RUNTIME"
+	envKeep    = "BRRITO_E2E_KEEP"
+
+	// The runtimes a run can be held to. A test is of the container runtime
+	// when its machine runs containers.
+	runtimeNative    = "native"
+	runtimeContainer = "container"
 
 	defaultImage = "images:debian/13"
 
@@ -57,6 +64,8 @@ const (
 func launch(t *testing.T) *incus.Instance {
 	t.Helper()
 
+	only(t, runtimeNative)
+
 	return launchWith(t, incus.LaunchOptions{})
 }
 
@@ -64,7 +73,32 @@ func launch(t *testing.T) *incus.Instance {
 func launchNesting(t *testing.T) *incus.Instance {
 	t.Helper()
 
+	only(t, runtimeContainer)
+
 	return launchWith(t, incus.LaunchOptions{Nesting: true})
+}
+
+// launchPeer returns a second instance for a test to reach its first one
+// from, as another machine on the same network. It is part of whichever
+// runtime's test asks for it.
+func launchPeer(t *testing.T) *incus.Instance {
+	t.Helper()
+
+	return launchWith(t, incus.LaunchOptions{})
+}
+
+// only skips the test when the run is held to the other runtime. The tests
+// of both do not fit in the time one CI job has, so CI runs each in a job of
+// its own.
+func only(t *testing.T, runtime string) {
+	t.Helper()
+
+	held := os.Getenv(envRuntime)
+	require.Contains(t, []string{"", runtimeNative, runtimeContainer}, held, "%s names no runtime", envRuntime)
+
+	if held != "" && held != runtime {
+		t.Skipf("%s=%s leaves out a test of the %s runtime", envRuntime, held, runtime)
+	}
 }
 
 // launchWith is launch with options beyond the ones every test gets from the

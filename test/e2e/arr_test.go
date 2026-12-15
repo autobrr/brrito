@@ -182,19 +182,17 @@ done
 // takes from brrito, restarts it and shuts it down from its own web UI, changes
 // its login and key there and installs it again over its config, and removes
 // it.
-func testArr(t *testing.T, app arr) {
-	instance := launch(t)
-	online(t, instance)
-
-	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+func testArr(t *testing.T, app arr, src source) {
+	instance := src.machine(t)
 
 	before := files(t, instance)
-	packages := aptPackages(t, instance, app.name)
+	packages := src.packages(t, instance, app.name)
 	marksBefore := aptMarks(t, instance, packages)
 
 	step(t, "install", func(t *testing.T) {
-		out := brrito(t, instance, "install", app.name, "--owner", owner)
+		out := src.install(t, instance, app.name, "--owner", owner)
 		assertUp(t, instance, app.name)
+		runsAs(t, instance, app.program, owner)
 
 		// The output names where the secrets are, and not the secrets.
 		key := apiKey(t, instance, app.name)
@@ -271,9 +269,9 @@ exit 1
 	})
 
 	step(t, "settings_from_the_unit", func(t *testing.T) {
-		// What the unit's environment says wins over config.xml, which brrito
-		// writes once and leaves to the app. The app writes none of these
-		// three into it.
+		// What the environment of the unit or the container says wins over
+		// config.xml, which brrito writes once and leaves to the app. The
+		// app writes none of these three into it.
 		sh(t, instance, `
 systemctl stop `+app.unit()+`
 runuser --user `+owner+` -- sed --in-place 's|</Config>|  <Port>9000</Port>\n  <BindAddress>*</BindAddress>\n  <UpdateAutomatically>True</UpdateAutomatically>\n</Config>|' `+app.config()+`/config.xml
@@ -304,8 +302,15 @@ exit 1
 			UpdateAutomatically bool   `json:"updateAutomatically"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &host))
-		assert.Equal(t, "external", host.UpdateMechanism)
-		assert.False(t, host.UpdateAutomatically)
+
+		// An image names its own mechanism, under which the app installs no
+		// update whatever its config says of automatic ones.
+		if src == image {
+			assert.Equal(t, "docker", host.UpdateMechanism)
+		} else {
+			assert.Equal(t, "external", host.UpdateMechanism)
+			assert.False(t, host.UpdateAutomatically)
+		}
 
 		brrito(t, instance, "doctor")
 	})
@@ -343,17 +348,19 @@ exit 1
 	})
 
 	step(t, "shutdown_from_the_web_ui", func(t *testing.T) {
-		// The app exits 0, and the unit starts it again. Only systemctl stop
-		// or brrito stops an app.
-		run := sh(t, instance, "systemctl show "+app.unit()+" --property=InvocationID --value")
+		// The app exits 0 and is started again. Only systemctl stop or
+		// brrito stops an app.
+		invocation := "systemctl show " + app.unit() + " --property=InvocationID --value"
+		run := sh(t, instance, invocation)
+		process := sh(t, instance, "pgrep --exact "+app.program)
 
 		code, body := arrAPI(t, instance, "POST", app.port, app.path("/system/shutdown"), apiKey(t, instance, app.name))
 		require.Equal(t, 200, code, body)
 
 		sh(t, instance, `
 for _ in $(seq 120); do
-	now=$(systemctl show `+app.unit()+` --property=InvocationID --value)
-	if [ -n "$now" ] && [ "$now" != `+run+` ] && (exec 3<>/dev/tcp/127.0.0.1/`+app.port+`) 2>/dev/null; then
+	now=$(pgrep --exact `+app.program+`)
+	if [ -n "$now" ] && [ "$now" != `+process+` ] && (exec 3<>/dev/tcp/127.0.0.1/`+app.port+`) 2>/dev/null; then
 		exit 0
 	fi
 	sleep 0.5
@@ -363,6 +370,14 @@ echo "`+app.program+` did not come back after its shutdown" >&2
 systemctl status `+app.unit()+` --no-pager >&2
 exit 1
 `)
+
+		// The unit starts the program again. In the image its init does,
+		// and the container and the unit's run stay.
+		if src == image {
+			assert.Equal(t, run, sh(t, instance, invocation))
+		} else {
+			assert.NotEqual(t, run, sh(t, instance, invocation))
+		}
 
 		assertUp(t, instance, app.name)
 		assert.Equal(t, "1", sh(t, instance, "pgrep --count --exact "+app.program))
@@ -411,7 +426,7 @@ exit 1
 `)
 
 		brrito(t, instance, "remove", app.name)
-		out := brrito(t, instance, "install", app.name, "--owner", owner)
+		out := src.install(t, instance, app.name, "--owner", owner)
 		assertUp(t, instance, app.name)
 
 		// The remove forgot the hook, which ran again over the kept config.
@@ -438,6 +453,8 @@ exit 1
 
 		sh(t, instance, "! test -e "+app.config())
 		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/secrets"))
+
+		src.leave(t, instance)
 		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 
 		// brrito removes no package. One it installed, or took over from apt,
@@ -459,13 +476,19 @@ exit 1
 }
 
 func TestSonarr(t *testing.T) {
-	testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989", api: "v3"})
+	eachSource(t, func(t *testing.T, src source) {
+		testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989", api: "v3"}, src)
+	})
 }
 
 func TestRadarr(t *testing.T) {
-	testArr(t, arr{name: "radarr", program: "Radarr", port: "7878", api: "v3"})
+	eachSource(t, func(t *testing.T, src source) {
+		testArr(t, arr{name: "radarr", program: "Radarr", port: "7878", api: "v3"}, src)
+	})
 }
 
 func TestProwlarr(t *testing.T) {
-	testArr(t, arr{name: "prowlarr", program: "Prowlarr", port: "9696", api: "v1"})
+	eachSource(t, func(t *testing.T, src source) {
+		testArr(t, arr{name: "prowlarr", program: "Prowlarr", port: "9696", api: "v1"}, src)
+	})
 }

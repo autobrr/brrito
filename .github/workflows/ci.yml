@@ -164,19 +164,22 @@ jobs:
           grep --quiet -- "--- PASS: TestSnapshot " snapshot.out
 
   # Runs the binary on real machines. System containers cover the distros, and
-  # one VM job keeps that path working for tests that need a kernel of their own.
+  # the VM jobs keep that path working for tests that need a kernel of their own.
+  # The tests of the native runtime and of the container runtime run in jobs of
+  # their own: together they take more than the half hour a job has.
   e2e:
-    name: e2e (${{ matrix.name }})
+    name: e2e (${{ matrix.machine.name }}, ${{ matrix.runtime }})
     # A VM needs /dev/kvm on the runner. Monk CI's runners have none, and
     # Blacksmith's support nested virtualization.
-    runs-on: ${{ matrix.vm && 'blacksmith-2vcpu-ubuntu-2404' || 'monkci-ubuntu-24.04-2' }}
-    # Above the 30 minutes `make e2e` gives the suite, so a test that hangs
-    # ends with go's stack dump and not with the job cut off.
+    runs-on: ${{ matrix.machine.vm && 'blacksmith-2vcpu-ubuntu-2404' || 'monkci-ubuntu-24.04-2' }}
+    # Above the 30 minutes `make e2e` gives the tests of one runtime, so a
+    # test that hangs ends with go's stack dump and not with the job cut off.
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        include:
+        runtime: [native, container]
+        machine:
           - name: debian-12
             image: images:debian/12
           - name: debian-13
@@ -198,7 +201,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: load vhost_vsock
-        if: matrix.vm
+        if: matrix.machine.vm
         # Incus asks modprobe for vhost_vsock before it creates a VM, once,
         # when its daemon starts. The Blacksmith runner has the module built
         # into a kernel that comes without /lib/modules, so modprobe calls it
@@ -216,7 +219,7 @@ jobs:
         env:
           # Incus looks for QEMU once, when its daemon starts, so a VM job
           # installs it in the same step.
-          VM_PACKAGES: ${{ matrix.vm && 'qemu-system-x86 qemu-utils ovmf' || '' }}
+          VM_PACKAGES: ${{ matrix.machine.vm && 'qemu-system-x86 qemu-utils ovmf' || '' }}
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # VM_PACKAGES is a list of words
@@ -234,7 +237,8 @@ jobs:
           fi
       - name: e2e
         env:
-          E2E_IMAGES: ${{ matrix.image }}
-          E2E_VM: ${{ matrix.vm }}
+          E2E_IMAGES: ${{ matrix.machine.image }}
+          E2E_VM: ${{ matrix.machine.vm }}
+          E2E_RUNTIME: ${{ matrix.runtime }}
         # The new group only applies to a new login, and sg starts one.
         run: sg incus-admin -c "make e2e"

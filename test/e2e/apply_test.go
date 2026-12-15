@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -103,5 +104,144 @@ EOF`)
 
 		sh(t, instance, "rm /root/brrito.toml")
 		assertNoStrays(t, before, files(t, instance))
+	})
+}
+
+// TestApplyImage sets a machine up from a brrito.toml that runs one app in a
+// container and one natively, and names Podman last. It applies the file
+// again, refuses one that takes Podman from under the container, and takes
+// the container and Podman away by leaving both out.
+func TestApplyImage(t *testing.T) {
+	instance := containerMachine(t)
+
+	native := `
+[[instance]]
+recipe = "autobrr"
+owner  = "` + owner + `"
+name   = "autobrr2"
+`
+	contained := `
+[[instance]]
+recipe = "autobrr"
+owner  = "` + owner + `"
+source = "image"
+`
+	podman := `
+[[instance]]
+recipe = "podman"
+`
+
+	write := func(path string, entries ...string) {
+		t.Helper()
+
+		sh(t, instance, "cat >"+path+" <<'EOF'\nschema = 1\n"+strings.Join(entries, "")+"EOF")
+	}
+
+	write("/root/brrito.toml", contained, native, podman)
+
+	step(t, "dry_run", func(t *testing.T) {
+		out := brrito(t, instance, "apply", "--config", "/root/brrito.toml", "--dry-run")
+
+		// Podman comes before the app that runs under it, wherever the file
+		// has it.
+		first, app := strings.Index(out, "create package podman\n"), strings.Index(out, owner+"/autobrr ")
+		require.NotEqual(t, -1, first, out)
+		require.NotEqual(t, -1, app, out)
+		assert.Less(t, first, app, out)
+
+		sh(t, instance, "! test -e "+desiredPath)
+		assert.Equal(t, "[]", sh(t, instance, "brrito list --output=json"))
+		assert.Equal(t, map[string]string{"podman": "missing"}, aptMarks(t, instance, []string{"podman"}))
+	})
+
+	step(t, "apply", func(t *testing.T) {
+		brrito(t, instance, "apply", "--config", "/root/brrito.toml")
+
+		assertUp(t, instance, "autobrr")
+		assertUp(t, instance, "autobrr2")
+
+		assert.Equal(t, string(image), status(t, instance, "autobrr").Source)
+		assert.Equal(t, string(prebuilt), status(t, instance, "autobrr2").Source)
+
+		// One runs in a container and one on the machine, both as the owner.
+		assert.Equal(t, "brrito-autobrr", sh(t, instance, "podman ps --format '{{.Names}}'"))
+		sh(t, instance, "test -e "+image.unitFile("autobrr")+" && test -e "+prebuilt.unitFile("autobrr2"))
+		runsAs(t, instance, "autobrr", owner)
+
+		// The file that names a source keeps it, and the other names none.
+		assert.Equal(t, "1", sh(t, instance, "grep --count '^source' "+desiredPath))
+		brrito(t, instance, "doctor")
+	})
+
+	step(t, "apply_again", func(t *testing.T) {
+		out := brrito(t, instance, "apply")
+		assert.Regexp(t, `(?m)^podman is up to date$`, out)
+		assert.Regexp(t, `(?m)^`+owner+`/autobrr \S+ is up to date$`, out)
+		assert.Regexp(t, `(?m)^`+owner+`/autobrr2 \S+ is up to date$`, out)
+		assert.NotContains(t, out, "is installed")
+	})
+
+	step(t, "podman_left_out", func(t *testing.T) {
+		// The container cannot outlive what runs it, so Podman stays, and
+		// both apps run on as they did. An apply takes its file as the
+		// machine's before it gets to the removes, so each apply after says
+		// the same until the file names Podman again or drops the app.
+		runs := sh(t, instance, "systemctl show brrito-autobrr.service brrito-autobrr2.service --property=InvocationID --value")
+
+		write("/root/without.toml", contained, native)
+
+		for _, args := range [][]string{
+			{"apply", "--config", "/root/without.toml", "--dry-run"},
+			{"apply", "--config", "/root/without.toml"},
+			{"apply"},
+		} {
+			res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
+			require.Error(t, err, "%v: %s", args, res.Stdout)
+			assert.Equal(t, 2, res.ExitCode, args)
+			assert.Contains(t, res.Stderr, owner+"/autobrr requires container-runtime, which podman alone provides", args)
+		}
+
+		assert.Equal(t, runs, sh(t, instance, "systemctl show brrito-autobrr.service brrito-autobrr2.service --property=InvocationID --value"))
+		assert.Len(t, listed(t, instance), 2)
+		assert.Empty(t, status(t, instance, machinePodman).Owner)
+		assert.Equal(t, "manual", aptMarks(t, instance, []string{"podman"})["podman"])
+		brrito(t, instance, "doctor")
+	})
+
+	step(t, "container_and_podman_left_out", func(t *testing.T) {
+		run := sh(t, instance, "systemctl show brrito-autobrr2.service --property=InvocationID --value")
+
+		write("/root/without.toml", native)
+
+		// The app goes before Podman does.
+		out := brrito(t, instance, "apply", "--config", "/root/without.toml")
+
+		app, runtime := strings.Index(out, owner+"/autobrr is removed\n"), strings.Index(out, "podman is removed\n")
+		require.NotEqual(t, -1, app, out)
+		require.NotEqual(t, -1, runtime, out)
+		assert.Less(t, app, runtime, out)
+
+		// The native app is where it was, and no container is left.
+		assert.Equal(t, run, sh(t, instance, "systemctl show brrito-autobrr2.service --property=InvocationID --value"))
+		assertUp(t, instance, "autobrr2")
+		assert.Empty(t, sh(t, instance, "podman ps --all --quiet"))
+		sh(t, instance, "! test -e "+image.unitFile("autobrr"))
+
+		var list []instanceStatus
+		require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "list", "--output=json")), &list))
+		require.Len(t, list, 1)
+		assert.Equal(t, "autobrr2", list[0].Name)
+
+		// A remove that an apply makes keeps the app's config.
+		sh(t, instance, "test -e "+autobrrConfig+"/config.toml")
+		brrito(t, instance, "doctor")
+	})
+
+	step(t, "remove", func(t *testing.T) {
+		brrito(t, instance, "remove", "autobrr2", "--purge")
+
+		assert.Equal(t, "[]", sh(t, instance, "brrito list --output=json"))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/instances"))
+		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'brrito-*'"))
 	})
 }

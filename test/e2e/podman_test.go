@@ -99,8 +99,7 @@ func TestPodman(t *testing.T) {
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
 
-	release := sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`)
-	if reason, ok := shipped(t, "podman").Unsupported[release]; ok {
+	if release, reason := quadlet(t, instance); reason != "" {
 		podmanRefused(t, instance, release, reason)
 
 		return
@@ -250,30 +249,53 @@ func TestPodman(t *testing.T) {
 	})
 }
 
+// imageApps are the shipped recipes that have an image.
+var imageApps = []string{"autobrr", "qui", "qbittorrent", "sonarr", "radarr", "prowlarr"}
+
 // podmanRefused checks a release whose Podman has no Quadlet: the install
-// is refused before anything changes, and an app installs natively as it
-// did before.
+// is refused before anything changes, so is every app from its image, with
+// the reason and the source that does install, and an app installs natively
+// as it did before.
 func podmanRefused(t *testing.T, instance *incus.Instance, release, reason string) {
 	t.Helper()
 
 	wantErr := "recipe podman does not install on " + release + ": " + reason
 
-	for _, args := range [][]string{
-		{"install", "podman"},
-		{"install", "podman", "--dry-run"},
-	} {
+	refused := func(wantErr string, args ...string) {
+		t.Helper()
+
 		res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
 		require.Error(t, err, "%v: %s", args, res.Stdout)
 		assert.Equal(t, 2, res.ExitCode, args)
-		assert.Contains(t, res.Stderr, wantErr)
+		assert.Contains(t, res.Stderr, wantErr, args)
+	}
+
+	refused(wantErr, "install", "podman")
+	refused(wantErr, "install", "podman", "--dry-run")
+
+	for _, name := range imageApps {
+		require.NotNil(t, shipped(t, name).Source.Image, "recipe %s has an image", name)
+
+		refused(wantErr+": "+name+" installs here from its prebuilt source, without --source image",
+			"install", name, "--owner", owner, "--source", "image")
 	}
 
 	assert.Equal(t, map[string]string{"podman": "missing"}, aptMarks(t, instance, []string{"podman"}))
 	assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
-	sh(t, instance, "! grep -qs podman "+desiredPath)
+	sh(t, instance, "! grep -qs -e podman -e image "+desiredPath)
 
 	brrito(t, instance, "install", "autobrr", "--owner", owner)
 	assertUp(t, instance, "autobrr")
+
+	// An app that runs natively is not told to remove itself for a source
+	// the machine cannot run.
+	run := sh(t, instance, "systemctl show brrito-autobrr.service --property=InvocationID --value")
+
+	refused(wantErr, "install", "autobrr", "--owner", owner, "--source", "image")
+
+	assertUp(t, instance, "autobrr")
+	assert.Equal(t, run, sh(t, instance, "systemctl show brrito-autobrr.service --property=InvocationID --value"))
+	assert.Equal(t, "prebuilt", sh(t, instance, "brrito status autobrr | sed --quiet 's/^Source: *//p'"))
 }
 
 const (
@@ -288,19 +310,13 @@ const (
 // systemd do on each release that has both. Last it runs a container whose
 // arguments and environment the engine quoted, which no fake can vouch for.
 func TestHostPodman(t *testing.T) {
+	// The machine comes first: a run that leaves the test out, or a release
+	// without Quadlet, then builds no suite.
+	instance := image.machine(t)
+
 	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
 	resources := buildSuite(t, "github.com/autobrr/brrito/internal/resource")
 	engine := buildSuite(t, "github.com/autobrr/brrito/internal/engine")
-
-	instance := launchNesting(t)
-	connected(t, instance)
-
-	release := sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`)
-	if _, ok := shipped(t, "podman").Unsupported[release]; ok {
-		t.Skipf("%s has no Podman that reads a Quadlet file", release)
-	}
-
-	brrito(t, instance, "install", "podman")
 
 	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
 

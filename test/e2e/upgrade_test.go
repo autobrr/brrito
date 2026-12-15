@@ -21,9 +21,9 @@ import (
 const sqliteHeader = "SQLite format 3"
 
 // pins returns the newest version of a recipe and the one before it, for the
-// machine the test runs on and the recipe's default variants. ok is false for
-// a recipe whose lock has no version before the newest.
-func pins(r *recipe.Recipe) (newest, previous string, ok bool) {
+// source, the machine the test runs on and the recipe's default variants. ok
+// is false for a recipe whose lock has no version before the newest.
+func pins(r *recipe.Recipe, src source) (newest, previous string, ok bool) {
 	variants := make(map[string]string, len(r.Variants))
 	for name, variant := range r.Variants {
 		variants[name] = variant.Default
@@ -36,7 +36,7 @@ func pins(r *recipe.Recipe) (newest, previous string, ok bool) {
 	var built []string
 
 	for _, version := range r.Lock.Versions {
-		if _, ok := version.Artifact(runtime.GOARCH, variants); ok {
+		if version.Has(string(src), runtime.GOARCH, variants) {
 			built = append(built, version.Version)
 		}
 	}
@@ -72,6 +72,32 @@ func brokenBuild(t *testing.T, instance *incus.Instance, r *recipe.Recipe, name 
 	return dir + "/build.tar.gz", sh(t, instance, script.String())
 }
 
+// unreachable runs an upgrade of an instance while the registry of its image
+// cannot be reached. The upgrade fails on the pull, which comes before
+// anything of the instance is touched, so the app runs on as it did.
+func unreachable(t *testing.T, instance *incus.Instance, name, version string) {
+	t.Helper()
+
+	registry, _, _ := strings.Cut(shipped(t, name).Source.Image.Image, "/")
+	invocation := "systemctl show brrito-" + name + ".service --property=InvocationID --value"
+	run := sh(t, instance, invocation)
+
+	sh(t, instance, "cp --preserve /etc/hosts /root/hosts && echo '127.0.0.1 "+registry+"' >>/etc/hosts")
+
+	res, err := instance.Exec(t.Context(), "brrito", "upgrade", name)
+
+	sh(t, instance, "cp --preserve /root/hosts /etc/hosts && rm /root/hosts")
+
+	require.Error(t, err, "stdout: %s", res.Stdout)
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Stderr, "could not pull image")
+
+	assert.Equal(t, run, sh(t, instance, invocation), "the app was restarted")
+	assertUp(t, instance, name)
+	assert.Equal(t, version, status(t, instance, name).Version)
+	brrito(t, instance, "doctor", name)
+}
+
 // settled waits until an instance answers its health check. An undo starts
 // the app again and does not wait for it, and Sonarr takes a while to listen.
 func settled(t *testing.T, instance *incus.Instance, name string) {
@@ -90,15 +116,18 @@ exit 1
 // TestUpgrade takes every app whose lock has a version before its newest
 // from that version to the newest: held by the version it was installed
 // with, moved by brrito upgrade once the entry allows it, and put back, data
-// and all, when the next build fails.
+// and all, when the next build fails. From its image an app has no build of
+// one's own to fail, and stays as it runs when the newer image cannot be
+// pulled.
 func TestUpgrade(t *testing.T) {
+	eachSource(t, testUpgrades)
+}
+
+func testUpgrades(t *testing.T, src source) {
 	c, err := catalog.NewCatalog(recipes.FS)
 	require.NoError(t, err)
 
-	instance := launch(t)
-	online(t, instance)
-
-	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
+	instance := src.machine(t)
 
 	tested := 0
 
@@ -107,9 +136,9 @@ func TestUpgrade(t *testing.T) {
 			continue
 		}
 
-		newest, previous, ok := pins(r)
+		newest, previous, ok := pins(r, src)
 		if !ok {
-			t.Logf("%s has one version in its lock, and gets its upgrade test with the next", r.Name)
+			t.Logf("%s has no two versions in its lock to install from its %s source, and gets its upgrade test with the next", r.Name, src)
 
 			continue
 		}
@@ -117,7 +146,7 @@ func TestUpgrade(t *testing.T) {
 		tested++
 
 		step(t, r.Name, func(t *testing.T) {
-			testUpgrade(t, instance, r, newest, previous)
+			testUpgrade(t, instance, src, r, newest, previous)
 		})
 	}
 
@@ -125,14 +154,14 @@ func TestUpgrade(t *testing.T) {
 	assert.GreaterOrEqual(t, tested, 5)
 }
 
-func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newest, previous string) {
+func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.Recipe, newest, previous string) {
 	t.Helper()
 
 	name := r.Name
 	key := owner + "/" + name
 	dir := "/var/lib/brrito/instances/" + key
 
-	brrito(t, instance, "install", name, "--owner", owner, "--version", previous)
+	src.install(t, instance, name, "--owner", owner, "--version", previous)
 	assertUp(t, instance, name)
 	require.Equal(t, previous, status(t, instance, name).Version)
 
@@ -144,6 +173,10 @@ func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newes
 	// No install moves an app to a newer version its entry allows.
 	brrito(t, instance, "install", name, "--owner", owner, "--version", "latest")
 	require.Equal(t, previous, status(t, instance, name).Version)
+
+	if src == image {
+		unreachable(t, instance, name, previous)
+	}
 
 	out = brrito(t, instance, "upgrade", name)
 	assert.Contains(t, out, key+" is moved from "+previous+" to "+newest+"\n")
@@ -158,7 +191,9 @@ func testUpgrade(t *testing.T, instance *incus.Instance, r *recipe.Recipe, newes
 	brrito(t, instance, "doctor", name)
 	assert.Contains(t, brrito(t, instance, "upgrade", name), key+" is up to date on "+newest+"\n")
 
-	if r.Data == nil {
+	// An image is the lock's to name, so there is no build of one's own to
+	// fail the next upgrade with.
+	if r.Data == nil || src == image {
 		return
 	}
 
