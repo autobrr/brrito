@@ -59,6 +59,7 @@ func TestInstall_JSON(t *testing.T) {
 		"owner": "ze0s",
 		"name": "second",
 		"recipe": "demo",
+		"source": "prebuilt",
 		"version": "2.0.0",
 		"inputs": {"port": "7474"},
 		"health": "http://127.0.0.1:7474/healthz",
@@ -334,6 +335,7 @@ func TestInstall_Custom(t *testing.T) {
 
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
+Source:   prebuilt
 Version:  2.0.0-own
 Build:    custom, from /root/demo.tar.gz
 Unit:     brrito-demo.service, active, enabled

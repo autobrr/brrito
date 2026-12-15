@@ -4,6 +4,7 @@
 package recipe
 
 import (
+	"cmp"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -279,6 +280,12 @@ func (s Source) Kinds() []string {
 	return kinds
 }
 
+// Sources returns every kind of source brrito knows, whichever of them a
+// recipe has.
+func Sources() []string {
+	return []string{SourcePrebuilt, SourceImage, SourcePackage}
+}
+
 // Formats a prebuilt download comes in.
 const (
 	// FormatTarGz is a gzipped tar archive. It is the default.
@@ -347,6 +354,13 @@ type Image struct {
 	// Config is where the image keeps the app's config, such as /config. The
 	// instance's config directory is mounted there. A path of a dir, a file
 	// or a hook stays the one on the machine, where brrito works.
+	//
+	// {{config_dir}} mounts the directory at the path it has on the machine,
+	// for an app that is told where its config is and that keeps paths of
+	// its own in it, as a torrent client does for what it downloads. Such a
+	// path then means the same to the app from either source, and to the
+	// other apps on the machine. The container's arguments and environment
+	// can name the directory then.
 	Config string `toml:"config"`
 	// Owner is how the owner's uid and gid reach the app.
 	Owner ImageOwner `toml:"owner"`
@@ -460,6 +474,12 @@ const CapabilityContainerRuntime = "container-runtime"
 // of the proxy. It is on unless set to false.
 const SetBasicAuth = "basic_auth"
 
+// SetDataRoot is the setting every instance that runs in a container takes
+// beside its inputs, as --set data_root=/srv/media: the directory with the
+// owner's downloads and library, which the container sees at the same path.
+// It is the owner's home unless set.
+const SetDataRoot = "data_root"
+
 // baseURLExpression is the base URL as a template names it.
 const baseURLExpression = "{{" + VarBaseURL + "}}"
 
@@ -558,6 +578,28 @@ type Hook struct {
 	// environment is for its user and root alone, where its command line is
 	// for anyone.
 	Env map[string]string `toml:"env"`
+	// Packages are the apt packages the script calls, such as curl. The
+	// script runs on the machine whatever the app runs from, so these are
+	// installed for an instance in a container too, which gets none of what
+	// apt lists for the program.
+	Packages []string `toml:"packages"`
+}
+
+// Packages lists the apt packages the recipe's hooks call, each once.
+func (h *Hooks) Packages() []string {
+	var names []string
+
+	hooks := h.Each()
+
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		for _, pkg := range hooks[name].Packages {
+			if !slices.Contains(names, pkg) {
+				names = append(names, pkg)
+			}
+		}
+	}
+
+	return names
 }
 
 // Each returns the recipe's hooks by name.
@@ -675,6 +717,21 @@ func (r *Recipe) runs() bool {
 // imageOnly reports whether an image is the recipe's one source.
 func (r *Recipe) imageOnly() bool {
 	return r.Source.Image != nil && len(r.Source.Kinds()) == 1
+}
+
+// AtItsPath reports whether the container sees the instance's config
+// directory at the path it has on the machine.
+func (i *Image) AtItsPath() bool {
+	return i.Config == configDirPath
+}
+
+// Mount returns where the container sees a config directory.
+func (i *Image) Mount(configDir string) string {
+	if i.AtItsPath() {
+		return configDir
+	}
+
+	return i.Config
 }
 
 // Variables returns every variable the recipe may use: the engine's own, one
@@ -822,17 +879,44 @@ func (r *Recipe) validateCapabilities() error {
 	return nil
 }
 
-// Needs returns the capabilities an instance of the recipe comes after in an
-// apply, and goes before in a remove: what it requires, and the proxy when
-// it has a route. An app with a route runs without a proxy, so that one is
-// no requirement, but a proxy that is installed first routes the app in the
-// same apply.
-func (r *Recipe) Needs() []string {
-	if r.Route == nil || slices.Contains(r.Requires, CapabilityProxy) {
+// RequiresFor returns the capabilities an instance of the recipe cannot run
+// without when it runs from a kind of source: what the recipe requires, and
+// for an image what runs a container. No kind stands for the default.
+func (r *Recipe) RequiresFor(source string) []string {
+	if cmp.Or(source, r.Source.Default) != SourceImage || slices.Contains(r.Requires, CapabilityContainerRuntime) {
 		return r.Requires
 	}
 
-	return append(slices.Clone(r.Requires), CapabilityProxy)
+	return append(slices.Clone(r.Requires), CapabilityContainerRuntime)
+}
+
+// RanFrom returns the kind of source an installed instance runs from, given
+// what state records of it. State from before brrito ran containers records
+// none, and such an instance is of the recipe's download, or of its package.
+func (r *Recipe) RanFrom(recorded string) string {
+	switch {
+	case recorded != "":
+		return recorded
+	case r.Source.Prebuilt != nil:
+		return SourcePrebuilt
+	default:
+		return r.Source.Default
+	}
+}
+
+// Needs returns the capabilities an instance of the recipe comes after in an
+// apply, and goes before in a remove: what it requires from its kind of
+// source, and the proxy when it has a route. An app with a route runs
+// without a proxy, so that one is no requirement, but a proxy that is
+// installed first routes the app in the same apply.
+func (r *Recipe) Needs(source string) []string {
+	requires := r.RequiresFor(source)
+
+	if r.Route == nil || slices.Contains(requires, CapabilityProxy) {
+		return requires
+	}
+
+	return append(slices.Clone(requires), CapabilityProxy)
 }
 
 func (r *Recipe) validateHomepage() error {
@@ -1053,9 +1137,17 @@ func (r *Recipe) validatePrebuilt() error {
 	return nil
 }
 
-// hostVariables are the engine's variables that hold a path on the machine.
-// A container has none of them, so the text of an image may not use one.
-var hostVariables = []string{VarBin, VarConfigDir, VarHome}
+// hostVariables are the engine's variables that hold a path on the machine
+// which a container of the recipe's image does not have, so that what the
+// container reads may not use one. It has the config directory at the
+// path the image names, unless the recipe mounts it at its own.
+func (r *Recipe) hostVariables() []string {
+	if r.Source.Image.AtItsPath() {
+		return []string{VarBin, VarHome}
+	}
+
+	return []string{VarBin, VarConfigDir, VarHome}
+}
 
 // validateImage checks the image an app can run from, and what the container
 // starts with.
@@ -1070,8 +1162,20 @@ func (r *Recipe) validateImage() error {
 		return err
 	}
 
-	if err := validateMountPath(image.Config); err != nil {
-		return err
+	if !image.AtItsPath() {
+		if err := validateMountPath(image.Config); err != nil {
+			return err
+		}
+	}
+
+	// Where the owner's data is mounted is set as an input is, with a name
+	// every instance in a container shares.
+	if _, ok := r.Inputs[SetDataRoot]; ok {
+		return errors.New("input '%s' has the name of the setting every app from an image takes", SetDataRoot)
+	}
+
+	if _, ok := r.Variants[SetDataRoot]; ok {
+		return errors.New("variant '%s' has the name of the setting every app from an image takes", SetDataRoot)
 	}
 
 	if image.Owner != ImageOwnerUser && image.Owner != ImageOwnerPUID {
@@ -1107,9 +1211,32 @@ func validateRepository(repository string) error {
 	return nil
 }
 
+// CheckMount holds a directory of the machine that a container sees at its
+// own path to what a volume can name and an image can spare. A colon parts
+// the two ends of a volume, and a quote, a space, a dollar or a percent sign
+// would each need another escape on the way through Quadlet and systemd. A
+// directory every image has files of its own in would hide them.
+func CheckMount(dir string) error {
+	if !rxpMountPath.MatchString(dir) || path.Clean(dir) != dir || len(dir) > maxMountPath {
+		return errors.New("must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end")
+	}
+
+	if slices.Contains(systemDirs, dir) {
+		return errors.New("is a directory every image has files of its own in")
+	}
+
+	for _, tree := range systemTrees {
+		if dir == tree || strings.HasPrefix(dir, tree+"/") {
+			return errors.New("is in %s, which the container runtime fills", tree)
+		}
+	}
+
+	return nil
+}
+
 func validateMountPath(mount string) error {
 	if !rxpMountPath.MatchString(mount) || path.Clean(mount) != mount || len(mount) > maxMountPath {
-		return errors.New("source.image config '%s' must be the absolute path the image keeps its config at, such as /config", mount)
+		return errors.New("source.image config '%s' must be the absolute path the image keeps its config at, such as /config, or %s for the path the directory has on the machine", mount, configDirPath)
 	}
 
 	if slices.Contains(systemDirs, mount) {
@@ -1171,18 +1298,21 @@ func (r *Recipe) validateImageText(text string) error {
 		return errors.New("has a control character, such as a line break or a tab")
 	}
 
-	if err := r.validateText(text); err != nil {
+	// The data root is mounted at its own path, so the container has it.
+	if err := r.validateText(text, VarDataRoot); err != nil {
 		return err
 	}
 
 	names, _ := Variables(text)
 
-	return checkHostVariables(names)
+	return r.checkHostVariables(names)
 }
 
 // checkHostVariables refuses a path of the machine's in what a container
 // reads.
-func checkHostVariables(names []string) error {
+func (r *Recipe) checkHostVariables(names []string) error {
+	hostVariables := r.hostVariables()
+
 	for _, name := range names {
 		if slices.Contains(hostVariables, name) {
 			return errors.New("variable '%s' is a path on the machine, which the container does not have", name)
@@ -1376,7 +1506,7 @@ func (r *Recipe) validateFileTemplate(file File) error {
 	// The app reads the file, and from an image it does so in a container.
 	// The engine's paths are the machine's, where brrito writes the file.
 	if r.Source.Image != nil {
-		if err := checkHostVariables(names); err != nil {
+		if err := r.checkHostVariables(names); err != nil {
 			return errors.Wrap(err, "template %s", file.Template)
 		}
 	}
@@ -1805,6 +1935,36 @@ func (r *Recipe) validateHooks() error {
 		if err := r.validateHookEnv(name, hook); err != nil {
 			return err
 		}
+
+		if err := r.validateHookPackages(hook); err != nil {
+			return errors.Wrap(err, "hook %s packages", name)
+		}
+	}
+
+	return nil
+}
+
+// validateHookPackages holds a hook's packages to names apt takes, and to
+// ones apt does not list for the program: a package has one place in a
+// recipe, which says what needs it.
+func (r *Recipe) validateHookPackages(hook *Hook) error {
+	if err := checkPackages(hook.Packages); err != nil {
+		return err
+	}
+
+	if r.Apt == nil {
+		return nil
+	}
+
+	listed := slices.Clone(r.Apt.Packages)
+	for _, release := range slices.Sorted(maps.Keys(r.Apt.Release)) {
+		listed = append(listed, r.Apt.Release[release]...)
+	}
+
+	for _, name := range hook.Packages {
+		if slices.Contains(listed, name) {
+			return errors.New("package '%s' is listed under apt too", name)
+		}
 	}
 
 	return nil
@@ -1945,8 +2105,8 @@ func routeVariable(names []string) (string, bool) {
 // validateText checks that text only uses variables this recipe has, and no
 // secret. Text that is no template ends up where others can read it: the
 // unit file, the command line in ps, or a path.
-func (r *Recipe) validateText(text string) error {
-	names, err := r.validateTemplate(text)
+func (r *Recipe) validateText(text string, more ...string) error {
+	names, err := r.validateTemplate(text, more...)
 	if err != nil {
 		return err
 	}
@@ -1970,15 +2130,16 @@ func (r *Recipe) validateShared(names []string) error {
 	return nil
 }
 
-// validateTemplate checks that text only uses variables this recipe has, and
-// returns their names.
-func (r *Recipe) validateTemplate(text string) ([]string, error) {
+// validateTemplate checks that text only uses variables this recipe has, or
+// one of more, which the place the text is in has beside them. It returns
+// their names.
+func (r *Recipe) validateTemplate(text string, more ...string) ([]string, error) {
 	names, err := Variables(text)
 	if err != nil {
 		return nil, err
 	}
 
-	known := r.Variables()
+	known := append(r.Variables(), more...)
 
 	for _, name := range names {
 		if !slices.Contains(known, name) {

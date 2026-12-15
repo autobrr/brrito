@@ -12,9 +12,17 @@ import (
 // installed is an instance on the machine with the recipe it came from and
 // the resources state records of it.
 type installed struct {
-	key       state.Key
-	recipe    *recipe.Recipe
+	key    state.Key
+	recipe *recipe.Recipe
+	// source is the kind of source the instance runs from, which says
+	// whether it needs what runs a container.
+	source    string
 	resources []state.Resource
+}
+
+// requires returns the capabilities the instance cannot run without.
+func (i installed) requires() []string {
+	return i.recipe.RequiresFor(i.source)
 }
 
 // meets reports whether the instance provides the capability to an instance
@@ -50,7 +58,7 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 			continue
 		}
 
-		others = append(others, installed{key: key, recipe: r, resources: other.Resources})
+		others = append(others, installed{key: key, recipe: r, source: r.RanFrom(other.Source), resources: other.Resources})
 	}
 
 	return others, nil
@@ -66,9 +74,13 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 // instance's recipe has come to require more, refusing the instance would
 // only keep brrito from reporting on it and repairing it.
 //
-// provided names capabilities to take as provided all the same.
-func (e *Engine) checkRequires(r *recipe.Recipe, key state.Key, recorded *state.Instance, provided []string) error {
-	if len(r.Requires) == 0 || recorded != nil {
+// source is the kind of source the instance runs from: one from an image
+// requires what runs a container, whatever its recipe lists. provided names
+// capabilities to take as provided all the same.
+func (e *Engine) checkRequires(r *recipe.Recipe, source string, key state.Key, recorded *state.Instance, provided []string) error {
+	requires := r.RequiresFor(source)
+
+	if len(requires) == 0 || recorded != nil {
 		return nil
 	}
 
@@ -77,7 +89,7 @@ func (e *Engine) checkRequires(r *recipe.Recipe, key state.Key, recorded *state.
 		return err
 	}
 
-	for _, capability := range r.Requires {
+	for _, capability := range requires {
 		if slices.Contains(provided, capability) {
 			continue
 		}
@@ -86,27 +98,79 @@ func (e *Engine) checkRequires(r *recipe.Recipe, key state.Key, recorded *state.
 			continue
 		}
 
-		return errors.Invalid("recipe %s requires %s, which nothing installed provides to %s: %s", r.Name, capability, key, e.howToProvide(capability))
+		return errors.Invalid("recipe %s requires %s, which nothing installed provides to %s: %s", r.Name, capability, key, e.howToProvide(r, source, capability))
 	}
 
 	return nil
 }
 
-// howToProvide names the recipes that provide a capability.
-func (e *Engine) howToProvide(capability string) string {
-	var names []string
+// howToProvide says how an instance of a recipe gets a capability: the
+// recipes to install first, or why none of them installs on this machine's
+// release. Where only the kind of source asked for requires the capability,
+// it names the kinds the recipe installs from all the same.
+func (e *Engine) howToProvide(r *recipe.Recipe, source, capability string) string {
+	// A release that cannot be read is one no recipe names.
+	release, _ := e.release()
 
-	for _, r := range e.recipes.List() {
-		if slices.Contains(r.Provides, capability) {
-			names = append(names, r.Name)
+	var names, refused []string
+
+	for _, provider := range e.recipes.List() {
+		if !slices.Contains(provider.Provides, capability) {
+			continue
 		}
+
+		if reason, ok := provider.Unsupported[release]; ok {
+			refused = append(refused, "recipe "+provider.Name+" does not install on "+release+": "+reason)
+
+			continue
+		}
+
+		names = append(names, provider.Name)
 	}
 
-	if len(names) == 0 {
+	switch {
+	case len(names) > 0:
+		return "install " + strings.Join(names, " or ") + " first"
+	case len(refused) == 0:
 		return "no recipe provides it"
 	}
 
-	return "install " + strings.Join(names, " or ") + " first"
+	why := strings.Join(refused, "; ")
+
+	kinds := slices.DeleteFunc(r.Source.Kinds(), func(kind string) bool {
+		return slices.Contains(r.RequiresFor(kind), capability)
+	})
+	if len(kinds) == 0 {
+		return why
+	}
+
+	return why + ": " + r.Name + " installs here from its " + strings.Join(kinds, " or ") + " source, without --source " + source
+}
+
+// checkMove refuses a move to another kind of source that the machine could
+// not run, ahead of the advice to remove the instance and install it from
+// that kind. Followed here, the advice would cost the user a running app.
+func (e *Engine) checkMove(r *recipe.Recipe, key state.Key, running, asked string) error {
+	others, err := e.others(key)
+	if err != nil {
+		return err
+	}
+
+	for _, capability := range r.RequiresFor(asked) {
+		if slices.Contains(r.RequiresFor(running), capability) {
+			continue
+		}
+
+		if slices.ContainsFunc(others, func(other installed) bool { return other.meets(capability, key.Owner) }) {
+			continue
+		}
+
+		if how := e.howToProvide(r, asked, capability); !strings.HasPrefix(how, "install ") {
+			return errors.Invalid("recipe %s requires %s from its %s source, which nothing installed provides to %s: %s", r.Name, capability, asked, key, how)
+		}
+	}
+
+	return nil
 }
 
 // CheckRemove reports whether a remove of an instance would be refused for
@@ -118,7 +182,7 @@ func (e *Engine) CheckRemove(key state.Key, gone []state.Key) error {
 		return errors.Wrap(err, "could not remove instance: %s", key)
 	}
 
-	if err := e.checkRequired(key, instance.Recipe, gone); err != nil {
+	if err := e.checkRequired(key, instance, gone); err != nil {
 		return errors.Wrap(err, "could not remove instance: %s", key)
 	}
 
@@ -126,14 +190,14 @@ func (e *Engine) CheckRemove(key state.Key, gone []state.Key) error {
 }
 
 // checkRequired refuses the remove of an instance that another one requires
-// and that nothing else would stand in for. recipeName is the recipe the
-// instance came from, and gone names instances that no longer count.
+// and that nothing else would stand in for. instance is what state holds of
+// it, and gone names instances that no longer count.
 //
 // An instance that itself requires what only the other provides is not held
 // back by it. Neither of the two could go first, and brrito would keep both
 // for good.
-func (e *Engine) checkRequired(key state.Key, recipeName string, gone []state.Key) error {
-	r, err := e.recipes.FindByName(recipeName)
+func (e *Engine) checkRequired(key state.Key, instance *state.Instance, gone []state.Key) error {
+	r, err := e.recipes.FindByName(instance.Recipe)
 	if err != nil || len(r.Provides) == 0 {
 		// A recipe that left the catalog provides nothing brrito knows of.
 		return nil //nolint:nilerr // See above.
@@ -145,11 +209,11 @@ func (e *Engine) checkRequired(key state.Key, recipeName string, gone []state.Ke
 	}
 
 	others = slices.DeleteFunc(others, func(other installed) bool { return slices.Contains(gone, other.key) })
-	self := installed{key: key, recipe: r}
+	self := installed{key: key, recipe: r, source: r.RanFrom(instance.Source)}
 	all := append([]installed{self}, others...)
 
 	for _, other := range others {
-		for _, capability := range other.recipe.Requires {
+		for _, capability := range other.requires() {
 			if !self.meets(capability, other.key.Owner) {
 				continue
 			}
@@ -178,7 +242,7 @@ func reliesOn(i installed, target state.Key, all []installed, seen []state.Key) 
 
 	seen = append(seen, i.key)
 
-	for _, capability := range i.recipe.Requires {
+	for _, capability := range i.requires() {
 		var providers []installed
 
 		for _, other := range all {

@@ -28,13 +28,13 @@ func TestParse_Capabilities(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.Provides)
 	assert.Empty(t, got.Requires)
-	assert.Empty(t, got.Needs())
+	assert.Empty(t, got.Needs(""))
 
 	got, err = Parse(toFS(withCapabilities(t, "provides = [\"torrent-client\", \"indexer2\"]\nrequires = [\"proxy\"]\n")))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"torrent-client", "indexer2"}, got.Provides)
 	assert.Equal(t, []string{"proxy"}, got.Requires)
-	assert.Equal(t, []string{"proxy"}, got.Needs())
+	assert.Equal(t, []string{"proxy"}, got.Needs(""))
 }
 
 func TestParse_Capabilities_Errors(t *testing.T) {

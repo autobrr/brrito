@@ -96,13 +96,21 @@ func TestInstall_ImageBesideTheDownload(t *testing.T) {
 	assert.True(t, errors.IsInvalid(err))
 }
 
+// A recipe whose default is the image installs into a container, which
+// needs what runs one.
 func TestInstall_ImageByDefault(t *testing.T) {
 	e, _, _ := newEngine(t)
 	withImage(t, e, recipe.SourceImage)
 
 	_, err := e.Install(t.Context(), demoRequest)
-	require.EqualError(t, err, "recipe demo installs from an image, and this brrito runs no containers")
+	require.EqualError(t, err, "recipe demo requires container-runtime, which nothing installed provides to ze0s/demo: no recipe provides it")
 	assert.True(t, errors.IsInvalid(err))
+
+	// The download is still there for the asking.
+	plan, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Source: recipe.SourcePrebuilt})
+	require.NoError(t, err)
+	assert.Equal(t, recipe.SourcePrebuilt, plan.Instance.Source)
+	assert.Equal(t, "2.0.0", plan.Instance.Version)
 }
 
 // An instance that runs the download goes on doing so when its recipe makes
@@ -134,8 +142,10 @@ func TestUpgrade_ImageBecomesTheDefault(t *testing.T) {
 	assert.Equal(t, recipe.SourcePrebuilt, instance.Source)
 
 	// A second instance would be a new install, from the image.
-	_, err = e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Name: "second"})
-	require.EqualError(t, err, "recipe demo installs from an image, and this brrito runs no containers")
+	plan, err = e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Name: "second", Provided: []string{recipe.CapabilityContainerRuntime}})
+	require.NoError(t, err)
+	assert.Equal(t, recipe.SourceImage, plan.Instance.Source)
+	assert.Equal(t, "3.0.0", plan.Instance.Version, "the newest version with an image")
 }
 
 const boxedRecipe = `
@@ -176,11 +186,10 @@ image  = "registry.example.com/demo/demo:3.0.0"
 digest = "sha256:` + testSHA256 + `"
 `
 
-// A recipe with an image alone has no download for the engine to fall back
-// on. It is refused, for a new instance and for one from when the recipe had
-// a download, which can still be removed.
+// A recipe that dropped its download leaves an instance from one with
+// nothing to run. It is refused by name, and can still be removed.
 func TestInstall_ImageAlone(t *testing.T) {
-	const wantErr = "recipe demo installs from an image, and this brrito runs no containers"
+	const wantErr = "instance ze0s/demo runs from the prebuilt source, which recipe demo no longer has: remove it and install it again, which keeps its config directory"
 
 	boxed, err := catalog.NewCatalog(fstest.MapFS{
 		"demo/recipe.toml":   {Data: []byte(boxedRecipe)},
@@ -204,10 +213,6 @@ func TestInstall_ImageAlone(t *testing.T) {
 			return err
 		},
 		"doctor": func() error { _, err := e.Doctor(t.Context(), demoKey); return err },
-		"second": func() error {
-			_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Name: "second"})
-			return err
-		},
 	} {
 		err := run()
 		require.ErrorContains(t, err, wantErr, name)

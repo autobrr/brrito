@@ -125,6 +125,7 @@ type planJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`
 	Recipe   string            `json:"recipe,omitzero"`
+	Source   string            `json:"source,omitzero"`
 	Version  string            `json:"version,omitzero"`
 	Running  string            `json:"running,omitzero"`
 	HeldFrom string            `json:"held_from,omitzero"`
@@ -155,6 +156,7 @@ func newPlanJSON(plan *engine.Plan) planJSON {
 		Owner:    plan.Instance.Owner,
 		Name:     plan.Instance.Name,
 		Recipe:   plan.Instance.Recipe,
+		Source:   plan.Instance.Source,
 		Version:  plan.Instance.Version,
 		HeldFrom: plan.HeldFrom,
 		Inputs:   plan.Instance.Inputs,
@@ -275,6 +277,7 @@ type statusJSON struct {
 	Owner    string            `json:"owner"`
 	Name     string            `json:"name"`
 	Recipe   string            `json:"recipe"`
+	Source   string            `json:"source,omitzero"`
 	Version  string            `json:"version"`
 	Inputs   map[string]string `json:"inputs"`
 	Variants map[string]string `json:"variants,omitzero"`
@@ -296,6 +299,7 @@ func newStatusJSON(status *engine.Status) statusJSON {
 		Owner:    status.Instance.Owner,
 		Name:     status.Instance.Name,
 		Recipe:   status.Instance.Recipe,
+		Source:   status.Instance.Source,
 		Version:  status.Instance.Version,
 		Inputs:   status.Instance.Inputs,
 		Variants: status.Instance.Variants,
@@ -323,6 +327,10 @@ func (p *printer) status(status *engine.Status) error {
 
 	p.line("Instance: %s", status.Instance.Key)
 	p.line("Recipe:   %s", status.Instance.Recipe)
+
+	if status.Instance.Source != "" {
+		p.line("Source:   %s", status.Instance.Source)
+	}
 
 	if status.Instance.Version != "" {
 		p.line("Version:  %s", status.Instance.Version)

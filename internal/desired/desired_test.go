@@ -388,10 +388,134 @@ recipe = 'nginx'
 }
 
 func TestFromState_NoOwner(t *testing.T) {
-	f := FromState([]state.Instance{{Name: "nginx", Recipe: "nginx", Source: "package"}}, nil)
+	nginx := &recipe.Recipe{Name: "nginx", Source: recipe.Source{Default: recipe.SourcePackage, Package: &recipe.Package{Name: "nginx"}}}
+
+	f := FromState([]state.Instance{{Name: "nginx", Recipe: "nginx", Source: "package"}}, map[string]*recipe.Recipe{"nginx": nginx})
 
 	assert.Equal(t, []Instance{{Recipe: "nginx"}}, f.Instances)
 	require.NoError(t, f.Validate())
+}
+
+// An entry names the source of an instance that runs from another kind than
+// its recipe's default, so a file made of state installs it the same way.
+func TestFromState_Source(t *testing.T) {
+	both := recipe.Source{Default: recipe.SourcePrebuilt, Prebuilt: &recipe.Prebuilt{}, Image: &recipe.Image{}}
+	recipes := map[string]*recipe.Recipe{
+		"autobrr": {Name: "autobrr", Source: both, Inputs: map[string]recipe.Input{"port": {Type: "port", Default: int64(7474)}}},
+	}
+
+	f := FromState([]state.Instance{
+		{Owner: "ze0s", Name: "autobrr", Recipe: "autobrr", Source: recipe.SourcePrebuilt, Inputs: map[string]string{"port": "7474"}},
+		{
+			Owner: "ze0s", Name: "boxed", Recipe: "autobrr", Source: recipe.SourceImage,
+			Inputs: map[string]string{"port": "7475", recipe.SetDataRoot: "/srv/media"},
+		},
+		// State from before brrito recorded a source runs the download.
+		{Owner: "ze0s", Name: "older", Recipe: "autobrr", Inputs: map[string]string{"port": "7476"}},
+		// With its recipe gone, nothing says what the default was.
+		{Owner: "ze0s", Name: "gone", Recipe: "gone", Source: recipe.SourceImage},
+	}, recipes)
+
+	assert.Equal(t, []Instance{
+		{Recipe: "autobrr", Owner: "ze0s"},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "boxed", Source: recipe.SourceImage, Set: map[string]string{"port": "7475", recipe.SetDataRoot: "/srv/media"}},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "older", Set: map[string]string{"port": "7476"}},
+		{Recipe: "gone", Owner: "ze0s", Source: recipe.SourceImage},
+	}, f.Instances)
+
+	require.NoError(t, f.Validate())
+
+	// The file reads back as it was written.
+	data, err := f.Encode()
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "name = 'boxed'\nsource = 'image'\n")
+
+	back, err := Parse("brrito.toml", data)
+	require.NoError(t, err)
+	assert.True(t, f.Equal(back))
+
+	other := &File{Instances: slices.Clone(f.Instances)}
+	other.Instances[1].Source = ""
+	assert.False(t, f.Equal(other))
+
+	// Once the image is the default, the older instance is the one off it.
+	recipes["autobrr"].Source.Default = recipe.SourceImage
+
+	f = FromState([]state.Instance{
+		{Owner: "ze0s", Name: "boxed", Recipe: "autobrr", Source: recipe.SourceImage},
+		{Owner: "ze0s", Name: "older", Recipe: "autobrr"},
+	}, recipes)
+
+	assert.Equal(t, []Instance{
+		{Recipe: "autobrr", Owner: "ze0s", Name: "boxed"},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "older", Source: recipe.SourcePrebuilt},
+	}, f.Instances)
+}
+
+func TestCheckEntry_Source(t *testing.T) {
+	both := &recipe.Recipe{Name: "autobrr", Source: recipe.Source{Default: recipe.SourcePrebuilt, Prebuilt: &recipe.Prebuilt{}, Image: &recipe.Image{}}}
+	boxed := &recipe.Recipe{Name: "boxed", Source: recipe.Source{Default: recipe.SourceImage, Image: &recipe.Image{}}}
+	nginx := &recipe.Recipe{Name: "nginx", Source: recipe.Source{Default: recipe.SourcePackage, Package: &recipe.Package{Name: "nginx"}}}
+
+	require.NoError(t, CheckEntry(both, Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourceImage}))
+	require.NoError(t, CheckEntry(both, Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourcePrebuilt, URL: "/root/autobrr.tar.gz", SHA256: "abc"}))
+	require.NoError(t, CheckEntry(nginx, Instance{Recipe: "nginx", Source: recipe.SourcePackage}))
+
+	// A kind the recipe does not have is the engine's to refuse, of that
+	// instance: the entry of one that runs from a kind its recipe dropped
+	// has to leave the file readable for the remove.
+	require.NoError(t, CheckEntry(both, Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourcePackage}))
+
+	tests := []struct {
+		name    string
+		recipe  *recipe.Recipe
+		entry   Instance
+		wantErr string
+	}{
+		{
+			name:    "no_kind_at_all",
+			recipe:  nginx,
+			entry:   Instance{Recipe: "nginx", Source: "docker"},
+			wantErr: "'docker' is no kind of source: brrito has prebuilt, image, package",
+		},
+		{
+			name:    "a_build_of_the_users_as_an_image",
+			recipe:  both,
+			entry:   Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourceImage, URL: "/root/autobrr.tar.gz", SHA256: "abc"},
+			wantErr: "recipe autobrr runs from an image here, which its lock pins, and takes no url or sha256",
+		},
+		{
+			name:    "a_build_of_the_users_where_the_image_is_the_default",
+			recipe:  boxed,
+			entry:   Instance{Recipe: "boxed", Owner: "ze0s", URL: "/root/boxed.tar.gz", SHA256: "abc"},
+			wantErr: "recipe boxed runs from an image here, which its lock pins, and takes no url or sha256",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckEntry(tt.recipe, tt.entry)
+			require.EqualError(t, err, tt.wantErr)
+			assert.True(t, errors.IsInvalid(err))
+		})
+	}
+}
+
+// An install with --source names it in the entry, and one without leaves
+// the entry's as it is.
+func TestFile_Ask_Source(t *testing.T) {
+	f := &File{}
+
+	entry, err := f.Ask(Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourceImage})
+	require.NoError(t, err)
+	assert.Equal(t, recipe.SourceImage, entry.Source)
+
+	entry, err = f.Ask(Instance{Recipe: "autobrr", Owner: "ze0s", Set: map[string]string{"port": "7475"}})
+	require.NoError(t, err)
+	assert.Equal(t, recipe.SourceImage, entry.Source)
+
+	entry, err = f.Ask(Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourcePrebuilt})
+	require.NoError(t, err)
+	assert.Equal(t, recipe.SourcePrebuilt, entry.Source)
 }
 
 func TestFile_CheckRecipes(t *testing.T) {
@@ -582,7 +706,7 @@ func TestOrdered(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			before := slices.Clone(tt.entries)
 
-			got, err := Ordered(tt.entries, find)
+			got, err := Ordered(tt.entries, find, nil)
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 				assert.True(t, errors.IsInvalid(err))
@@ -623,4 +747,51 @@ func TestFromState_BasicAuth(t *testing.T) {
 		{Recipe: "autobrr", Owner: "ze0s", Name: "open", Set: map[string]string{"port": "7475", "basic_auth": "false"}},
 		{Recipe: "plain", Owner: "ze0s"},
 	}, f.Instances)
+}
+
+// An entry that runs from an image waits for what runs a container, which
+// its recipe does not name. The same recipe from a download waits for none.
+func TestOrdered_Image(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"podman": {Name: "podman", Provides: []string{recipe.CapabilityContainerRuntime}},
+		"autobrr": {Name: "autobrr", Source: recipe.Source{
+			Default: recipe.SourcePrebuilt, Prebuilt: &recipe.Prebuilt{}, Image: &recipe.Image{},
+		}},
+		"boxed": {Name: "boxed", Source: recipe.Source{Default: recipe.SourceImage, Image: &recipe.Image{}}},
+	}
+
+	find := func(name string) (*recipe.Recipe, error) {
+		return recipes[name], nil
+	}
+
+	ordered, err := Ordered([]Instance{
+		{Recipe: "autobrr", Owner: "ze0s", Name: "contained", Source: recipe.SourceImage},
+		{Recipe: "boxed", Owner: "ze0s"},
+		{Recipe: "autobrr", Owner: "ze0s"},
+		{Recipe: "podman"},
+	}, find, nil)
+	require.NoError(t, err)
+
+	keys := make([]string, 0, len(ordered))
+	for _, entry := range ordered {
+		keys = append(keys, entry.Key().String())
+	}
+
+	assert.Equal(t, []string{"ze0s/autobrr", "podman", "ze0s/contained", "ze0s/boxed"}, keys)
+
+	// An entry that names no kind is of the one its instance runs from,
+	// and waits for Podman as that one does.
+	ordered, err = Ordered([]Instance{
+		{Recipe: "autobrr", Owner: "ze0s"},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "other"},
+		{Recipe: "podman"},
+	}, find, map[state.Key]string{{Owner: "ze0s", Name: "autobrr"}: recipe.SourceImage})
+	require.NoError(t, err)
+
+	keys = keys[:0]
+	for _, entry := range ordered {
+		keys = append(keys, entry.Key().String())
+	}
+
+	assert.Equal(t, []string{"ze0s/other", "podman", "ze0s/autobrr"}, keys)
 }

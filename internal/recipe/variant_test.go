@@ -108,15 +108,15 @@ func TestLock_Newest_Variant(t *testing.T) {
 	got, err := Parse(toFS(newVariantFS()))
 	require.NoError(t, err)
 
-	newest, ok := got.Lock.Newest("amd64", map[string]string{"libtorrent": "2.1"})
+	newest, ok := got.Lock.Newest(SourcePrebuilt, "amd64", map[string]string{"libtorrent": "2.1"})
 	require.True(t, ok)
 	assert.Equal(t, "5.3.1", newest.Version)
 
-	newest, ok = got.Lock.Newest("amd64", map[string]string{"libtorrent": "1.2"})
+	newest, ok = got.Lock.Newest(SourcePrebuilt, "amd64", map[string]string{"libtorrent": "1.2"})
 	require.True(t, ok)
 	assert.Equal(t, "5.3.0", newest.Version)
 
-	_, ok = got.Lock.Newest("arm64", map[string]string{"libtorrent": "2.1"})
+	_, ok = got.Lock.Newest(SourcePrebuilt, "arm64", map[string]string{"libtorrent": "2.1"})
 	assert.False(t, ok)
 }
 

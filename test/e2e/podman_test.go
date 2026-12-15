@@ -276,16 +276,21 @@ func podmanRefused(t *testing.T, instance *incus.Instance, release, reason strin
 	assertUp(t, instance, "autobrr")
 }
 
-const resourceSuitePath = "/root/resource.test"
+const (
+	resourceSuitePath = "/root/resource.test"
+	engineSuitePath   = "/root/engine.test"
+)
 
 // TestHostPodman runs the host's Podman conformance suite as root on a
 // machine brrito installed Podman on, and then the tests of the image and of
 // a container's unit. The engine's tests pull images and run containers on a
 // fake Podman and a fake Quadlet, and this holds the fake to what Podman and
-// systemd do on each release that has both.
+// systemd do on each release that has both. Last it runs a container whose
+// arguments and environment the engine quoted, which no fake can vouch for.
 func TestHostPodman(t *testing.T) {
 	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
 	resources := buildSuite(t, "github.com/autobrr/brrito/internal/resource")
+	engine := buildSuite(t, "github.com/autobrr/brrito/internal/engine")
 
 	instance := launchNesting(t)
 	connected(t, instance)
@@ -319,6 +324,12 @@ func TestHostPodman(t *testing.T) {
 		"TestQuadletUnit_Delete_FileDeleted/not_reloaded/local",
 		"TestQuadletUnit_Delete_FileDeleted/reloaded/local",
 	)
+
+	require.NoError(t, instance.PushFile(t.Context(), engine, engineSuitePath, 0o755))
+
+	output = sh(t, instance, "BRRITO_TEST_PODMAN=1 "+engineSuitePath+" -test.run '^TestQuadletWord_Local$' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output, "TestQuadletWord_Local")
 }
 
 // ranOnMachine fails the test unless each named test of a suite passed, and

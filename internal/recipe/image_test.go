@@ -178,7 +178,7 @@ func TestParse_Image_Only(t *testing.T) {
 	assert.Equal(t, "registry.example.com:5000/boxed/boxed:2.0.0-arm64", arm.Image)
 
 	// The readers of downloads find none.
-	_, ok = got.Lock.Newest("amd64", nil)
+	_, ok = got.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.False(t, ok)
 }
 
@@ -339,6 +339,12 @@ func TestParse_Image_Errors(t *testing.T) {
 			from:    `owner  = "user"`,
 			to:      "owner  = \"user\"\ntag    = \"latest\"",
 			wantErr: "could not parse recipe.toml: unknown key",
+		},
+		{
+			name:    "an_input_named_as_the_data_root",
+			from:    "[inputs.host]",
+			to:      "[inputs.data_root]\ntype    = \"string\"\ndefault = \"/srv\"\n\n[inputs.host]",
+			wantErr: "input 'data_root' has the name of the setting every app from an image takes",
 		},
 		{
 			name:    "default_not_declared",
@@ -1007,4 +1013,173 @@ func TestParse_Image_LockDefault(t *testing.T) {
 		_, err := Parse(toFS(files))
 		assert.ErrorContains(t, err, "versions.lock: no version has an image, and image is the recipe's default source")
 	})
+}
+
+// The lock's readers go by a kind of source: the newest version of an image
+// is the newest that has one, whatever downloads the versions beside it have.
+func TestLock_Newest_Kinds(t *testing.T) {
+	files := newImageFS(t)
+
+	// A version newer than any image, with a download alone.
+	files["versions.lock"] = strings.Replace(files["versions.lock"], "[[version]]", `[[version]]
+version = "1.93.0"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/autobrr/releases/download/v1.93.0/autobrr_1.93.0_linux_x86_64.tar.gz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[[version]]`, 1)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+
+	download, ok := got.Lock.Newest(SourcePrebuilt, "amd64", nil)
+	require.True(t, ok)
+	assert.Equal(t, "1.93.0", download.Version)
+
+	image, ok := got.Lock.Newest(SourceImage, "amd64", nil)
+	require.True(t, ok)
+	assert.Equal(t, "1.92.0", image.Version)
+
+	assert.True(t, image.Has(SourceImage, "arm64", nil))
+	assert.True(t, image.Has(SourcePrebuilt, "amd64", nil))
+	assert.False(t, download.Has(SourceImage, "amd64", nil))
+	assert.False(t, image.Has(SourcePackage, "amd64", nil))
+	assert.False(t, image.Has(SourceImage, "riscv64", nil))
+
+	_, ok = got.Lock.NewestWithin("1.93", SourceImage, "amd64", nil)
+	assert.False(t, ok)
+
+	within, ok := got.Lock.NewestWithin("1", SourceImage, "amd64", nil)
+	require.True(t, ok)
+	assert.Equal(t, "1.92.0", within.Version)
+
+	_, ok = got.Lock.Newest(SourcePackage, "amd64", nil)
+	assert.False(t, ok)
+}
+
+// An instance from an image cannot run without what runs a container, which
+// no recipe has to say. One from a download of the same recipe can.
+func TestRecipe_RequiresFor(t *testing.T) {
+	got, err := Parse(toFS(newImageFS(t)))
+	require.NoError(t, err)
+
+	assert.Empty(t, got.RequiresFor(SourcePrebuilt))
+	assert.Empty(t, got.RequiresFor(""), "no kind is the default, which is the download")
+	assert.Equal(t, []string{CapabilityContainerRuntime}, got.RequiresFor(SourceImage))
+	assert.Equal(t, []string{CapabilityContainerRuntime}, got.Needs(SourceImage))
+	assert.Empty(t, got.Requires, "the recipe's own list is left as it is")
+
+	only, err := Parse(toFS(newImageOnlyFS()))
+	require.NoError(t, err)
+	assert.Equal(t, []string{CapabilityContainerRuntime}, only.RequiresFor(""))
+
+	// A recipe that names it is not given it twice.
+	files := withCapabilities(t, `requires = ["container-runtime"]`)
+	named, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.Equal(t, []string{CapabilityContainerRuntime}, named.RequiresFor(SourceImage))
+}
+
+// The data root is the one path of the machine's a container has, at the
+// same place. What the container starts with can name it, and nothing else:
+// a file or a hook is the same for an instance that has no container.
+func TestParse_Image_DataRoot(t *testing.T) {
+	files := newImageFS(t)
+	edit("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, "AUTOBRR__HOST = \"{{inputs.host}}\"\nHOME = \"{{data_root}}\"")(t, files)
+	edit("recipe.toml", `owner  = "user"`, "owner  = \"user\"\nexec   = [\"--downloads={{data_root}}/Downloads\"]")(t, files)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.Equal(t, "{{data_root}}", got.Source.Image.Env["HOME"])
+	assert.NotContains(t, got.Variables(), VarDataRoot)
+
+	for name, change := range map[string]func(t *testing.T, files map[string]string){
+		"service": edit("recipe.toml", `exec = "{{bin}}/autobrr --config={{config_dir}}"`, `exec = "{{bin}}/autobrr --config={{data_root}}"`),
+		"path":    edit("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path     = "{{config_dir}}/{{data_root}}/config.toml"`),
+		"template": func(_ *testing.T, files map[string]string) {
+			files["templates/config.toml"] = "path = \"{{data_root}}\"\n"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := newImageFS(t)
+			change(t, files)
+
+			_, err := Parse(toFS(files))
+			assert.ErrorContains(t, err, "unknown variable 'data_root'")
+		})
+	}
+}
+
+// An app that is told where its config is can have the directory at the
+// path it has on the machine, and what the container starts with can then
+// name it.
+func TestParse_Image_ConfigAtItsPath(t *testing.T) {
+	files := newImageFS(t)
+	edit("recipe.toml", `config = "/config"`, `config = "{{config_dir}}"`)(t, files)
+	edit("recipe.toml", `owner  = "user"`, "owner  = \"user\"\nexec   = [\"--config={{config_dir}}\"]")(t, files)
+	edit("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, "AUTOBRR__HOST = \"{{inputs.host}}\"\nXDG_CONFIG_HOME = \"{{config_dir}}\"")(t, files)
+	files["templates/config.toml"] = "logPath = \"{{config_dir}}/logs\"\n"
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.True(t, got.Source.Image.AtItsPath())
+	assert.Equal(t, "/home/seed/.config/autobrr", got.Source.Image.Mount("/home/seed/.config/autobrr"))
+
+	// The owner's home and the directory of a download are still the
+	// machine's alone.
+	edit("recipe.toml", `XDG_CONFIG_HOME = "{{config_dir}}"`, `HOME = "{{home}}"`)(t, files)
+
+	_, err = Parse(toFS(files))
+	require.ErrorContains(t, err, "source.image env HOME: variable 'home' is a path on the machine, which the container does not have")
+
+	// Any other template is no path the image has.
+	files = newImageFS(t)
+	edit("recipe.toml", `config = "/config"`, `config = "{{home}}/.config"`)(t, files)
+
+	_, err = Parse(toFS(files))
+	require.ErrorContains(t, err, "source.image config '{{home}}/.config' must be the absolute path the image keeps its config at, such as /config, or {{config_dir}} for the path the directory has on the machine")
+
+	plain, err := Parse(toFS(newImageFS(t)))
+	require.NoError(t, err)
+	assert.False(t, plain.Source.Image.AtItsPath())
+	assert.Equal(t, "/config", plain.Source.Image.Mount("/home/seed/.config/autobrr"))
+}
+
+func TestRecipe_RanFrom(t *testing.T) {
+	both := &Recipe{Source: Source{Default: SourceImage, Prebuilt: &Prebuilt{}, Image: &Image{}}}
+	boxed := &Recipe{Source: Source{Default: SourceImage, Image: &Image{}}}
+	nginx := &Recipe{Source: Source{Default: SourcePackage, Package: &Package{Name: "nginx"}}}
+
+	assert.Equal(t, SourceImage, both.RanFrom(SourceImage))
+	assert.Equal(t, SourcePrebuilt, both.RanFrom(SourcePrebuilt))
+
+	// State from before brrito ran containers records no kind, and is of
+	// the download whatever the default has become since.
+	assert.Equal(t, SourcePrebuilt, both.RanFrom(""))
+	assert.Equal(t, SourceImage, boxed.RanFrom(""))
+	assert.Equal(t, SourcePackage, nginx.RanFrom(""))
+
+	for _, kind := range []string{SourcePrebuilt, SourceImage, SourcePackage} {
+		assert.Contains(t, Sources(), kind)
+	}
+}
+
+func TestCheckMount(t *testing.T) {
+	const wantErr = "must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end"
+
+	for _, dir := range []string{"/home/ze0s", "/mnt/media.2/tv_shows-4k", "/" + strings.Repeat("a", 254)} {
+		require.NoError(t, CheckMount(dir), dir)
+	}
+
+	for _, dir := range []string{
+		"", "/", "media", "/mnt/media/", "/mnt//media", "/mnt/../etc", "/mnt/./media", "/mnt/media:ro",
+		"/mnt/my media", "/mnt/100%", "/mnt/$HOME", "/" + strings.Repeat("a", 255),
+	} {
+		require.EqualError(t, CheckMount(dir), wantErr, dir)
+	}
+
+	require.EqualError(t, CheckMount("/etc"), "is a directory every image has files of its own in")
+	require.EqualError(t, CheckMount("/sys/fs"), "is in /sys, which the container runtime fills")
 }

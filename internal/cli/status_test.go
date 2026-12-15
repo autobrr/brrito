@@ -20,6 +20,7 @@ func TestStatus(t *testing.T) {
 
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
+Source:   prebuilt
 Version:  2.0.0
 Unit:     brrito-demo.service, active, enabled
 Health:   healthy at http://127.0.0.1:7474/healthz
@@ -31,6 +32,7 @@ Inputs:
 		"owner": "ze0s",
 		"name": "demo",
 		"recipe": "demo",
+		"source": "prebuilt",
 		"version": "2.0.0",
 		"inputs": {"port": "7474"},
 		"unit": "brrito-demo.service",
@@ -44,6 +46,7 @@ Inputs:
 
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
+Source:   prebuilt
 Version:  2.0.0
 Unit:     brrito-demo.service, inactive, enabled
 Health:   unhealthy, could not reach: http://127.0.0.1:7474/healthz: connection refused
@@ -55,6 +58,7 @@ Inputs:
 		"owner": "ze0s",
 		"name": "demo",
 		"recipe": "demo",
+		"source": "prebuilt",
 		"version": "2.0.0",
 		"inputs": {"port": "7474"},
 		"unit": "brrito-demo.service",
@@ -83,6 +87,7 @@ func TestPrinter_Status(t *testing.T) {
 		Instance: state.Instance{
 			Key:     state.Key{Owner: "ze0s", Name: "demo"},
 			Recipe:  "demo",
+			Source:  "image",
 			Version: "2.0.0",
 			// No rotation of this order is sorted, so the test fails when the
 			// inputs are printed in the order the map gives them.
@@ -95,6 +100,7 @@ func TestPrinter_Status(t *testing.T) {
 
 	assert.Equal(t, `Instance: ze0s/demo
 Recipe:   demo
+Source:   image
 Version:  2.0.0
 Unit:     brrito-demo.service, inactive, disabled
 Variants:
@@ -232,6 +238,7 @@ second  ze0s   demo    2.0.0    inactive
 			"owner": "ze0s",
 			"name": "demo",
 			"recipe": "demo",
+			"source": "prebuilt",
 			"version": "2.0.0",
 			"inputs": {"port": "7474"},
 			"unit": "brrito-demo.service",
@@ -242,6 +249,7 @@ second  ze0s   demo    2.0.0    inactive
 			"owner": "ze0s",
 			"name": "second",
 			"recipe": "demo",
+			"source": "prebuilt",
 			"version": "2.0.0",
 			"inputs": {"port": "7475"},
 			"unit": "brrito-second.service",

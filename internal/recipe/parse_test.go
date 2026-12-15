@@ -962,17 +962,17 @@ func TestLock_Newest(t *testing.T) {
 	require.NoError(t, err)
 
 	// 1.92.0 has both arches and 1.91.0 only amd64.
-	got, ok := r.Lock.Newest("amd64", nil)
+	got, ok := r.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.True(t, ok)
 	assert.Equal(t, "1.92.0", got.Version)
 
 	r.Lock.Versions[0].Prebuilt = r.Lock.Versions[0].Prebuilt[1:]
 
-	got, ok = r.Lock.Newest("amd64", nil)
+	got, ok = r.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.True(t, ok)
 	assert.Equal(t, "1.91.0", got.Version, "the newest version has no amd64 build")
 
-	_, ok = r.Lock.Newest("amd64", map[string]string{"libtorrent": "2.1"})
+	_, ok = r.Lock.Newest(SourcePrebuilt, "amd64", map[string]string{"libtorrent": "2.1"})
 	assert.False(t, ok, "no artifact has variants")
 }
 
@@ -1299,6 +1299,7 @@ func withHook() map[string]string {
 	files["recipe.toml"] += `
 [hooks.post_install]
 script = "hooks/set-login.sh"
+packages = ["curl", "jq"]
 
 [hooks.post_install.env]
 PORT     = "{{inputs.port}}"
@@ -1324,8 +1325,10 @@ func TestParse_Hooks(t *testing.T) {
 				"USERNAME": "{{owner}}",
 				"PASSWORD": "{{secrets.password}}",
 			},
+			Packages: []string{"curl", "jq"},
 		},
 	}, got.Hooks.Each())
+	assert.Equal(t, []string{"curl", "jq"}, got.Hooks.Packages())
 	assert.Equal(t, map[string]string{"hooks/set-login.sh": testHookScript}, got.Scripts)
 }
 
@@ -1392,6 +1395,26 @@ func TestParse_Hooks_Errors(t *testing.T) {
 				replace("recipe.toml", "[health]\nhttp = \"/api/healthz/liveness\"\nport = \"{{inputs.port}}\"\n", "")(t, files)
 			},
 			wantErr: "hook post_install needs a health check, to run once the app answers",
+		},
+		{
+			name:    "package_no_name_of_one",
+			edit:    replace("recipe.toml", `packages = ["curl", "jq"]`, `packages = ["curl", "--yes"]`),
+			wantErr: "hook post_install packages: invalid package name '--yes'",
+		},
+		{
+			name:    "package_twice",
+			edit:    replace("recipe.toml", `packages = ["curl", "jq"]`, `packages = ["curl", "curl"]`),
+			wantErr: "hook post_install packages: package 'curl' is listed twice",
+		},
+		{
+			name:    "package_of_the_program_too",
+			edit:    replace("recipe.toml", "[hooks.post_install]", "[apt]\npackages = [\"ca-certificates\", \"jq\"]\n\n[hooks.post_install]"),
+			wantErr: "hook post_install packages: package 'jq' is listed under apt too",
+		},
+		{
+			name:    "package_of_the_program_on_one_release_too",
+			edit:    replace("recipe.toml", "[hooks.post_install]", "[apt]\npackages = [\"ca-certificates\"]\n\n[apt.release]\ndebian-12 = [\"aa\"]\ndebian-13 = [\"jq\"]\n\"ubuntu-22.04\" = [\"aa\"]\n\"ubuntu-24.04\" = [\"aa\"]\n\"ubuntu-26.04\" = [\"aa\"]\n\n[hooks.post_install]"),
+			wantErr: "hook post_install packages: package 'jq' is listed under apt too",
 		},
 		{
 			name:    "invalid_env_name",

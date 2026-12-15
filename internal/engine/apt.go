@@ -66,6 +66,12 @@ func (e *Engine) packages(i *instance) ([]managed, error) {
 // instance that needs it hands it back. A recipe that lists it for its app
 // keeps it where it lists it.
 func (e *Engine) packageNames(i *instance) ([]string, error) {
+	// An image brings what its app needs beside it, and Podman fetches it.
+	// A hook still runs on the machine, with the tools it calls.
+	if i.contained() {
+		return i.recipe.Hooks.Packages(), nil
+	}
+
 	names, err := e.besidePackages(i.recipe)
 	if err != nil {
 		return nil, err
@@ -75,6 +81,12 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 
 	if i.fetches() && !slices.Contains(names, store.CAPackage) {
 		names = slices.Insert(names, 0, store.CAPackage)
+	}
+
+	for _, name := range i.recipe.Hooks.Packages() {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 
 	if i.recipe.Source.Package != nil {
@@ -89,7 +101,7 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 // the instance is and not by what this apply has left to fetch, so the
 // package stays the instance's from one apply to the next.
 func (i *instance) fetches() bool {
-	if !i.recipe.Packaged() && !filepath.IsAbs(i.artifact.URL) {
+	if !i.contained() && !i.recipe.Packaged() && !filepath.IsAbs(i.artifact.URL) {
 		return true
 	}
 

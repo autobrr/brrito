@@ -31,6 +31,10 @@ const (
 	// for an app that wants its base URL so. It is empty when no proxy
 	// serves the instance, where {{base_url}}/ is a lone slash.
 	VarRoutePath = "route_path"
+	// VarDataRoot is the directory an instance in a container sees its
+	// owner's data in, at the path it has on the machine. Only what the
+	// container starts with has it: its arguments and its environment.
+	VarDataRoot = "data_root"
 )
 
 // Prefixes of the variables a recipe declares itself.
