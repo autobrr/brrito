@@ -94,6 +94,9 @@ type Request struct {
 type instance struct {
 	key    state.Key
 	recipe *recipe.Recipe
+	// source is the kind of source the instance runs from, which the
+	// recipe's default can differ from.
+	source string
 	// owner is the user the app runs as, and the zero user for an app that
 	// is installed once for the machine.
 	owner    host.User
@@ -154,11 +157,7 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		return nil, errors.MarkInvalid(errors.Wrap(err, "could not use instance name"))
 	}
 
-	if err := e.nameFree(key); err != nil {
-		return nil, err
-	}
-
-	recorded, err := e.recorded(key, r)
+	recorded, source, err := e.recordedOwned(r, key)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +174,7 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	i := &instance{
 		key:      key,
 		recipe:   r,
+		source:   source,
 		owner:    owner,
 		recorded: recorded,
 	}
@@ -229,6 +229,38 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	return i, nil
 }
 
+// recordedOwned returns what is recorded of an owner's instance, nil for a
+// new one, and the kind of source it runs from.
+func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key) (*state.Instance, string, error) {
+	if err := e.nameFree(key); err != nil {
+		return nil, "", err
+	}
+
+	recorded, err := e.recorded(key, r)
+	if err != nil {
+		return nil, "", err
+	}
+
+	source, err := sourceOf(r, recorded)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return recorded, source, nil
+}
+
+// sourceOf returns the kind of source an owner's instance runs from, and
+// refuses the one the engine has no way to run: an image. An instance that
+// is there runs a download, and goes on doing so while its recipe lists one,
+// whatever the recipe's default has become. A new one takes the default.
+func sourceOf(r *recipe.Recipe, recorded *state.Instance) (string, error) {
+	if r.Source.Prebuilt != nil && (recorded != nil || r.Source.Default == recipe.SourcePrebuilt) {
+		return recipe.SourcePrebuilt, nil
+	}
+
+	return "", errors.Invalid("recipe %s installs from an image, and this brrito runs no containers", r.Name)
+}
+
 // resolveMachine resolves a request for an app that is installed once for the
 // whole machine: one that comes as a package, or one that runs as a user of
 // its own. It has one instance, named after its recipe, and no owner. apt
@@ -250,9 +282,11 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 		return nil, err
 	}
 
+	// An app of the machine has one kind of source, which is its default.
 	i := &instance{
 		key:      key,
 		recipe:   r,
+		source:   r.Source.Default,
 		recorded: recorded,
 		values:   map[string]string{recipe.VarInstance: key.Name},
 	}

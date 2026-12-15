@@ -126,7 +126,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		Instance: state.Instance{
 			Key:      i.key,
 			Recipe:   i.recipe.Name,
-			Source:   i.recipe.Source.Default,
+			Source:   i.source,
 			Version:  i.version,
 			Inputs:   i.inputs,
 			Variants: i.variants,

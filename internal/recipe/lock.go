@@ -41,6 +41,10 @@ type LockVersion struct {
 	// values. A version may lack some: upstream does not build every
 	// variant of every version.
 	Prebuilt []Artifact `toml:"prebuilt"`
+	// Images holds one image per set of variant values, for the
+	// architectures it is built for. A version may have a download and no
+	// image, or an image and no download.
+	Images []LockImage `toml:"image"`
 }
 
 // Artifact is one download, pinned by its hash.
@@ -51,6 +55,29 @@ type Artifact struct {
 	Variants map[string]string `toml:"variants"`
 	URL      string            `toml:"url"`
 	SHA256   string            `toml:"sha256"`
+}
+
+// LockImage is one image, pinned by its digest.
+type LockImage struct {
+	// Arch lists the architectures the image is built for.
+	Arch []string `toml:"arch"`
+	// Variants holds a value for every variant the recipe declares, and is
+	// empty for a recipe without any.
+	Variants map[string]string `toml:"variants"`
+	// Image is the reference with its tag, such as
+	// ghcr.io/autobrr/autobrr:v1.92.0. The tag is for people to read.
+	Image string `toml:"image"`
+	// Digest names the content, as sha256 and 64 hex characters. It is the
+	// digest of the index when the image has one, from which the container
+	// runtime picks the machine's platform. An install goes by it alone and
+	// asks no registry what the tag points at.
+	Digest string `toml:"digest"`
+}
+
+// Pinned returns the image as a container runtime pulls it: the reference
+// with its tag, then the digest.
+func (i LockImage) Pinned() string {
+	return i.Image + "@" + i.Digest
 }
 
 // Find returns the entry for an exact version.
@@ -181,6 +208,17 @@ func (v LockVersion) Artifact(arch string, variants map[string]string) (Artifact
 	return Artifact{}, false
 }
 
+// Image returns the version's image for arch and the variant values.
+func (v LockVersion) Image(arch string, variants map[string]string) (LockImage, bool) {
+	for _, i := range v.Images {
+		if slices.Contains(i.Arch, arch) && maps.Equal(i.Variants, variants) {
+			return i, true
+		}
+	}
+
+	return LockImage{}, false
+}
+
 func (l *Lock) validate(r *Recipe) error {
 	if len(l.Versions) == 0 {
 		return errors.New("no versions")
@@ -207,16 +245,93 @@ func (l *Lock) validate(r *Recipe) error {
 
 		seen[v.Version] = struct{}{}
 
-		if r.Source.Prebuilt != nil && len(v.Prebuilt) == 0 {
-			return errors.New("version %s has no prebuilt artifact", v.Version)
+		if err := v.validateKinds(r); err != nil {
+			return err
 		}
 
 		if err := v.validateArtifacts(r); err != nil {
 			return errors.Wrap(err, "version %s", v.Version)
 		}
+
+		if err := v.validateImages(r); err != nil {
+			return errors.Wrap(err, "version %s", v.Version)
+		}
+	}
+
+	if err := l.validateDefault(r); err != nil {
+		return err
 	}
 
 	return l.validateOrder()
+}
+
+// validateDefault holds the lock to one version at least of the kind an
+// install takes when the user names none. Without one, the recipe would
+// parse and no plain install of it could work.
+func (l *Lock) validateDefault(r *Recipe) error {
+	switch r.Source.Default {
+	case SourcePrebuilt:
+		if !slices.ContainsFunc(l.Versions, func(v LockVersion) bool { return len(v.Prebuilt) > 0 }) {
+			return errors.New("no version has a prebuilt artifact, and %s is the recipe's default source", SourcePrebuilt)
+		}
+	case SourceImage:
+		if !slices.ContainsFunc(l.Versions, func(v LockVersion) bool { return len(v.Images) > 0 }) {
+			return errors.New("no version has an image, and %s is the recipe's default source", SourceImage)
+		}
+	}
+
+	return nil
+}
+
+// validateKinds holds a version to the kinds of source its recipe declares:
+// it has an artifact of one of them at least, and none of another. An
+// artifact of a kind the recipe does not declare would never be installed.
+func (v LockVersion) validateKinds(r *Recipe) error {
+	if r.Source.Prebuilt == nil && len(v.Prebuilt) > 0 {
+		return errors.New("version %s has a prebuilt artifact, and the recipe declares no [source.prebuilt]", v.Version)
+	}
+
+	if r.Source.Image == nil && len(v.Images) > 0 {
+		return errors.New("version %s has an image, and the recipe declares no [source.image]", v.Version)
+	}
+
+	if len(v.Prebuilt) > 0 || len(v.Images) > 0 {
+		return nil
+	}
+
+	if r.Source.Image == nil {
+		return errors.New("version %s has no prebuilt artifact", v.Version)
+	}
+
+	if r.Source.Prebuilt == nil {
+		return errors.New("version %s has no image", v.Version)
+	}
+
+	return errors.New("version %s has no prebuilt artifact and no image", v.Version)
+}
+
+// validateImages checks the images of a version, and that it has one at
+// most for each architecture and set of variant values.
+func (v LockVersion) validateImages(r *Recipe) error {
+	seen := make(map[string]struct{}, len(v.Images))
+
+	for _, i := range v.Images {
+		if err := i.validate(r, v.Version); err != nil {
+			return err
+		}
+
+		// The engine takes the first match, as it does of the downloads.
+		for _, arch := range i.Arch {
+			label := strings.TrimSpace(arch + " " + FormatVariants(i.Variants))
+			if _, ok := seen[label]; ok {
+				return errors.New("the %s image is listed twice", label)
+			}
+
+			seen[label] = struct{}{}
+		}
+	}
+
+	return nil
 }
 
 func (v LockVersion) validateArtifacts(r *Recipe) error {
@@ -289,7 +404,7 @@ func (a Artifact) validate(r *Recipe) error {
 
 	label := a.label()
 
-	if err := a.validateVariants(r.Variants); err != nil {
+	if err := validateVariants(a.Variants, r.Variants); err != nil {
 		return errors.Wrap(err, "%s artifact", label)
 	}
 
@@ -321,25 +436,77 @@ func (a Artifact) validate(r *Recipe) error {
 	return nil
 }
 
-// validateVariants holds an artifact to one listed value for each variant
-// the recipe declares. The engine looks an artifact up by all of them, so one
-// that names fewer or more would never be found.
-func (a Artifact) validateVariants(variants map[string]Variant) error {
-	for _, name := range slices.Sorted(maps.Keys(a.Variants)) {
+// validateVariants holds the variant values of an artifact or an image to
+// one listed value for each variant the recipe declares. The engine looks
+// either up by all of them, so one that names fewer or more would never be
+// found.
+func validateVariants(have map[string]string, variants map[string]Variant) error {
+	for _, name := range slices.Sorted(maps.Keys(have)) {
 		variant, ok := variants[name]
 		if !ok {
 			return errors.New("names variant '%s', which the recipe does not declare", name)
 		}
 
-		if value := a.Variants[name]; !slices.Contains(variant.Values, value) {
+		if value := have[name]; !slices.Contains(variant.Values, value) {
 			return errors.New("has %s '%s', which is not one of the variant's values: %s", name, value, strings.Join(variant.Values, ", "))
 		}
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(variants)) {
-		if _, ok := a.Variants[name]; !ok {
+		if _, ok := have[name]; !ok {
 			return errors.New("has no value for variant '%s'", name)
 		}
+	}
+
+	return nil
+}
+
+var (
+	// A tag as the OCI distribution spec has it.
+	rxpImageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	rxpDigest   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+func (i LockImage) validate(r *Recipe, version string) error {
+	if len(i.Arch) == 0 {
+		return errors.New("image '%s' lists no architecture: must be amd64, arm64 or both", i.Image)
+	}
+
+	for n, arch := range i.Arch {
+		if !slices.Contains(architectures, arch) {
+			return errors.New("image '%s' has unknown architecture '%s': must be amd64 or arm64", i.Image, arch)
+		}
+
+		if slices.Contains(i.Arch[:n], arch) {
+			return errors.New("image '%s' lists architecture %s twice", i.Image, arch)
+		}
+	}
+
+	label := strings.TrimSpace(strings.Join(i.Arch, ",") + " " + FormatVariants(i.Variants))
+
+	if err := validateVariants(i.Variants, r.Variants); err != nil {
+		return errors.Wrap(err, "%s image", label)
+	}
+
+	// validateKinds refused an image of a recipe that declares none.
+	repository := r.Source.Image.Image
+
+	// The last colon parts the tag from the repository, whose registry may
+	// name a port.
+	name, tag, tagged := strings.CutLast(i.Image, ":")
+	if !tagged || name != repository || !rxpImageTag.MatchString(tag) {
+		return errors.New("%s image '%s' must be %s and a tag, such as %s:1.0.0, with no digest", label, i.Image, repository, repository)
+	}
+
+	// Podman goes by the digest and never looks at the tag, so a tag copied
+	// from another version would pass every install and name the wrong one
+	// to whoever reads the plan.
+	if !strings.Contains(tag, version) {
+		return errors.New("%s image '%s' has a tag that does not name the version", label, i.Image)
+	}
+
+	if !rxpDigest.MatchString(i.Digest) {
+		return errors.New("%s image digest must be sha256: and 64 lowercase hex characters", label)
 	}
 
 	return nil
