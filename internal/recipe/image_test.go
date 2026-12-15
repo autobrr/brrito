@@ -1081,3 +1081,33 @@ func TestRecipe_RequiresFor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{CapabilityContainerRuntime}, named.RequiresFor(SourceImage))
 }
+
+// The data root is the one path of the machine's a container has, at the
+// same place. What the container starts with can name it, and nothing else:
+// a file or a hook is the same for an instance that has no container.
+func TestParse_Image_DataRoot(t *testing.T) {
+	files := newImageFS(t)
+	edit("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, "AUTOBRR__HOST = \"{{inputs.host}}\"\nHOME = \"{{data_root}}\"")(t, files)
+	edit("recipe.toml", `owner  = "user"`, "owner  = \"user\"\nexec   = [\"--downloads={{data_root}}/Downloads\"]")(t, files)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.Equal(t, "{{data_root}}", got.Source.Image.Env["HOME"])
+	assert.NotContains(t, got.Variables(), VarDataRoot)
+
+	for name, change := range map[string]func(t *testing.T, files map[string]string){
+		"service": edit("recipe.toml", `exec = "{{bin}}/autobrr --config={{config_dir}}"`, `exec = "{{bin}}/autobrr --config={{data_root}}"`),
+		"path":    edit("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path     = "{{config_dir}}/{{data_root}}/config.toml"`),
+		"template": func(_ *testing.T, files map[string]string) {
+			files["templates/config.toml"] = "path = \"{{data_root}}\"\n"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := newImageFS(t)
+			change(t, files)
+
+			_, err := Parse(toFS(files))
+			assert.ErrorContains(t, err, "unknown variable 'data_root'")
+		})
+	}
+}

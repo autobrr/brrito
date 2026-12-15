@@ -191,18 +191,27 @@ func (i *instance) quadletText() (string, error) {
 	return text, nil
 }
 
+// containerValues are the values of what the container starts with: the
+// instance's, and the data root, which only a container has.
+func (i *instance) containerValues() map[string]string {
+	values := maps.Clone(i.values)
+	values[recipe.VarDataRoot] = i.dataRoot
+
+	return values
+}
+
 // containerEnvironment renders the container's environment as one
 // Environment= line per variable, in name order.
 //
 // A variable made of the route is left out while there is no route, as in a
 // native unit, so the app keeps the base URL its own config gives it.
 func (i *instance) containerEnvironment() (string, error) {
-	env := i.recipe.Source.Image.Env
+	env, values := i.recipe.Source.Image.Env, i.containerValues()
 
 	var lines strings.Builder
 
 	for _, name := range slices.Sorted(maps.Keys(env)) {
-		value, err := recipe.Render(env[name], i.values)
+		value, err := recipe.Render(env[name], values)
 		if err != nil {
 			return "", errors.Wrap(err, "could not render source.image env %s of recipe: %s", name, i.recipe.Name)
 		}
@@ -231,9 +240,10 @@ func (i *instance) containerExec() (string, error) {
 	}
 
 	words := make([]string, 0, len(args))
+	values := i.containerValues()
 
 	for n, arg := range args {
-		value, err := recipe.Render(arg, i.values)
+		value, err := recipe.Render(arg, values)
 		if err != nil {
 			return "", errors.Wrap(err, "could not render source.image exec argument %d of recipe: %s", n+1, i.recipe.Name)
 		}

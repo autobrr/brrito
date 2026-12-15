@@ -1246,7 +1246,8 @@ func (r *Recipe) validateImageText(text string) error {
 		return errors.New("has a control character, such as a line break or a tab")
 	}
 
-	if err := r.validateText(text); err != nil {
+	// The data root is mounted at its own path, so the container has it.
+	if err := r.validateText(text, VarDataRoot); err != nil {
 		return err
 	}
 
@@ -2050,8 +2051,8 @@ func routeVariable(names []string) (string, bool) {
 // validateText checks that text only uses variables this recipe has, and no
 // secret. Text that is no template ends up where others can read it: the
 // unit file, the command line in ps, or a path.
-func (r *Recipe) validateText(text string) error {
-	names, err := r.validateTemplate(text)
+func (r *Recipe) validateText(text string, more ...string) error {
+	names, err := r.validateTemplate(text, more...)
 	if err != nil {
 		return err
 	}
@@ -2075,15 +2076,16 @@ func (r *Recipe) validateShared(names []string) error {
 	return nil
 }
 
-// validateTemplate checks that text only uses variables this recipe has, and
-// returns their names.
-func (r *Recipe) validateTemplate(text string) ([]string, error) {
+// validateTemplate checks that text only uses variables this recipe has, or
+// one of more, which the place the text is in has beside them. It returns
+// their names.
+func (r *Recipe) validateTemplate(text string, more ...string) ([]string, error) {
 	names, err := Variables(text)
 	if err != nil {
 		return nil, err
 	}
 
-	known := r.Variables()
+	known := append(r.Variables(), more...)
 
 	for _, name := range names {
 		if !slices.Contains(known, name) {

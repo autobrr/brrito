@@ -48,6 +48,7 @@ exec   = ["--config=/config", "--port={{inputs.port}}", "--motd=a b"]
 
 [source.image.env]
 DEMO_HOST   = "{{inputs.host}}"
+DEMO_HOME   = "{{data_root}}"
 DEMO_BANNER = 'say "hi" to C:\demo, 100% of the $time'
 `
 
@@ -117,6 +118,7 @@ Group=1000
 Volume=/home/ze0s/.config/demo:/config
 Volume=/home/ze0s:/home/ze0s
 Environment="DEMO_BANNER=say \"hi\" to C:\\demo, 100%% of the $$time"
+Environment="DEMO_HOME=/home/ze0s"
 Environment="DEMO_HOST=127.0.0.1"
 Exec="--config=/config" "--port=7474" "--motd=a b"
 PodmanArgs=--stop-timeout=90
@@ -504,7 +506,10 @@ func TestInstall_Image_DataRoot(t *testing.T) {
 	_, err := e.Install(t.Context(), set(media))
 	require.NoError(t, err)
 
-	want := strings.Replace(boxUnit("3.0.0", boxDigest3), "Volume=/home/ze0s:/home/ze0s\n", "Volume=/mnt/media:/mnt/media\n", 1)
+	want := strings.NewReplacer(
+		"Volume=/home/ze0s:/home/ze0s\n", "Volume=/mnt/media:/mnt/media\n",
+		"DEMO_HOME=/home/ze0s", "DEMO_HOME=/mnt/media",
+	).Replace(boxUnit("3.0.0", boxDigest3))
 	assert.Equal(t, want, readFile(t, f, boxUnitPath))
 
 	instance, err := repo.FindByKey(demoKey)
