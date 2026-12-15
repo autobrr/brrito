@@ -43,14 +43,21 @@ type LaunchOptions struct {
 	Name  string
 	// VM launches a virtual machine in place of a system container.
 	VM bool
+	// Nesting lets a system container run containers of its own, which it
+	// may not by default. A virtual machine has its own kernel and needs no
+	// leave.
+	Nesting bool
 }
 
 // Launch creates and starts an instance. It returns once the instance has
 // started, which is before it has booted: call WaitReady before using it.
 func (c *Client) Launch(ctx context.Context, opts LaunchOptions) (*Instance, error) {
 	args := []string{"launch", opts.Image, opts.Name}
-	if opts.VM {
+	switch {
+	case opts.VM:
 		args = append(args, "--vm")
+	case opts.Nesting:
+		args = append(args, "--config", "security.nesting=true")
 	}
 
 	if err := c.incus(ctx, args...); err != nil {

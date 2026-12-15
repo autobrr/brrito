@@ -5,7 +5,7 @@ A seedbox app installer for Debian and Ubuntu. brrito installs, upgrades, repair
 brrito is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, written in Go.
 
 > [!WARNING]
-> brrito is in early development. It installs eight apps, autobrr, qBittorrent, Sonarr, Radarr, Prowlarr, qui, nginx and Caddy, and its commands and file layout will still change.
+> brrito is in early development. It installs eight apps, autobrr, qBittorrent, Sonarr, Radarr, Prowlarr, qui, nginx and Caddy, and Podman as the container runtime. Its commands and file layout will still change.
 
 ## Goals
 
@@ -184,6 +184,20 @@ With a domain, Caddy asks the authority for the certificate once it runs, so the
 Caddy keeps its certificates, their keys and its account with the authority in `/var/lib/caddy`. A remove keeps that directory and the `caddy` user, so the next install serves with the certificate that is there. `--purge` removes the directory, and the user if brrito made it.
 
 brrito writes `/etc/caddy/Caddyfile` and the files under `/etc/caddy/brrito/`, and writes the Caddyfile whole, so a change you make to it is lost at the next apply. Every change is checked with `caddy validate` before Caddy reloads, and a change Caddy refuses is taken back. Caddy's admin API listens on no port. It is a socket, `/run/brrito-caddy/admin.sock`, that only root and the `caddy` user can open.
+
+Podman is the container runtime, and comes from the distro's repos as nginx does: once for the machine, with no owner, `--name` or `--version`, and apt upgrades it. brrito runs no app in a container yet, and this is the first part of that.
+
+```sh
+sudo brrito install podman
+```
+
+brrito installs Podman with netavark, its network backend, and the firewall tool netavark needs on the release, so a container on Podman's own network starts. Podman has no service for brrito to keep up, so `brrito status podman` names no unit and `brrito list` shows no state. `brrito doctor` checks that its packages are there.
+
+Debian 12 and Ubuntu 22.04 ship a Podman from before Quadlet, which is how a container runs under systemd, and brrito refuses to install Podman there. Apps install there as on every release.
+
+A Podman that apt installed before brrito is used as it is. brrito leaves its containers, images and config alone, and only ever writes units named `brrito-*`. brrito does not look for a Podman that came another way, such as a binary in `/usr/local/bin`, and installs the distro's package beside it.
+
+A remove of Podman removes no package and stops no container. It leaves Podman to `apt autoremove` unless it was installed before brrito. Containers of your own run on until then and are gone at their next start once apt has taken Podman, so run `sudo apt-mark manual podman` first if you keep any.
 
 An install that fails puts back everything it changed, short of removing a package it installed, which it marks as installed automatically. One exception: when the hook that runs once an app answers fails on an app that was installed before, the rest of the change stays, since the app may have moved its data on to the new version, and the next install or repair runs the hook again. Every command but `brrito init` runs without a terminal, and `--output=json` prints JSON in place of text.
 
