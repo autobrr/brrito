@@ -241,12 +241,43 @@ func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key) (*state.Instance
 		return nil, "", err
 	}
 
+	if err := e.checkRelease(r, recorded); err != nil {
+		return nil, "", err
+	}
+
 	source, err := sourceOf(r, recorded)
 	if err != nil {
 		return nil, "", err
 	}
 
 	return recorded, source, nil
+}
+
+// checkRelease refuses a new instance of a recipe on a release the recipe
+// says it does not install on, before the engine changes anything.
+//
+// An instance that is there is left to its owner, upgrades included: it was
+// installed when the recipe took the release, and refusing it would only
+// keep brrito from reporting on it, repairing it and taking its route away.
+// Once removed it does not install again.
+//
+// The table names releases, so a machine whose release brrito cannot read is
+// refused no more than one whose release the table does not name.
+func (e *Engine) checkRelease(r *recipe.Recipe, recorded *state.Instance) error {
+	if recorded != nil || len(r.Unsupported) == 0 {
+		return nil
+	}
+
+	release, err := e.release()
+	if err != nil {
+		return nil //nolint:nilerr // A release that cannot be read is one the recipe does not name.
+	}
+
+	if reason, ok := r.Unsupported[release]; ok {
+		return errors.Invalid("recipe %s does not install on %s: %s", r.Name, release, reason)
+	}
+
+	return nil
 }
 
 // sourceOf returns the kind of source an owner's instance runs from, and
@@ -333,6 +364,10 @@ func (e *Engine) checkMachine(r *recipe.Recipe, key state.Key, req Request) (*st
 
 	recorded, err := e.recorded(key, r)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := e.checkRelease(r, recorded); err != nil {
 		return nil, err
 	}
 

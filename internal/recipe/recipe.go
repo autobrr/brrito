@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/autobrr/brrito/internal/secret"
 	"github.com/autobrr/brrito/pkg/errors"
@@ -123,9 +124,14 @@ type Recipe struct {
 	// Provides names what the app is to other apps, such as "proxy", and
 	// Requires what it cannot run without. They are names of capabilities and
 	// never of recipes, so that another app can stand in.
-	Provides []string         `toml:"provides"`
-	Requires []string         `toml:"requires"`
-	Inputs   map[string]Input `toml:"inputs"`
+	Provides []string `toml:"provides"`
+	Requires []string `toml:"requires"`
+	// Unsupported names the releases the app does not install on, each with
+	// the reason, which ends the refusal a user reads. It is for an app the
+	// release cannot run, such as one whose package there is too old. A key
+	// with a dot goes in quotes, as in apt.release.
+	Unsupported map[string]string `toml:"unsupported"`
+	Inputs      map[string]Input  `toml:"inputs"`
 	// Variants are build options the user chooses, such as the libtorrent
 	// line of a torrent client. Each value picks another artifact.
 	Variants map[string]Variant `toml:"variants"`
@@ -716,6 +722,7 @@ func (r *Recipe) validate() error {
 	checks := []func() error{
 		r.validateHomepage,
 		r.validateCapabilities,
+		r.validateUnsupported,
 		r.validateInputs,
 		r.validateVariants,
 		r.validateSecrets,
@@ -736,6 +743,48 @@ func (r *Recipe) validate() error {
 		if err := check(); err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+// validateUnsupported checks the releases the recipe says it does not
+// install on. The reason is the end of a message, after a colon.
+func (r *Recipe) validateUnsupported() error {
+	for _, release := range slices.Sorted(maps.Keys(r.Unsupported)) {
+		if !slices.Contains(Releases, release) {
+			return errors.New("unsupported names '%s', which is not a release brrito supports: %s", release, strings.Join(Releases, ", "))
+		}
+
+		if err := checkReason(r.Unsupported[release]); err != nil {
+			return errors.Wrap(err, "unsupported %s", release)
+		}
+	}
+
+	if len(r.Unsupported) == len(Releases) {
+		return errors.New("unsupported names every release brrito supports, which leaves the recipe nowhere to install")
+	}
+
+	return nil
+}
+
+// maxReason keeps a reason to what fits the one line of an error.
+const maxReason = 200
+
+// checkReason holds a reason to text a terminal shows as it is written: the
+// refusal prints it to whoever asked for the install.
+func checkReason(reason string) error {
+	switch {
+	case reason == "":
+		return errors.New("the reason is empty")
+	case strings.TrimSpace(reason) != reason:
+		return errors.New("the reason has a space around it")
+	case utf8.RuneCountInString(reason) > maxReason:
+		return errors.New("the reason is longer than %d characters", maxReason)
+	// A line separator, a mark that turns the text around and a space with
+	// no width are no control characters, and none of them prints.
+	case strings.ContainsFunc(reason, func(r rune) bool { return !unicode.IsGraphic(r) }):
+		return errors.New("the reason has a character that does not print, such as a line break or a tab")
 	}
 
 	return nil
