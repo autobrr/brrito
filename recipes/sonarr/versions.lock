@@ -13,6 +13,11 @@ arch   = "arm64"
 url    = "https://github.com/Sonarr/Sonarr/releases/download/v5.0.0.3119/Sonarr.develop.5.0.0.3119.linux-arm64.tar.gz"
 sha256 = "cdf5cdf8afdf9105bd5d11fba846164cc27b26743a0dc2b16f2ae41e404eba10"
 
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/hotio/sonarr:nightly-5.0.0.3119"
+digest = "sha256:791e14bcd492ce0db21f05800a72b1a42db211946ca502e3d155b655914a9d35"
+
 [[version]]
 version = "4.0.20.3014"
 
@@ -25,3 +30,8 @@ sha256 = "1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5"
 arch   = "arm64"
 url    = "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-arm64.tar.gz"
 sha256 = "bd93f7f06b8cb940da0814106d1293df12bf9199af0514e95b893f0c603fc7b9"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/hotio/sonarr:release-4.0.20.3014"
+digest = "sha256:5109c2f0b9d085980443c38c636b649e461d5a732cbf954097591d4bf2f8206d"

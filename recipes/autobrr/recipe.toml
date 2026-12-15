@@ -19,6 +19,19 @@ default = "prebuilt"
 [source.prebuilt]
 bins = ["autobrr", "autobrrctl"]
 
+# autobrr's own image, which runs as any user and keeps its config in
+# /config. The variables are the service's: host, port and base URL reach an
+# instance in a container the same way.
+[source.image]
+image  = "ghcr.io/autobrr/autobrr"
+config = "/config"
+owner  = "user"
+
+[source.image.env]
+AUTOBRR__HOST     = "{{inputs.host}}"
+AUTOBRR__PORT     = "{{inputs.port}}"
+AUTOBRR__BASE_URL = "{{route_path}}"
+
 # The database in here holds API keys and tracker credentials.
 [[dir]]
 path = "{{config_dir}}"

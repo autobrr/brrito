@@ -13,6 +13,11 @@ arch   = "arm64"
 url    = "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.linux-core-arm64.tar.gz"
 sha256 = "1e74262cf955ee60b8091d100a109d66402e5786ede5f3b68fa77347d562174a"
 
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/hotio/prowlarr:release-3.1.0.5799"
+digest = "sha256:c178774008e480b4f6b0386062abee0ac1527d5602caf9b97dad2ec0891684ef"
+
 [[version]]
 version = "3.0.2.5780"
 
@@ -25,3 +30,8 @@ sha256 = "201cec2be9e1c5c4910abe2eccd153381cf06c4500ba6c003126a6f5810c2426"
 arch   = "arm64"
 url    = "https://github.com/Prowlarr/Prowlarr/releases/download/v3.0.2.5780/Prowlarr.master.3.0.2.5780.linux-core-arm64.tar.gz"
 sha256 = "b428fe4e887c199e815cd23735938c0913685cc220496075be42fa2db8bce999"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/hotio/prowlarr:release-3.0.2.5780"
+digest = "sha256:275c075cf2eb31d97fb1dec650872be0fd0deedd3fd32dd1dc2ee526f53d9225"

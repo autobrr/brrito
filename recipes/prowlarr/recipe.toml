@@ -26,10 +26,9 @@ description = "Password of Prowlarr's web UI, whose user is the owner"
 
 # Prowlarr comes with its .NET runtime and SQLite. The runtime loads ICU and
 # OpenSSL from the system, and does not start without them. Prowlarr reaches
-# indexers over TLS. ICU and OpenSSL carry their version in their name. The
-# hook calls Prowlarr's API with curl, and edits its answer with jq.
+# indexers over TLS. ICU and OpenSSL carry their version in their name.
 [apt]
-packages = ["ca-certificates", "curl", "jq"]
+packages = ["ca-certificates"]
 
 [apt.release]
 debian-12      = ["libicu72", "libssl3"]
@@ -43,6 +42,31 @@ default = "prebuilt"
 
 [source.prebuilt]
 bins = ["Prowlarr/Prowlarr"]
+
+# hotio's image. It starts as root, and its init switches to the user PUID
+# and PGID name, which brrito sets to the owner's. It runs Prowlarr with its
+# data in /config. The server's variables are the service's. The image says
+# its updates are the image's, so Prowlarr installs none, and brrito makes them.
+# An older version still says in its health check that a newer one is out.
+# The image's umask of 002 would leave Prowlarr's files open to the owner's
+# group, where the service's leaves them to the owner.
+#
+# The image starts Prowlarr without -exitimmediately. On an error Prowlarr cannot
+# get past, the install waits out the health timeout before it gives up.
+[source.image]
+image  = "ghcr.io/hotio/prowlarr"
+config = "/config"
+owner  = "puid"
+
+# The image sets TZ to UTC, which Prowlarr would follow in place of the time
+# zone the container takes from the machine. A path names the zone file the
+# container has.
+[source.image.env]
+PROWLARR__SERVER__BINDADDRESS = "{{inputs.host}}"
+PROWLARR__SERVER__PORT        = "{{inputs.port}}"
+PROWLARR__SERVER__URLBASE     = "{{base_url}}"
+UMASK                         = "022"
+TZ                            = "/etc/localtime"
 
 # The database in here holds the keys and passwords of indexers and of the
 # apps Prowlarr hands them to.
@@ -116,8 +140,11 @@ skip_auth = ["/api"]
 
 # The seeded config.xml turns the login on with no user, so no one can sign in
 # until this sets the owner's.
+# The hook calls Prowlarr's API with curl, and edits its answer with jq. It
+# runs on the machine, whether Prowlarr does or runs in a container.
 [hooks.post_install]
-script = "hooks/set-login.sh"
+script   = "hooks/set-login.sh"
+packages = ["curl", "jq"]
 
 [hooks.post_install.env]
 PORT     = "{{inputs.port}}"

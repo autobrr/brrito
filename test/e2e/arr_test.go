@@ -137,14 +137,16 @@ func shipped(t *testing.T, name string) *recipe.Recipe {
 }
 
 // aptPackages returns the apt packages the shipped recipe name needs on the
-// instance's release.
+// instance's release: the program's, then the ones its hooks call.
 func aptPackages(t *testing.T, instance *incus.Instance, name string) []string {
 	t.Helper()
 
-	names, err := shipped(t, name).Apt.For(sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`))
+	r := shipped(t, name)
+
+	names, err := r.Apt.For(sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`))
 	require.NoError(t, err)
 
-	return names
+	return slices.Concat(names, r.Hooks.Packages())
 }
 
 // aptMarks says of each package whether apt holds it as installed by hand,

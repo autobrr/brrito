@@ -981,3 +981,101 @@ func TestCatalog_Podman(t *testing.T) {
 		assert.True(t, slices.Contains(names, "nftables") || slices.Contains(names, "iptables"), "%s: %v", release, names)
 	}
 }
+
+// The apps that also come as an image, and how each image is run. An image
+// that switches user itself takes PUID and PGID, and any other starts as the
+// owner.
+func TestCatalog_Images(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	arr := func(name string) map[string]string {
+		return map[string]string{
+			name + "__SERVER__BINDADDRESS": "{{inputs.host}}",
+			name + "__SERVER__PORT":        "{{inputs.port}}",
+			name + "__SERVER__URLBASE":     "{{base_url}}",
+			"UMASK":                        "022",
+			"TZ":                           "/etc/localtime",
+		}
+	}
+
+	want := map[string]*recipe.Image{
+		"autobrr": {
+			Image:  "ghcr.io/autobrr/autobrr",
+			Config: "/config",
+			Owner:  recipe.ImageOwnerUser,
+			Env: map[string]string{
+				"AUTOBRR__HOST":     "{{inputs.host}}",
+				"AUTOBRR__PORT":     "{{inputs.port}}",
+				"AUTOBRR__BASE_URL": "{{route_path}}",
+			},
+		},
+		"qui": {
+			Image:  "ghcr.io/autobrr/qui",
+			Config: "/config",
+			Owner:  recipe.ImageOwnerUser,
+			Exec:   []string{"serve", "--config-dir=/config"},
+			Env: map[string]string{
+				"QUI__HOST":                "{{inputs.host}}",
+				"QUI__PORT":                "{{inputs.port}}",
+				"QUI__BASE_URL":            "{{route_path}}",
+				"QUI__CHECK_FOR_UPDATES":   "false",
+				"QUI__DISABLE_SELF_UPDATE": "true",
+			},
+		},
+		// qBittorrent keeps the paths of its torrents, so its container has
+		// the config directory where the machine has it.
+		"qbittorrent": {
+			Image:  "ghcr.io/swizzin/qbittorrent",
+			Config: "{{config_dir}}",
+			Owner:  recipe.ImageOwnerUser,
+			Exec:   []string{"--profile={{config_dir}}", "--webui-port={{inputs.webui_port}}", "--torrenting-port={{inputs.peer_port}}"},
+			Env: map[string]string{
+				"HOME":            "{{config_dir}}",
+				"XDG_CONFIG_HOME": "{{config_dir}}",
+				"XDG_DATA_HOME":   "{{config_dir}}",
+			},
+		},
+		"sonarr":   {Image: "ghcr.io/hotio/sonarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("SONARR")},
+		"radarr":   {Image: "ghcr.io/hotio/radarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("RADARR")},
+		"prowlarr": {Image: "ghcr.io/hotio/prowlarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("PROWLARR")},
+	}
+
+	got := make(map[string]*recipe.Image)
+
+	for _, r := range c.List() {
+		if r.Source.Image == nil {
+			continue
+		}
+
+		got[r.Name] = r.Source.Image
+
+		// The download stays what an install takes unless it is told
+		// otherwise, and a container needs what runs one.
+		assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default, r.Name)
+		assert.Contains(t, r.Needs(recipe.SourceImage), recipe.CapabilityContainerRuntime, r.Name)
+		assert.NotContains(t, r.Needs(""), recipe.CapabilityContainerRuntime, r.Name)
+
+		// Every version the lock pins runs from either source, on both
+		// arches and for each value of a variant.
+		for _, version := range r.Lock.Versions {
+			for _, artifact := range version.Prebuilt {
+				_, ok := version.Image(artifact.Arch, artifact.Variants)
+				assert.True(t, ok, "%s %s has no %s image for %v", r.Name, version.Version, artifact.Arch, artifact.Variants)
+			}
+
+			for _, image := range version.Images {
+				assert.Equal(t, []string{"amd64", "arm64"}, image.Arch, "%s %s", r.Name, version.Version)
+			}
+		}
+	}
+
+	assert.Equal(t, want, got)
+
+	// Prowlarr's hook runs on the machine for either source, with tools the
+	// image has no say in.
+	prowlarr, err := c.FindByName("prowlarr")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"curl", "jq"}, prowlarr.Hooks.Packages())
+	assert.Equal(t, []string{"ca-certificates"}, prowlarr.Apt.Packages)
+}

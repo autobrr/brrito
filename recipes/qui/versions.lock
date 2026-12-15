@@ -13,6 +13,11 @@ arch   = "arm64"
 url    = "https://github.com/autobrr/qui/releases/download/v1.37.0/qui_1.37.0_linux_arm64.tar.gz"
 sha256 = "1751d736fe54b780167191be54093cd11204ce4a89fa436df3e3b6ebfd7c93ec"
 
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/autobrr/qui:v1.37.0"
+digest = "sha256:73e662791712a01dd1f7565b21792a406e3478f7257937e9e0bb110614cc4075"
+
 [[version]]
 version = "1.36.1"
 
@@ -25,3 +30,8 @@ sha256 = "a5627b48cf48978df1a8f24d2744a9e2707677a8565ecf09f491a6b195abf711"
 arch   = "arm64"
 url    = "https://github.com/autobrr/qui/releases/download/v1.36.1/qui_1.36.1_linux_arm64.tar.gz"
 sha256 = "9b9d87d7ed38ff1a03b1a1f026533ffa485cc662d8a39a63fc0c50472e00b3ec"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/autobrr/qui:v1.36.1"
+digest = "sha256:83399374ea680d2c2790b4552c2a2c732837611710bcb5e4f7b63d79cfcae416"

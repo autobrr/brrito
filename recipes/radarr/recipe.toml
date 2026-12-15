@@ -44,6 +44,30 @@ default = "prebuilt"
 [source.prebuilt]
 bins = ["Radarr/Radarr"]
 
+# hotio's image. It starts as root, and its init switches to the user PUID
+# and PGID name, which brrito sets to the owner's. It runs Radarr with its
+# data in /config. The server's variables are the service's. The image says
+# its updates are the image's, so Radarr installs none, and brrito makes them.
+# The image's umask of 002 would leave Radarr's files open to the owner's
+# group, where the service's leaves them to the owner.
+#
+# The image starts Radarr without -exitimmediately. On an error Radarr cannot
+# get past, the install waits out the health timeout before it gives up.
+[source.image]
+image  = "ghcr.io/hotio/radarr"
+config = "/config"
+owner  = "puid"
+
+# The image sets TZ to UTC, which Radarr would follow in place of the time
+# zone the container takes from the machine. A path names the zone file the
+# container has.
+[source.image.env]
+RADARR__SERVER__BINDADDRESS = "{{inputs.host}}"
+RADARR__SERVER__PORT        = "{{inputs.port}}"
+RADARR__SERVER__URLBASE     = "{{base_url}}"
+UMASK                       = "022"
+TZ                          = "/etc/localtime"
+
 # The database in here holds the keys and passwords of indexers and download
 # clients.
 [[dir]]
