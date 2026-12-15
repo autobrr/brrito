@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/autobrr/brrito/pkg/errors"
@@ -20,6 +21,11 @@ const (
 
 	quadletSuffix = ".container"
 	serviceSuffix = ".service"
+
+	// quadletUnread starts what Quadlet says of a file it cannot read at
+	// all, ahead of the file's path. Of a file it reads and makes no unit
+	// of, it says something else, and that file costs no other its unit.
+	quadletUnread = `error loading "`
 )
 
 type quadlet interface {
@@ -99,10 +105,39 @@ func (u *Unit) check(ctx context.Context) error {
 	return nil
 }
 
+// blocked refuses a write or a reload while Quadlet's directory holds a file
+// of someone else's that Quadlet cannot read. Podman 5 then makes no unit of
+// any file there, so the reload would take the unit of every container on
+// the machine, this one's with it, and no undo could start it again.
+//
+// The unit's own file does not count. The write replaces it.
+func (u *Unit) blocked(ctx context.Context) error {
+	if u.generator == nil {
+		return nil
+	}
+
+	refusals, err := u.generator.QuadletErrors(ctx)
+	if err != nil {
+		return errors.Wrap(err, "could not load unit: %s", u.Name)
+	}
+
+	own := quadletUnread + u.Path() + `"`
+
+	unread := slices.DeleteFunc(refusals, func(refusal string) bool {
+		return !strings.HasPrefix(refusal, quadletUnread) || strings.HasPrefix(refusal, own)
+	})
+	if len(unread) == 0 {
+		return nil
+	}
+
+	return errors.New("could not load unit %s: Quadlet makes no unit of any file in %s while it cannot read one of them: fix or remove it: %s",
+		u.Name, quadletDir, strings.Join(unread, "; "))
+}
+
 // refused says why systemd knows no unit after the reload that was to make
-// it. Quadlet took the unit's own file before it was written, so what stops
-// it is another file in its directory, which a reload does not fail on and
-// only a dry run names.
+// it. Quadlet took the unit's own file before it was written, and read the
+// others, so what is left is a file it reads and makes no unit of, which a
+// reload does not fail on and only a dry run names.
 func (u *Unit) refused(ctx context.Context) error {
 	if u.generator == nil {
 		return errors.New("could not load unit %s: systemd made no unit of %s", u.Name, u.Path())

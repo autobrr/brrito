@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/autobrr/brrito/internal/host"
@@ -348,37 +349,90 @@ func TestQuadletUnit_Refused(t *testing.T) {
 }
 
 // A file of someone else's that Podman 5 cannot read stops Quadlet making
-// any unit. The apply names that file, and its undo leaves no file of
-// brrito's.
-func TestQuadletUnit_Refused_AnotherFile(t *testing.T) {
+// any unit, and a reload then takes the unit of every container. The apply
+// names that file and changes nothing: it writes no file and reloads
+// nothing, so a container that runs keeps its unit.
+func TestQuadletUnit_Blocked(t *testing.T) {
 	const broken = quadletDir + "/broken.container"
 
-	f := newPodmanHost(t)
-	require.NoError(t, f.MkdirAll(quadletDir, quadletDirMode))
-	require.NoError(t, f.WriteFile(broken, []byte("Image=x\n"), unitMode))
+	refusal := "could not load unit " + testContainer + ": Quadlet makes no unit of any file in " + quadletDir +
+		" while it cannot read one of them: fix or remove it: " +
+		`error loading "` + broken + `", key file does not start with a group`
 
-	u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1))
+	t.Run("first_install", func(t *testing.T) {
+		f := newPodmanHost(t)
 
-	before, err := u.Snapshot(t.Context())
-	require.NoError(t, err)
+		u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1))
 
-	require.EqualError(t, u.Apply(t.Context()),
-		"could not load unit "+testContainer+": Quadlet made no unit of "+testContainerPath+
-			`: error loading "`+broken+`", key file does not start with a group`)
+		// Another container runs, and keeps its unit through the refusal
+		// and its undo, neither of which reloads.
+		const other = "brrito-other"
 
-	// The file is right, and the unit comes with the reload after the
-	// other file is fixed.
-	assert.Equal(t, update([]Difference{
-		{Field: "loaded", Have: "false", Want: "true"},
-		{Field: "active", Have: host.UnitInactive, Want: host.UnitActive},
-	}), diff(t, u))
+		running := NewQuadletUnit(f, f, f, other+serviceSuffix, []byte(strings.ReplaceAll(testQuadletV1, "brrito-resource", other)))
+		require.NoError(t, running.Apply(t.Context()))
 
-	require.NoError(t, u.Restore(t.Context(), before))
-	assertMissing(t, f, testContainerPath)
+		require.NoError(t, f.WriteFile(broken, []byte("Image=x\n"), unitMode))
 
-	require.NoError(t, f.Remove(broken))
-	require.NoError(t, u.Apply(t.Context()))
-	assert.Equal(t, host.UnitActive, containerState(t, f).Active)
+		before, err := u.Snapshot(t.Context())
+		require.NoError(t, err)
+
+		require.EqualError(t, u.Apply(t.Context()), refusal)
+		require.NoError(t, u.Restore(t.Context(), before))
+
+		assertMissing(t, f, testContainerPath)
+		assert.Equal(t, Change{Action: ActionCreate}, diff(t, u))
+		assert.Equal(t, Change{Action: ActionNone}, diff(t, running))
+
+		require.NoError(t, f.Remove(broken))
+		require.NoError(t, u.Apply(t.Context()))
+		assert.Equal(t, host.UnitActive, containerState(t, f).Active)
+	})
+
+	t.Run("update", func(t *testing.T) {
+		f := newPodmanHost(t)
+
+		v1 := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1))
+		v2 := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV2))
+
+		require.NoError(t, v1.Apply(t.Context()))
+		require.NoError(t, f.WriteFile(broken, []byte("Image=x\n"), unitMode))
+
+		ran := containerState(t, f)
+		require.True(t, ran.Exists)
+
+		before, err := v2.Snapshot(t.Context())
+		require.NoError(t, err)
+
+		require.EqualError(t, v2.Apply(t.Context()), refusal)
+
+		// systemd still knows the unit, which a reload would have cost it,
+		// and the undo starts it again on the file it has.
+		assert.Equal(t, ran, containerState(t, f))
+
+		require.NoError(t, v2.Restore(t.Context(), before))
+
+		back := containerState(t, f)
+		assert.True(t, back.Exists)
+		assert.Equal(t, host.UnitActive, back.Active)
+		assert.Equal(t, Change{Action: ActionNone}, diff(t, v1))
+
+		require.NoError(t, f.Remove(broken))
+		require.NoError(t, v2.Apply(t.Context()))
+		assert.Equal(t, Change{Action: ActionNone}, diff(t, v2))
+	})
+
+	// The unit's own file is one the write replaces.
+	t.Run("own_file", func(t *testing.T) {
+		f := newPodmanHost(t)
+
+		u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1))
+
+		require.NoError(t, u.Apply(t.Context()))
+		require.NoError(t, f.WriteFile(testContainerPath, []byte("Image=x\n"), unitMode))
+
+		require.NoError(t, u.Apply(t.Context()))
+		assert.Equal(t, Change{Action: ActionNone}, diff(t, u))
+	})
 }
 
 // The file was deleted under a container that runs on. A remove still stops

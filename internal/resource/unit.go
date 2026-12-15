@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -231,7 +232,15 @@ func (u *Unit) load(ctx context.Context, change Change) (bool, error) {
 		if err := u.check(ctx); err != nil {
 			return false, err
 		}
+	}
 
+	if u.Quadlet {
+		if err := u.blocked(ctx); err != nil {
+			return false, err
+		}
+	}
+
+	if write {
 		if err := u.write(u.content); err != nil {
 			return false, errors.Wrap(err, "could not write unit: %s", u.Name)
 		}
@@ -349,8 +358,17 @@ func (u *Unit) remove(ctx context.Context, stop bool) error {
 		}
 	}
 
-	if err := u.files.Remove(u.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	err = u.files.Remove(u.Path())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Wrap(err, "could not remove unit: %s", u.Name)
+	}
+
+	// systemd holds nothing of a unit that had no file and that it does not
+	// know, as after an apply that was refused before its write. A reload
+	// would only cost: with a Quadlet file in the directory that Podman 5
+	// cannot read, it takes the unit of every container on the machine.
+	if err != nil && !state.Exists {
+		return nil
 	}
 
 	if err := u.systemd.ReloadUnits(ctx); err != nil {
@@ -478,12 +496,9 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 		return u.remove(ctx, !snapshot.Active)
 	}
 
-	if err := u.write(snapshot.Content); err != nil {
-		return errors.Wrap(err, "could not restore unit: %s", u.Name)
-	}
-
-	if err := u.systemd.ReloadUnits(ctx); err != nil {
-		return errors.Wrap(err, "could not restore unit: %s", u.Name)
+	wrote, err := u.putBack(snapshot.Content)
+	if err != nil {
+		return err
 	}
 
 	state, err := u.systemd.UnitState(ctx, u.Name)
@@ -491,7 +506,39 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 		return errors.Wrap(err, "could not restore unit: %s", u.Name)
 	}
 
+	// An apply that was refused before its write left the file and what
+	// systemd holds of it as they were. A reload then has nothing to bring,
+	// and can cost a container its unit, as in remove.
+	if wrote || state.NeedsReload || (u.Quadlet && !state.Exists) {
+		if err := u.systemd.ReloadUnits(ctx); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+
+		if state, err = u.systemd.UnitState(ctx, u.Name); err != nil {
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+	}
+
 	return u.restoreState(ctx, snapshot, state)
+}
+
+// putBack writes content into the unit's file unless the file holds it, and
+// reports whether it wrote.
+func (u *Unit) putBack(content []byte) (bool, error) {
+	data, err := u.files.ReadFile(u.Path())
+	if err == nil && bytes.Equal(data, content) {
+		return false, nil
+	}
+
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	if err := u.write(content); err != nil {
+		return false, errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	return true, nil
 }
 
 func (u *Unit) restoreState(ctx context.Context, snapshot unitSnapshot, state host.UnitState) error {
