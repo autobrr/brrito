@@ -214,8 +214,12 @@ func testAutobrr(t *testing.T, src source) {
 	})
 
 	step(t, "restart", func(t *testing.T) {
+		show := func(unit, property string) string {
+			return sh(t, instance, "systemctl show "+unit+" --property="+property+" --value")
+		}
+
 		mainPID := func(unit string) string {
-			return sh(t, instance, "systemctl show "+unit+" --property=MainPID --value")
+			return show(unit, "MainPID")
 		}
 
 		first, second := mainPID("brrito-autobrr.service"), mainPID("brrito-autobrr2.service")
@@ -238,14 +242,27 @@ func testAutobrr(t *testing.T, src source) {
 		// slow machine reaches the limit too.
 		window := "/run/systemd/system/brrito-autobrr.service.d"
 		sh(t, instance, "mkdir "+window+` && printf '[Unit]\nStartLimitIntervalSec=1h\n' >`+window+"/window.conf && systemctl daemon-reload")
+		require.Equal(t, "1h", show("brrito-autobrr.service", "StartLimitIntervalUSec"))
 
-		sh(t, instance, `
-for _ in $(seq 10); do
-	systemctl restart brrito-autobrr.service 2>/dev/null || break
-done
+		// Ten starts are asked for, so the last of them are refused whatever
+		// came of the first.
+		sh(t, instance, "for _ in $(seq 10); do systemctl restart brrito-autobrr.service; done 2>/dev/null; true")
 
-[ "$(systemctl show brrito-autobrr.service --property=Result --value)" = start-limit-hit ]
-`)
+		if !assert.Equal(t, "failed", show("brrito-autobrr.service", "ActiveState"), "systemd started the unit ten times in a row") {
+			t.Log(sh(t, instance, "systemctl status brrito-autobrr.service --no-pager --lines=0; journalctl --unit brrito-autobrr.service --no-pager --lines=80; true"))
+		}
+
+		_, err := instance.Exec(t.Context(), "systemctl", "start", "brrito-autobrr.service")
+		require.Error(t, err, "systemd started a unit that is over its limit")
+
+		// The result systemd keeps is the limit's after a stop that went
+		// well. A container that ended its last run with an error keeps
+		// that of the stop, so the result of one is only printed.
+		if result := show("brrito-autobrr.service", "Result"); src == prebuilt {
+			assert.Equal(t, "start-limit-hit", result)
+		} else {
+			t.Logf("the refused start of the container left the result %s", result)
+		}
 
 		// A restart is never the one refused.
 		brrito(t, instance, "restart", "autobrr")
