@@ -54,6 +54,11 @@ func (r *Recipe) validateApt() error {
 		return nil
 	}
 
+	// An image brings what its program needs.
+	if r.imageOnly() {
+		return errors.New("apt lists what a program on the machine needs beside it, and the recipe's one source is an image")
+	}
+
 	if len(a.Packages) == 0 && !slices.ContainsFunc(slices.Collect(maps.Values(a.Release)), func(names []string) bool { return len(names) > 0 }) {
 		return errors.New("apt lists no packages")
 	}

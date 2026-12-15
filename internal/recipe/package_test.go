@@ -138,7 +138,7 @@ func TestParse_Package_Errors(t *testing.T) {
 		{
 			name:    "two_kinds",
 			edit:    replace("[service]", "[source.prebuilt]\nbins = [\"nginx\"]\n\n[service]"),
-			wantErr: "source declares prebuilt and package, and a recipe takes one kind",
+			wantErr: "source declares prebuilt and package, and an app from a package has that one source",
 		},
 		{
 			name:    "no_name",
@@ -351,7 +351,7 @@ func TestParse_Package_PrebuiltErrors(t *testing.T) {
 			name:    "no_kind",
 			from:    "[source.prebuilt]\nbins = [\"autobrr\", \"autobrrctl\"]\n",
 			to:      "",
-			wantErr: "source has no kind: declare [source.prebuilt] or [source.package]",
+			wantErr: "source has no kind: declare [source.prebuilt], [source.image] or [source.package]",
 		},
 	}
 	for _, tt := range tests {

@@ -55,6 +55,38 @@ var (
 	rxpUnitName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,240}\.service$`)
 )
 
+var (
+	// A repository as the distribution spec has one, with two limits. The
+	// registry's name is in lower case and has a dot, which leaves out a
+	// short name such as autobrr/autobrr: Podman would ask each registry the
+	// machine lists for it and take the first that answers. No tag and no
+	// digest fit, since neither a colon after the registry nor an @ does.
+	rxpRepository = regexp.MustCompile(`^[a-z0-9]+(-+[a-z0-9]+)*(\.[a-z0-9]+(-+[a-z0-9]+)*)+(:[0-9]{1,5})?(/[a-z0-9]+((\.|__?|-+)[a-z0-9]+)*)+$`)
+	// A path inside a container that brrito mounts something at. It goes
+	// into a volume, where a colon parts host path, container path and
+	// options.
+	rxpMountPath = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
+)
+
+// The longest repository a registry takes, and the longest path brrito
+// mounts at.
+const (
+	maxRepository = 255
+	maxMountPath  = 255
+)
+
+// Docker Hub keeps an image with a one-part name under library, and Podman
+// writes the name out that way, so the short spelling would name the image
+// one way in the lock and another on the machine.
+const dockerHub = "docker.io"
+
+// What an image has at a fixed place of its own. A mount on one of these
+// hides it, and the container does not start or starts without its program.
+var (
+	systemDirs  = []string{"/bin", "/boot", "/etc", "/lib", "/lib64", "/run", "/sbin", "/tmp", "/usr", "/var"}
+	systemTrees = []string{"/dev", "/proc", "/sys"}
+)
+
 // brrito's own units start with this, so a package's unit may not.
 const ownUnitPrefix = "brrito-"
 
@@ -204,19 +236,42 @@ func (s Secret) Generate() string {
 	return secret.Generate(*s.Length)
 }
 
-// Source lists the ways to obtain the app and names the one used by default.
-// A recipe declares one kind for now.
+// Source lists the ways to obtain the app and names the one an install takes
+// when the user names none. A recipe can offer a download and an image side
+// by side. A package is an app's one source.
 type Source struct {
 	Default  string    `toml:"default"`
 	Prebuilt *Prebuilt `toml:"prebuilt"`
+	Image    *Image    `toml:"image"`
 	Package  *Package  `toml:"package"`
 }
 
 // Kinds of source.
 const (
 	SourcePrebuilt = "prebuilt"
+	SourceImage    = "image"
 	SourcePackage  = "package"
 )
+
+// Kinds returns the kinds of source the recipe declares, in the order an
+// error names them.
+func (s Source) Kinds() []string {
+	var kinds []string
+
+	if s.Prebuilt != nil {
+		kinds = append(kinds, SourcePrebuilt)
+	}
+
+	if s.Image != nil {
+		kinds = append(kinds, SourceImage)
+	}
+
+	if s.Package != nil {
+		kinds = append(kinds, SourcePackage)
+	}
+
+	return kinds
+}
 
 // Formats a prebuilt download comes in.
 const (
@@ -249,6 +304,56 @@ type Package struct {
 	// Name is the package that is the app. What it needs beside it comes as
 	// its dependencies, and anything more goes in [apt].
 	Name string `toml:"name"`
+}
+
+// ImageOwner is how the uid and gid of an instance's owner reach the app in
+// a container.
+type ImageOwner string
+
+const (
+	// ImageOwnerUser starts the container as the owner, for an image whose
+	// app runs as any user.
+	ImageOwnerUser ImageOwner = "user"
+	// ImageOwnerPUID starts the container as its image has it and sets PUID
+	// and PGID, for an image whose init switches to that user itself.
+	ImageOwnerPUID ImageOwner = "puid"
+)
+
+// The variables brrito sets for an image that takes its user from them.
+const (
+	EnvPUID = "PUID"
+	EnvPGID = "PGID"
+)
+
+// Image is the app as an OCI image, pinned by digest in the lock file. An
+// instance from one runs in a container, where every other source runs under
+// a unit on the machine itself.
+//
+// The image brings the program and what it needs beside it, so the recipe's
+// service and apt packages are not the container's. What is about the app
+// and its files stays shared: inputs, secrets, dirs, files, data, health,
+// the route and hooks.
+type Image struct {
+	// Image is the repository, such as ghcr.io/autobrr/autobrr, with no tag
+	// and no digest. Every image the lock pins is of it, so a lock cannot
+	// move the app to another publisher without the recipe saying so.
+	Image string `toml:"image"`
+	// Config is where the image keeps the app's config, such as /config. The
+	// instance's config directory is mounted there. A path of a dir, a file
+	// or a hook stays the one on the machine, where brrito works.
+	Config string `toml:"config"`
+	// Owner is how the owner's uid and gid reach the app.
+	Owner ImageOwner `toml:"owner"`
+	// Exec holds the arguments that follow the image, in place of the
+	// image's own command. An image that starts the app the way the recipe
+	// needs leaves it out. Each one reaches the program as it is written
+	// here: brrito does the quoting that a unit file needs, where the
+	// service's exec is in systemd's own syntax.
+	Exec []string `toml:"exec"`
+	// Env is the environment the container starts with. It takes nothing
+	// over from the service's, so all of it is in one place. A value is
+	// taken as it is written, as an argument is.
+	Env map[string]string `toml:"env"`
 }
 
 // User is the system user an app runs as when it belongs to nobody on the
@@ -541,10 +646,33 @@ func (r *Recipe) Packaged() bool {
 	return r.Source.Package != nil
 }
 
+// envTable names where the recipe sets the environment its app starts with,
+// for a message that sends an author there.
+func (r *Recipe) envTable() string {
+	if r.Service == nil {
+		return "source.image env"
+	}
+
+	return "the service's env"
+}
+
+// runs reports whether every source of the recipe has something that runs
+// the app: the service of a program on the machine, or the container of an
+// image.
+func (r *Recipe) runs() bool {
+	return r.Service != nil || r.imageOnly()
+}
+
+// imageOnly reports whether an image is the recipe's one source.
+func (r *Recipe) imageOnly() bool {
+	return r.Source.Image != nil && len(r.Source.Kinds()) == 1
+}
+
 // Variables returns every variable the recipe may use: the engine's own, one
 // per input, one per variant and one per secret. An app with no owner has
 // the instance's name, and what comes from a download when it is one: the
-// others all come from an owner.
+// others all come from an owner. An app that is only an image has no
+// download, and so no directory of one.
 func (r *Recipe) Variables() []string {
 	names := slices.Clone(engineVariables)
 
@@ -553,6 +681,8 @@ func (r *Recipe) Variables() []string {
 		names = []string{VarInstance}
 	case r.User != nil:
 		names = []string{VarInstance, VarBin, VarVersion}
+	case r.imageOnly():
+		names = slices.DeleteFunc(names, func(name string) bool { return name == VarBin })
 	}
 
 	if r.Route != nil {
@@ -799,24 +929,39 @@ func (r *Recipe) validateSecrets() error {
 }
 
 func (r *Recipe) validateSource() error {
-	switch {
-	case r.Source.Prebuilt != nil && r.Source.Package != nil:
-		return errors.New("source declares prebuilt and package, and a recipe takes one kind")
-	case r.Source.Package != nil:
-		if r.Source.Default != SourcePackage {
-			return errors.New("source default '%s' is not a kind this recipe declares", r.Source.Default)
-		}
-
-		return r.validatePackage()
-	case r.Source.Prebuilt == nil:
-		return errors.New("source has no kind: declare [source.prebuilt] or [source.package]")
+	kinds := r.Source.Kinds()
+	if len(kinds) == 0 {
+		return errors.New("source has no kind: declare [source.prebuilt], [source.image] or [source.package]")
 	}
 
-	if r.Source.Default != SourcePrebuilt {
+	// A package sets the app up for the whole machine, under its own unit
+	// and its own user. No other source of the same recipe could stand in
+	// for that.
+	if r.Source.Package != nil && len(kinds) > 1 {
+		return errors.New("source declares %s and package, and an app from a package has that one source", strings.Join(kinds[:len(kinds)-1], " and "))
+	}
+
+	if !slices.Contains(kinds, r.Source.Default) {
 		return errors.New("source default '%s' is not a kind this recipe declares", r.Source.Default)
 	}
 
-	return r.validatePrebuilt()
+	if r.Source.Prebuilt != nil {
+		if err := r.validatePrebuilt(); err != nil {
+			return err
+		}
+	}
+
+	if r.Source.Image != nil {
+		if err := r.validateImage(); err != nil {
+			return err
+		}
+	}
+
+	if r.Source.Package != nil {
+		return r.validatePackage()
+	}
+
+	return nil
 }
 
 func (r *Recipe) validatePrebuilt() error {
@@ -851,6 +996,145 @@ func (r *Recipe) validatePrebuilt() error {
 		}
 
 		names[name] = bin
+	}
+
+	return nil
+}
+
+// hostVariables are the engine's variables that hold a path on the machine.
+// A container has none of them, so the text of an image may not use one.
+var hostVariables = []string{VarBin, VarConfigDir, VarHome}
+
+// validateImage checks the image an app can run from, and what the container
+// starts with.
+func (r *Recipe) validateImage() error {
+	image := r.Source.Image
+
+	if r.User != nil {
+		return errors.New("source.image does not go with user: an app with no owner runs on the machine itself")
+	}
+
+	if err := validateRepository(image.Image); err != nil {
+		return err
+	}
+
+	if err := validateMountPath(image.Config); err != nil {
+		return err
+	}
+
+	if image.Owner != ImageOwnerUser && image.Owner != ImageOwnerPUID {
+		return errors.New("source.image owner '%s' must be %s, for an image that runs as any user, or %s, for one that takes %s and %s", image.Owner, ImageOwnerUser, ImageOwnerPUID, EnvPUID, EnvPGID)
+	}
+
+	for n, arg := range image.Exec {
+		if err := r.validateImageArg(arg); err != nil {
+			return errors.Wrap(err, "source.image exec argument %d", n+1)
+		}
+	}
+
+	return r.validateImageEnv()
+}
+
+func validateRepository(repository string) error {
+	registry, name, _ := strings.Cut(repository, "/")
+
+	if !rxpRepository.MatchString(repository) || len(repository) > maxRepository {
+		return errors.New("source.image image '%s' must be a registry's full name and a path in lower case, such as ghcr.io/autobrr/autobrr, with no tag and no digest", repository)
+	}
+
+	if _, port, ok := strings.Cut(registry, ":"); ok {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return errors.New("source.image image '%s' names port %s, which is not a port between 1 and 65535", repository, port)
+		}
+	}
+
+	if registry == dockerHub && !strings.Contains(name, "/") {
+		return errors.New("source.image image '%s' is %s/library/%s on Docker Hub: write it out", repository, dockerHub, name)
+	}
+
+	return nil
+}
+
+func validateMountPath(mount string) error {
+	if !rxpMountPath.MatchString(mount) || path.Clean(mount) != mount || len(mount) > maxMountPath {
+		return errors.New("source.image config '%s' must be the absolute path the image keeps its config at, such as /config", mount)
+	}
+
+	if slices.Contains(systemDirs, mount) {
+		return errors.New("source.image config '%s' is a directory every image has files of its own in: name the app's directory below it", mount)
+	}
+
+	for _, tree := range systemTrees {
+		if mount == tree || strings.HasPrefix(mount, tree+"/") {
+			return errors.New("source.image config '%s' is in %s, which the container runtime fills", mount, tree)
+		}
+	}
+
+	return nil
+}
+
+// validateImageArg checks one argument of the container's command.
+func (r *Recipe) validateImageArg(arg string) error {
+	switch arg {
+	case "":
+		return errors.New("is empty")
+	// Quadlet writes the arguments onto the line that starts the container,
+	// where systemd takes a semicolon on its own for the end of the command
+	// however it is quoted.
+	case ";":
+		return errors.New("is a semicolon on its own, which a unit file cannot pass")
+	}
+
+	return r.validateImageText(arg)
+}
+
+// validateImageEnv checks the environment the container starts with.
+func (r *Recipe) validateImageEnv() error {
+	image := r.Source.Image
+
+	for _, name := range slices.Sorted(maps.Keys(image.Env)) {
+		if !rxpEnvName.MatchString(name) {
+			return errors.New("invalid source.image env name '%s': must be letters, digits and underscores", name)
+		}
+
+		if image.Owner == ImageOwnerPUID && (name == EnvPUID || name == EnvPGID) {
+			return errors.New("source.image env %s is one brrito sets, from the owner of the instance", name)
+		}
+
+		if err := r.validateImageText(image.Env[name]); err != nil {
+			return errors.Wrap(err, "source.image env %s", name)
+		}
+	}
+
+	return nil
+}
+
+// validateImageText checks text that reaches the container: it is one line
+// of plain characters, and uses the variables the recipe has, no secret, and
+// no path of the machine's.
+func (r *Recipe) validateImageText(text string) error {
+	// A unit file has no spelling for most of them, and a NUL ends the value
+	// where it stands.
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return errors.New("has a control character, such as a line break or a tab")
+	}
+
+	if err := r.validateText(text); err != nil {
+		return err
+	}
+
+	names, _ := Variables(text)
+
+	return checkHostVariables(names)
+}
+
+// checkHostVariables refuses a path of the machine's in what a container
+// reads.
+func checkHostVariables(names []string) error {
+	for _, name := range names {
+		if slices.Contains(hostVariables, name) {
+			return errors.New("variable '%s' is a path on the machine, which the container does not have", name)
+		}
 	}
 
 	return nil
@@ -990,7 +1274,7 @@ func (r *Recipe) validateData() error {
 		return nil
 	}
 
-	if r.Source.Prebuilt == nil {
+	if r.Packaged() {
 		return errors.New("data is for an app brrito changes the version of, and apt changes this one's")
 	}
 
@@ -1035,6 +1319,14 @@ func (r *Recipe) validateFileTemplate(file File) error {
 	names, err := r.validateTemplate(content)
 	if err != nil {
 		return errors.Wrap(err, "template %s", file.Template)
+	}
+
+	// The app reads the file, and from an image it does so in a container.
+	// The engine's paths are the machine's, where brrito writes the file.
+	if r.Source.Image != nil {
+		if err := checkHostVariables(names); err != nil {
+			return errors.Wrap(err, "template %s", file.Template)
+		}
 	}
 
 	// The file belongs to the app's user, and the group can be one that
@@ -1106,6 +1398,12 @@ func (r *Recipe) validateLayout() error {
 func (r *Recipe) validateService() error {
 	if r.Service == nil {
 		return nil
+	}
+
+	// The service is the unit of a program on the machine. A container
+	// starts what its image holds.
+	if r.imageOnly() {
+		return errors.New("service runs a program on the machine, and the recipe's one source is an image: give source.image exec and env")
 	}
 
 	if r.Packaged() {
@@ -1221,7 +1519,7 @@ func (r *Recipe) validateRoute() error {
 		return errors.New("user does not go with a route: the app has no owner, and no proxy serves it")
 	}
 
-	if r.Service == nil {
+	if !r.runs() {
 		return errors.New("route needs a service to reach")
 	}
 
@@ -1266,7 +1564,7 @@ func (r *Recipe) validateRoute() error {
 		}
 
 		if name, ok := routeVariable(names); ok {
-			return errors.New("file '%s' is seeded and uses {{%s}}, which changes after the file is written: set it in the service's env or in a managed file", file.Path, name)
+			return errors.New("file '%s' is seeded and uses {{%s}}, which changes after the file is written: set it in %s or in a managed file", file.Path, name, r.envTable())
 		}
 	}
 
@@ -1378,7 +1676,7 @@ func (r *Recipe) validateHealth() error {
 		return nil
 	}
 
-	if r.Service == nil {
+	if !r.runs() {
 		return errors.New("health needs a service to check")
 	}
 
@@ -1475,7 +1773,12 @@ func (r *Recipe) validateHookEnv(name string, hook *Hook) error {
 			return errors.New("hook %s env %s must be one line", name, env)
 		}
 
-		if _, err := r.validateTemplate(value); err != nil {
+		names, err := r.validateTemplate(value)
+		if err != nil {
+			return errors.Wrap(err, "hook %s env %s", name, env)
+		}
+
+		if err := r.validateShared(names); err != nil {
 			return errors.Wrap(err, "hook %s env %s", name, env)
 		}
 	}
@@ -1572,7 +1875,7 @@ func (r *Recipe) validatePath(text string) error {
 		return errors.New("path uses {{%s}}, which changes when a proxy comes or goes: a path stays where it is", name)
 	}
 
-	return nil
+	return r.validateShared(names)
 }
 
 // routeVariable returns the first of names that is a variable of the route,
@@ -1598,6 +1901,18 @@ func (r *Recipe) validateText(text string) error {
 
 	if n := slices.IndexFunc(names, isSecret); n >= 0 {
 		return errors.New("variable '%s' is a secret, which only the template of a file can hold", names[n])
+	}
+
+	return nil
+}
+
+// validateShared checks the variables of text that brrito reads on the
+// machine for every source of the recipe: a path, and the environment of a
+// hook. The directory of a download is the one variable a source lacks, and
+// only the service, which is the download's own, can name it.
+func (r *Recipe) validateShared(names []string) error {
+	if r.Source.Image != nil && slices.Contains(names, VarBin) {
+		return errors.New("variable '%s' is the directory of a download, which an install from the image does not have", VarBin)
 	}
 
 	return nil
