@@ -94,7 +94,7 @@ func TestLock_NewestWithin(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.constraint+"_"+tt.arch, func(t *testing.T) {
-			got, ok := lock.NewestWithin(tt.constraint, tt.arch, nil)
+			got, ok := lock.NewestWithin(tt.constraint, SourcePrebuilt, tt.arch, nil)
 			assert.Equal(t, tt.want != "", ok)
 			assert.Equal(t, tt.want, got.Version)
 		})

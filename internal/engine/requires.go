@@ -12,9 +12,17 @@ import (
 // installed is an instance on the machine with the recipe it came from and
 // the resources state records of it.
 type installed struct {
-	key       state.Key
-	recipe    *recipe.Recipe
+	key    state.Key
+	recipe *recipe.Recipe
+	// source is the kind of source the instance runs from, which says
+	// whether it needs what runs a container.
+	source    string
 	resources []state.Resource
+}
+
+// requires returns the capabilities the instance cannot run without.
+func (i installed) requires() []string {
+	return i.recipe.RequiresFor(i.source)
 }
 
 // meets reports whether the instance provides the capability to an instance
@@ -50,7 +58,7 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 			continue
 		}
 
-		others = append(others, installed{key: key, recipe: r, resources: other.Resources})
+		others = append(others, installed{key: key, recipe: r, source: other.Source, resources: other.Resources})
 	}
 
 	return others, nil
@@ -66,9 +74,13 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 // instance's recipe has come to require more, refusing the instance would
 // only keep brrito from reporting on it and repairing it.
 //
-// provided names capabilities to take as provided all the same.
-func (e *Engine) checkRequires(r *recipe.Recipe, key state.Key, recorded *state.Instance, provided []string) error {
-	if len(r.Requires) == 0 || recorded != nil {
+// source is the kind of source the instance runs from: one from an image
+// requires what runs a container, whatever its recipe lists. provided names
+// capabilities to take as provided all the same.
+func (e *Engine) checkRequires(r *recipe.Recipe, source string, key state.Key, recorded *state.Instance, provided []string) error {
+	requires := r.RequiresFor(source)
+
+	if len(requires) == 0 || recorded != nil {
 		return nil
 	}
 
@@ -77,7 +89,7 @@ func (e *Engine) checkRequires(r *recipe.Recipe, key state.Key, recorded *state.
 		return err
 	}
 
-	for _, capability := range r.Requires {
+	for _, capability := range requires {
 		if slices.Contains(provided, capability) {
 			continue
 		}
@@ -118,7 +130,7 @@ func (e *Engine) CheckRemove(key state.Key, gone []state.Key) error {
 		return errors.Wrap(err, "could not remove instance: %s", key)
 	}
 
-	if err := e.checkRequired(key, instance.Recipe, gone); err != nil {
+	if err := e.checkRequired(key, instance, gone); err != nil {
 		return errors.Wrap(err, "could not remove instance: %s", key)
 	}
 
@@ -126,14 +138,14 @@ func (e *Engine) CheckRemove(key state.Key, gone []state.Key) error {
 }
 
 // checkRequired refuses the remove of an instance that another one requires
-// and that nothing else would stand in for. recipeName is the recipe the
-// instance came from, and gone names instances that no longer count.
+// and that nothing else would stand in for. instance is what state holds of
+// it, and gone names instances that no longer count.
 //
 // An instance that itself requires what only the other provides is not held
 // back by it. Neither of the two could go first, and brrito would keep both
 // for good.
-func (e *Engine) checkRequired(key state.Key, recipeName string, gone []state.Key) error {
-	r, err := e.recipes.FindByName(recipeName)
+func (e *Engine) checkRequired(key state.Key, instance *state.Instance, gone []state.Key) error {
+	r, err := e.recipes.FindByName(instance.Recipe)
 	if err != nil || len(r.Provides) == 0 {
 		// A recipe that left the catalog provides nothing brrito knows of.
 		return nil //nolint:nilerr // See above.
@@ -145,11 +157,11 @@ func (e *Engine) checkRequired(key state.Key, recipeName string, gone []state.Ke
 	}
 
 	others = slices.DeleteFunc(others, func(other installed) bool { return slices.Contains(gone, other.key) })
-	self := installed{key: key, recipe: r}
+	self := installed{key: key, recipe: r, source: instance.Source}
 	all := append([]installed{self}, others...)
 
 	for _, other := range others {
-		for _, capability := range other.recipe.Requires {
+		for _, capability := range other.requires() {
 			if !self.meets(capability, other.key.Owner) {
 				continue
 			}
@@ -178,7 +190,7 @@ func reliesOn(i installed, target state.Key, all []installed, seen []state.Key) 
 
 	seen = append(seen, i.key)
 
-	for _, capability := range i.recipe.Requires {
+	for _, capability := range i.requires() {
 		var providers []installed
 
 		for _, other := range all {

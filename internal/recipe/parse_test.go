@@ -962,17 +962,17 @@ func TestLock_Newest(t *testing.T) {
 	require.NoError(t, err)
 
 	// 1.92.0 has both arches and 1.91.0 only amd64.
-	got, ok := r.Lock.Newest("amd64", nil)
+	got, ok := r.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.True(t, ok)
 	assert.Equal(t, "1.92.0", got.Version)
 
 	r.Lock.Versions[0].Prebuilt = r.Lock.Versions[0].Prebuilt[1:]
 
-	got, ok = r.Lock.Newest("amd64", nil)
+	got, ok = r.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.True(t, ok)
 	assert.Equal(t, "1.91.0", got.Version, "the newest version has no amd64 build")
 
-	_, ok = r.Lock.Newest("amd64", map[string]string{"libtorrent": "2.1"})
+	_, ok = r.Lock.Newest(SourcePrebuilt, "amd64", map[string]string{"libtorrent": "2.1"})
 	assert.False(t, ok, "no artifact has variants")
 }
 

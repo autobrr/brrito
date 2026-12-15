@@ -109,7 +109,7 @@ func (u *Unit) ID() string {
 // Path is where the unit's file is.
 func (u *Unit) Path() string {
 	if u.Quadlet {
-		return quadletPath(u.Name)
+		return QuadletPath(u.Name)
 	}
 
 	return filepath.Join(unitDir, u.Name)

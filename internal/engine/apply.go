@@ -5,12 +5,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/resource"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/internal/store"
@@ -223,6 +225,13 @@ func (e *Engine) keepData(ctx context.Context, plan *Plan, j *journal) error {
 				return errors.Wrap(err, "could not apply instance: %s", key)
 			}
 		}
+
+		// The pull of an image is its whole step, which then finds it there.
+		if image, ok := step.resource.(*resource.Image); ok && step.Action == ActionCreate {
+			if err := image.Apply(ctx); err != nil {
+				return errors.Wrap(err, "could not apply instance: %s", key)
+			}
+		}
 	}
 
 	if err := e.stop(ctx, plan, j); err != nil {
@@ -338,25 +347,62 @@ func (e *Engine) returnData(ctx context.Context, plan *Plan, j *journal) error {
 // goesBack reports whether the apply puts the instance on the build its
 // link pointed at before the apply the journal is of.
 func (e *Engine) goesBack(plan *Plan, j *journal) (bool, error) {
-	link := resource.NewArtifact(e.host, e.store, e.link(plan.Instance.Key), store.Artifact{})
+	if plan.build == "" {
+		return false, nil
+	}
+
+	before, ok, err := e.ranBefore(plan, j)
+	if err != nil || !ok {
+		return false, err
+	}
+
+	return before == plan.build, nil
+}
+
+// ranBefore returns the build the instance ran before the apply the journal
+// is of, as what points at it said then: the target of its link, or the
+// image its unit's file named. It reports false for a journal that has yet
+// to record that.
+func (e *Engine) ranBefore(plan *Plan, j *journal) (string, bool, error) {
+	key := plan.Instance.Key
+
+	if plan.Instance.Source == recipe.SourceImage {
+		before, ok := j.snapshot(resource.KindUnit, plan.unit)
+		if !ok {
+			return "", false, nil
+		}
+
+		image, err := resource.UnitImage(before)
+		if err != nil {
+			return "", false, errors.Wrap(err, "could not apply instance: %s", key)
+		}
+
+		return image, true, nil
+	}
+
+	link := resource.NewArtifact(e.host, e.store, e.link(key), store.Artifact{})
 
 	before, ok := j.snapshot(link.Kind(), link.ID())
-	if !ok || plan.build == "" {
-		return false, nil
+	if !ok {
+		return "", false, nil
 	}
 
 	target, err := resource.ArtifactTarget(before)
 	if err != nil {
-		return false, errors.Wrap(err, "could not apply instance: %s", plan.Instance.Key)
+		return "", false, errors.Wrap(err, "could not apply instance: %s", key)
 	}
 
-	return target == plan.build, nil
+	return target, true, nil
 }
 
 // linkMoved reports whether the instance's link points elsewhere than it did
 // before the apply the journal is of. A journal that has yet to record the
 // link is of an apply that never came to move it.
 func (e *Engine) linkMoved(ctx context.Context, plan *Plan, j *journal) (bool, error) {
+	if plan.Instance.Source == recipe.SourceImage {
+		return e.imageMoved(plan, j)
+	}
+
 	link := resource.NewArtifact(e.host, e.store, e.link(plan.Instance.Key), store.Artifact{})
 
 	before, ok := j.snapshot(link.Kind(), link.ID())
@@ -375,6 +421,26 @@ func (e *Engine) linkMoved(ctx context.Context, plan *Plan, j *journal) (bool, e
 	}
 
 	return !same, nil
+}
+
+// imageMoved is linkMoved for an instance in a container: whether its
+// unit's file names another image than it did before the apply the journal
+// is of. The journal holds the unit from the stop that comes before the
+// copy of the data files, when the file still named the image the app ran.
+func (e *Engine) imageMoved(plan *Plan, j *journal) (bool, error) {
+	key := plan.Instance.Key
+
+	before, ok, err := e.ranBefore(plan, j)
+	if err != nil || !ok {
+		return false, err
+	}
+
+	content, err := e.host.ReadFile(resource.QuadletPath(plan.unit))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Wrap(err, "could not apply instance: %s", key)
+	}
+
+	return resource.QuadletImage(content) != before, nil
 }
 
 // sameJSON reports whether two values are the same JSON. A journal read from

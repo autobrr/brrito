@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"strings"
 
+	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/pkg/errors"
 )
 
@@ -92,7 +93,9 @@ func (i *Image) Attrs() (jsontext.Value, error) {
 
 func (i *Image) Diff(ctx context.Context) (Change, error) {
 	exists, err := i.podman.ImageExists(ctx, i.Reference())
-	if err != nil {
+	// A machine without Podman has no image. A plan is made of one when the
+	// same run installs Podman before the app, and the pull then finds it.
+	if err != nil && !errors.Is(err, host.ErrNoPodman) {
 		return Change{}, errors.Wrap(err, "could not check image: %s", i.ByDigest)
 	}
 

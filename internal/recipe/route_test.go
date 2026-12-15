@@ -35,7 +35,7 @@ func TestParse_Route(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, got.Route)
 	assert.NotContains(t, got.Variables(), VarBaseURL)
-	assert.Empty(t, got.Needs())
+	assert.Empty(t, got.Needs(""))
 
 	got, err = Parse(toFS(routed(t)))
 	require.NoError(t, err)
@@ -57,7 +57,7 @@ func TestParse_Route(t *testing.T) {
 
 	// A proxy that is applied first routes the app in the same apply. The
 	// app runs without one, so it requires none.
-	assert.Equal(t, []string{CapabilityProxy}, got.Needs())
+	assert.Equal(t, []string{CapabilityProxy}, got.Needs(""))
 	assert.Empty(t, got.Requires)
 }
 
@@ -88,15 +88,15 @@ func TestParse_Route_BaseURL(t *testing.T) {
 
 	got, err = Parse(toFS(files))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"proxy", "dns"}, got.Needs())
+	assert.Equal(t, []string{"proxy", "dns"}, got.Needs(""))
 
 	// What it needs is never written into what it requires, which is what
 	// the engine refuses an install for.
 	got.Requires = append(make([]string, 0, 4), "dns")
-	assert.Equal(t, []string{"dns", "proxy"}, got.Needs())
+	assert.Equal(t, []string{"dns", "proxy"}, got.Needs(""))
 	assert.Equal(t, []string{"dns"}, got.Requires)
 	assert.Equal(t, []string{"dns", "x"}, append(got.Requires, "x"))
-	assert.Equal(t, []string{"dns", "proxy"}, got.Needs())
+	assert.Equal(t, []string{"dns", "proxy"}, got.Needs(""))
 }
 
 func TestParse_Route_Errors(t *testing.T) {
@@ -379,7 +379,7 @@ func TestParse_Proxy(t *testing.T) {
 
 	// The login is all it can be set, and it has nothing of an owner.
 	assert.Equal(t, []string{"instance", "inputs.user", "secrets.password"}, got.Variables())
-	assert.Empty(t, got.Needs())
+	assert.Empty(t, got.Needs(""))
 }
 
 func TestParse_Proxy_Errors(t *testing.T) {

@@ -46,7 +46,7 @@ func TestNewCatalog_Shipped(t *testing.T) {
 		}
 
 		for _, arch := range []string{"amd64", "arm64"} {
-			_, ok := r.Lock.Newest(arch, defaults)
+			_, ok := r.Lock.Newest(recipe.SourcePrebuilt, arch, defaults)
 			assert.True(t, ok, "%s has no %s build of its default variants", r.Name, arch)
 		}
 	}
@@ -103,7 +103,7 @@ func TestCatalog_Autobrr(t *testing.T) {
 
 	assert.Equal(t, &recipe.Route{Port: "{{inputs.port}}", Strip: true}, r.Route)
 	assert.Equal(t, "/api/healthz/liveness", r.Health.HTTP)
-	assert.Equal(t, []string{recipe.CapabilityProxy}, r.Needs())
+	assert.Equal(t, []string{recipe.CapabilityProxy}, r.Needs(""))
 	assert.Empty(t, r.Requires, "autobrr runs without nginx")
 
 	require.Len(t, r.Files, 1)
@@ -585,7 +585,7 @@ func TestCatalog_Caddy(t *testing.T) {
 	assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default)
 	assert.Equal(t, []string{"caddy"}, r.Source.Prebuilt.Bins)
 
-	newest, ok := r.Lock.Newest("amd64", nil)
+	newest, ok := r.Lock.Newest(recipe.SourcePrebuilt, "amd64", nil)
 	require.True(t, ok)
 
 	for _, arch := range []string{"amd64", "arm64"} {

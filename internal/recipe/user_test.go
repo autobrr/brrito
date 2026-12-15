@@ -75,7 +75,7 @@ func TestParse_User(t *testing.T) {
 		Capabilities: []string{"CAP_NET_BIND_SERVICE"},
 	}, got.Service)
 
-	newest, ok := got.Lock.Newest("amd64", nil)
+	newest, ok := got.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	require.True(t, ok)
 	assert.Equal(t, "2.11.9", newest.Version)
 

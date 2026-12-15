@@ -48,6 +48,11 @@ type Request struct {
 	// Name defaults to the recipe's name. A second instance of an app needs
 	// one of its own.
 	Name string
+	// Source is the kind of source the instance runs from, one its recipe
+	// declares: a download, or an image, which runs in a container. With
+	// none, an instance keeps the one it runs from and a new one takes the
+	// recipe's default. An instance never moves from one to another.
+	Source string
 	// Version is a constraint: a version, a line of them such as 5.1, or
 	// latest, which none also means. An instance keeps the version it runs
 	// while that is within the constraint, and otherwise gets the newest
@@ -103,6 +108,11 @@ type instance struct {
 	version  string
 	variants map[string]string
 	artifact recipe.Artifact
+	// image is the image an instance in a container runs, and dataRoot the
+	// directory with its owner's data, which the container sees at the same
+	// path.
+	image    recipe.LockImage
+	dataRoot string
 	// custom is set for a build the user gave, whose URL and sha256 state
 	// keeps with the instance.
 	custom bool
@@ -157,12 +167,12 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		return nil, errors.MarkInvalid(errors.Wrap(err, "could not use instance name"))
 	}
 
-	recorded, source, err := e.recordedOwned(r, key)
+	recorded, source, err := e.recordedOwned(r, key, req.Source)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := e.checkRequires(r, key, recorded, req.Provided); err != nil {
+	if err := e.checkRequires(r, source, key, recorded, req.Provided); err != nil {
 		return nil, err
 	}
 
@@ -181,6 +191,10 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 
 	set, err := e.resolveRoute(i, req)
 	if err != nil {
+		return nil, err
+	}
+
+	if set, err = e.resolveDataRoot(i, set); err != nil {
 		return nil, err
 	}
 
@@ -203,13 +217,32 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		return nil, err
 	}
 
+	e.setValues(i)
+	i.setRoute()
+	i.setDataRoot()
+
+	if err := e.resolveSecrets(i, req); err != nil {
+		return nil, err
+	}
+
+	return i, nil
+}
+
+// setValues gives an owner's instance the values its recipe's templates
+// are rendered with.
+func (e *Engine) setValues(i *instance) {
 	i.values = map[string]string{
-		recipe.VarInstance:  key.Name,
-		recipe.VarOwner:     key.Owner,
-		recipe.VarHome:      owner.Home,
+		recipe.VarInstance:  i.key.Name,
+		recipe.VarOwner:     i.key.Owner,
+		recipe.VarHome:      i.owner.Home,
 		recipe.VarConfigDir: i.configDir(),
-		recipe.VarBin:       filepath.Join(e.link(key), "bin"),
 		recipe.VarVersion:   i.version,
+	}
+
+	// An instance in a container has no program on the machine. A recipe
+	// with an image keeps the variable out of all the two kinds share.
+	if !i.contained() {
+		i.values[recipe.VarBin] = filepath.Join(e.link(i.key), "bin")
 	}
 
 	for name, value := range i.inputs {
@@ -219,19 +252,16 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	for name, value := range i.variants {
 		i.values[recipe.VarVariant(name)] = value
 	}
+}
 
-	i.setRoute()
-
-	if err := e.resolveSecrets(i, req); err != nil {
-		return nil, err
-	}
-
-	return i, nil
+// contained reports whether the instance runs in a container.
+func (i *instance) contained() bool {
+	return i.source == recipe.SourceImage
 }
 
 // recordedOwned returns what is recorded of an owner's instance, nil for a
 // new one, and the kind of source it runs from.
-func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key) (*state.Instance, string, error) {
+func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key, asked string) (*state.Instance, string, error) {
 	if err := e.nameFree(key); err != nil {
 		return nil, "", err
 	}
@@ -245,7 +275,7 @@ func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key) (*state.Instance
 		return nil, "", err
 	}
 
-	source, err := sourceOf(r, recorded)
+	source, err := sourceOf(r, key, recorded, asked)
 	if err != nil {
 		return nil, "", err
 	}
@@ -280,16 +310,48 @@ func (e *Engine) checkRelease(r *recipe.Recipe, recorded *state.Instance) error 
 	return nil
 }
 
-// sourceOf returns the kind of source an owner's instance runs from, and
-// refuses the one the engine has no way to run: an image. An instance that
-// is there runs a download, and goes on doing so while its recipe lists one,
-// whatever the recipe's default has become. A new one takes the default.
-func sourceOf(r *recipe.Recipe, recorded *state.Instance) (string, error) {
-	if r.Source.Prebuilt != nil && (recorded != nil || r.Source.Default == recipe.SourcePrebuilt) {
-		return recipe.SourcePrebuilt, nil
+// sourceOf returns the kind of source an owner's instance runs from: the
+// one the request names, then the one the instance runs from, then the
+// recipe's default.
+//
+// An instance stays on the kind it runs from, whatever the recipe's default
+// has become. Moving one to another kind would change what holds its
+// program, its unit and the paths its app sees, all at once, with data on
+// the way that an undo has to put back. So a request that names another
+// kind is refused, and the way there is a remove and an install, which keeps
+// the config directory.
+func sourceOf(r *recipe.Recipe, key state.Key, recorded *state.Instance, asked string) (string, error) {
+	if err := checkSource(r, asked); err != nil {
+		return "", err
 	}
 
-	return "", errors.Invalid("recipe %s installs from an image, and this brrito runs no containers", r.Name)
+	if recorded == nil {
+		return cmp.Or(asked, r.Source.Default), nil
+	}
+
+	// State from before brrito ran containers is of a download.
+	running := cmp.Or(recorded.Source, recipe.SourcePrebuilt)
+
+	if asked != "" && asked != running {
+		return "", errors.Invalid("instance %s runs from the recipe's %s source, and brrito moves no instance to another: remove it and install it with --source %s, which keeps its config directory", key, running, asked)
+	}
+
+	if !slices.Contains(r.Source.Kinds(), running) {
+		return "", errors.Invalid("instance %s runs from the %s source, which recipe %s no longer has: remove it and install it again, which keeps its config directory", key, running, r.Name)
+	}
+
+	return running, nil
+}
+
+// checkSource refuses a kind of source the recipe does not declare.
+func checkSource(r *recipe.Recipe, asked string) error {
+	kinds := r.Source.Kinds()
+
+	if asked != "" && !slices.Contains(kinds, asked) {
+		return errors.Invalid("recipe %s has no source '%s': it has %s", r.Name, asked, strings.Join(kinds, " and "))
+	}
+
+	return nil
 }
 
 // resolveMachine resolves a request for an app that is installed once for the
@@ -349,6 +411,10 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 // an app takes and against the instances that are there, and returns what
 // is recorded of its own.
 func (e *Engine) checkMachine(r *recipe.Recipe, key state.Key, req Request) (*state.Instance, error) {
+	if err := checkSource(r, req.Source); err != nil {
+		return nil, err
+	}
+
 	switch {
 	case req.Owner != "":
 		return nil, errors.Invalid("recipe %s is installed once for the machine, and takes no owner", r.Name)
@@ -371,7 +437,7 @@ func (e *Engine) checkMachine(r *recipe.Recipe, key state.Key, req Request) (*st
 		return nil, err
 	}
 
-	if err := e.checkRequires(r, key, recorded, req.Provided); err != nil {
+	if err := e.checkRequires(r, r.Source.Default, key, recorded, req.Provided); err != nil {
 		return nil, err
 	}
 
@@ -542,6 +608,9 @@ func unitName(key state.Key) string {
 // or the one brrito writes. It is empty for an app with no service.
 func (i *instance) unit() string {
 	switch {
+	// A container's unit has the name a native instance's has.
+	case i.contained():
+		return unitName(i.key)
 	case i.recipe.Service == nil:
 		return ""
 	case i.recipe.Service.Unit != "":
@@ -557,6 +626,11 @@ func (i *instance) unit() string {
 // install with a version moves an instance off one.
 func (e *Engine) resolveBuild(i *instance, req Request) error {
 	switch {
+	// The lock pins an image by its digest, and brrito runs no other.
+	case i.contained() && (req.URL != "" || req.SHA256 != ""):
+		return errors.Invalid("instance %s runs from an image, which the recipe's lock pins, and takes no url or sha256", i.key)
+	case i.contained():
+		return e.resolveVersion(i, req)
 	case req.URL != "":
 		return e.resolveCustom(i, req)
 	case req.SHA256 != "":
@@ -745,10 +819,7 @@ func (e *Engine) resolveVersion(i *instance, req Request) error {
 	e.holdBack(i, req.Version)
 
 	version, listed := lock.Find(i.version)
-	if artifact, built := version.Artifact(e.arch, i.variants); listed && built {
-		i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
-		i.format = store.Format(i.recipe.Source.Prebuilt.Format)
-
+	if listed && e.useBuild(i, version) {
 		return nil
 	}
 
@@ -761,6 +832,38 @@ func (e *Engine) resolveVersion(i *instance, req Request) error {
 	}
 
 	return e.noBuild(i)
+}
+
+// useBuild points the instance at the lock's build of a version for the
+// machine and the variants, and reports whether the version has one: an
+// image for an instance in a container, and a download for any other.
+func (e *Engine) useBuild(i *instance, version recipe.LockVersion) bool {
+	if i.contained() {
+		image, built := version.Image(e.arch, i.variants)
+		i.image = image
+
+		return built
+	}
+
+	artifact, built := version.Artifact(e.arch, i.variants)
+	if !built {
+		return false
+	}
+
+	i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
+	i.format = store.Format(i.recipe.Source.Prebuilt.Format)
+
+	return true
+}
+
+// build is what an error calls the thing a version has or lacks for the
+// instance's kind of source.
+func (i *instance) build() string {
+	if i.contained() {
+		return "image"
+	}
+
+	return "build"
 }
 
 // pickVersion returns the version a request leads to, for an instance that
@@ -780,7 +883,7 @@ func (e *Engine) pickVersion(i *instance, req Request, running string) (string, 
 		return e.newerWithin(i, req.Version, running), nil
 	}
 
-	newest, found := lock.NewestWithin(req.Version, e.arch, i.variants)
+	newest, found := lock.NewestWithin(req.Version, i.source, e.arch, i.variants)
 
 	switch {
 	// Only a version known to be older is refused. One the lock cannot
@@ -790,13 +893,13 @@ func (e *Engine) pickVersion(i *instance, req Request, running string) (string, 
 	case found:
 		return newest.Version, nil
 	case req.Version == "" || req.Version == recipe.Latest:
-		return "", errors.Invalid("recipe %s has no %s build%s", i.recipe.Name, e.arch, withVariants(i.variants))
+		return "", errors.Invalid("recipe %s has no %s %s%s", i.recipe.Name, e.arch, i.build(), withVariants(i.variants))
 	}
 
 	// No version within the constraint has a build. resolveVersion says so
 	// for a version the lock lists, and a line has no one version to name.
 	if _, listed := lock.Find(req.Version); !listed && lock.Lists(req.Version) {
-		return "", errors.Invalid("recipe %s has no %s build of a version within %s%s", i.recipe.Name, e.arch, req.Version, withVariants(i.variants))
+		return "", errors.Invalid("recipe %s has no %s %s of a version within %s%s", i.recipe.Name, e.arch, i.build(), req.Version, withVariants(i.variants))
 	}
 
 	return req.Version, nil
@@ -814,7 +917,7 @@ func (e *Engine) newerWithin(i *instance, constraint, running string) string {
 			continue
 		}
 
-		if _, built := version.Artifact(e.arch, i.variants); built {
+		if version.Has(i.source, e.arch, i.variants) {
 			return version.Version
 		}
 	}
@@ -829,7 +932,7 @@ func (e *Engine) holdBack(i *instance, constraint string) {
 		return
 	}
 
-	if newest, ok := i.recipe.Lock.Newest(e.arch, i.variants); ok && i.recipe.Lock.Newer(newest.Version, i.version) {
+	if newest, ok := i.recipe.Lock.Newest(i.source, e.arch, i.variants); ok && i.recipe.Lock.Newer(newest.Version, i.version) {
 		i.heldFrom = newest.Version
 	}
 }
@@ -845,8 +948,16 @@ func (e *Engine) noBuild(i *instance) error {
 
 	var built []string
 
+	if i.contained() {
+		for _, image := range version.Images {
+			if slices.Contains(image.Arch, e.arch) {
+				built = append(built, recipe.FormatVariants(image.Variants))
+			}
+		}
+	}
+
 	for _, artifact := range version.Prebuilt {
-		if artifact.Arch == e.arch {
+		if !i.contained() && artifact.Arch == e.arch {
 			built = append(built, recipe.FormatVariants(artifact.Variants))
 		}
 	}
@@ -857,15 +968,15 @@ func (e *Engine) noBuild(i *instance) error {
 		hints = append(hints, "version "+i.version+" has "+strings.Join(built, " or "))
 	}
 
-	if newest, ok := i.recipe.Lock.Newest(e.arch, i.variants); ok {
+	if newest, ok := i.recipe.Lock.Newest(i.source, e.arch, i.variants); ok {
 		hints = append(hints, "the newest version"+cmp.Or(withVariants(i.variants), " with one")+" is "+newest.Version)
 	}
 
 	if len(hints) == 0 {
-		return errors.Invalid("recipe %s has no %s build of version %s%s", i.recipe.Name, e.arch, i.version, withVariants(i.variants))
+		return errors.Invalid("recipe %s has no %s %s of version %s%s", i.recipe.Name, e.arch, i.build(), i.version, withVariants(i.variants))
 	}
 
-	return errors.Invalid("recipe %s has no %s build of version %s%s: %s", i.recipe.Name, e.arch, i.version, withVariants(i.variants), strings.Join(hints, ", and "))
+	return errors.Invalid("recipe %s has no %s %s of version %s%s: %s", i.recipe.Name, e.arch, i.build(), i.version, withVariants(i.variants), strings.Join(hints, ", and "))
 }
 
 // resolveRunning takes the build of the version an instance runs from state,
@@ -879,16 +990,9 @@ func (e *Engine) noBuild(i *instance) error {
 // changes the names, and the instance still runs the same build.
 func (e *Engine) resolveRunning(i *instance) error {
 	if maps.Equal(i.variants, i.keptVariants()) {
-		running, err := e.recordedArtifact(i.recorded)
-		if err != nil {
+		kept, err := e.keepRunning(i)
+		if err != nil || kept {
 			return err
-		}
-
-		if running != nil {
-			i.artifact = recipe.Artifact{URL: running.URL, SHA256: running.SHA256}
-			i.bins, i.format = running.Bins, running.Format
-
-			return nil
 		}
 	}
 
@@ -898,9 +1002,9 @@ func (e *Engine) resolveRunning(i *instance) error {
 
 	// The version is the one the instance runs, whether the request named it
 	// or not, so the error names one to move to.
-	newest, ok := i.recipe.Lock.Newest(e.arch, i.variants)
+	newest, ok := i.recipe.Lock.Newest(i.source, e.arch, i.variants)
 	if !ok {
-		return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s build%s", i.key, i.recipe.Name, i.version, e.arch, withVariants(i.variants))
+		return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s %s%s", i.key, i.recipe.Name, i.version, e.arch, i.build(), withVariants(i.variants))
 	}
 
 	return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
@@ -914,6 +1018,53 @@ func withVariants(variants map[string]string) string {
 	}
 
 	return " with " + recipe.FormatVariants(variants)
+}
+
+// keepRunning points the instance at the build state recorded of the
+// version it runs, and reports whether state holds one.
+func (e *Engine) keepRunning(i *instance) (bool, error) {
+	if i.contained() {
+		running, err := e.recordedImage(i.recorded)
+		if err != nil || running == nil {
+			return false, err
+		}
+
+		_, digest, _ := strings.Cut(running.ByDigest, "@")
+		i.image = recipe.LockImage{Image: running.Image, Digest: digest}
+
+		return true, nil
+	}
+
+	running, err := e.recordedArtifact(i.recorded)
+	if err != nil || running == nil {
+		return false, err
+	}
+
+	i.artifact = recipe.Artifact{URL: running.URL, SHA256: running.SHA256}
+	i.bins, i.format = running.Bins, running.Format
+
+	return true, nil
+}
+
+// recordedImage returns the image of the version state says the instance
+// runs, or nil when state holds none.
+func (e *Engine) recordedImage(recorded *state.Instance) (*resource.Image, error) {
+	for _, r := range recorded.Resources {
+		if r.Kind != resource.KindImage {
+			continue
+		}
+
+		loaded, err := e.load(r)
+		if err != nil {
+			return nil, err
+		}
+
+		if image, ok := loaded.(*resource.Image); ok && image.Version == recorded.Version {
+			return image, nil
+		}
+	}
+
+	return nil, nil //nolint:nilnil // No image on record is an answer, not an error.
 }
 
 // recordedArtifact returns the artifact of the version state says the

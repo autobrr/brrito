@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -155,7 +157,32 @@ func (u *Unit) refused(ctx context.Context) error {
 	return errors.New("could not load unit %s: Quadlet made no unit of %s: %s", u.Name, u.Path(), strings.Join(refusals, "; "))
 }
 
-// quadletPath is where the Quadlet file of a unit is.
-func quadletPath(unit string) string {
+// QuadletPath is where the Quadlet file of a unit is.
+func QuadletPath(unit string) string {
 	return filepath.Join(quadletDir, strings.TrimSuffix(unit, serviceSuffix)+quadletSuffix)
+}
+
+// QuadletImage returns the image a Quadlet file names, as brrito writes it,
+// and nothing for a file that names none. It is to a container what the
+// target of the link is to a program in the store: what says which build
+// the instance runs.
+func QuadletImage(content []byte) string {
+	for line := range strings.SplitSeq(string(content), "\n") {
+		if image, ok := strings.CutPrefix(strings.TrimSpace(line), "Image="); ok {
+			return strings.TrimSpace(image)
+		}
+	}
+
+	return ""
+}
+
+// UnitImage returns the image a container's unit named when the snapshot
+// was taken, and nothing for a unit that had no file.
+func UnitImage(snapshot jsontext.Value) (string, error) {
+	var found unitSnapshot
+	if err := json.Unmarshal(snapshot, &found); err != nil {
+		return "", errors.Wrap(err, "could not read snapshot of unit")
+	}
+
+	return QuadletImage(found.Content), nil
 }

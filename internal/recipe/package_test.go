@@ -45,7 +45,7 @@ func TestParse_Package(t *testing.T) {
 	// The lock is there and lists nothing, so a reader of it finds no build.
 	assert.Equal(t, &Lock{Schema: LockSchemaVersion}, got.Lock)
 
-	_, ok := got.Lock.Newest("amd64", nil)
+	_, ok := got.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.False(t, ok)
 
 	assert.Equal(t, []string{"instance"}, got.Variables())

@@ -178,7 +178,7 @@ func TestParse_Image_Only(t *testing.T) {
 	assert.Equal(t, "registry.example.com:5000/boxed/boxed:2.0.0-arm64", arm.Image)
 
 	// The readers of downloads find none.
-	_, ok = got.Lock.Newest("amd64", nil)
+	_, ok = got.Lock.Newest(SourcePrebuilt, "amd64", nil)
 	assert.False(t, ok)
 }
 
@@ -339,6 +339,12 @@ func TestParse_Image_Errors(t *testing.T) {
 			from:    `owner  = "user"`,
 			to:      "owner  = \"user\"\ntag    = \"latest\"",
 			wantErr: "could not parse recipe.toml: unknown key",
+		},
+		{
+			name:    "an_input_named_as_the_data_root",
+			from:    "[inputs.host]",
+			to:      "[inputs.data_root]\ntype    = \"string\"\ndefault = \"/srv\"\n\n[inputs.host]",
+			wantErr: "input 'data_root' has the name of the setting every app from an image takes",
 		},
 		{
 			name:    "default_not_declared",
@@ -1007,4 +1013,71 @@ func TestParse_Image_LockDefault(t *testing.T) {
 		_, err := Parse(toFS(files))
 		assert.ErrorContains(t, err, "versions.lock: no version has an image, and image is the recipe's default source")
 	})
+}
+
+// The lock's readers go by a kind of source: the newest version of an image
+// is the newest that has one, whatever downloads the versions beside it have.
+func TestLock_Newest_Kinds(t *testing.T) {
+	files := newImageFS(t)
+
+	// A version newer than any image, with a download alone.
+	files["versions.lock"] = strings.Replace(files["versions.lock"], "[[version]]", `[[version]]
+version = "1.93.0"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/autobrr/releases/download/v1.93.0/autobrr_1.93.0_linux_x86_64.tar.gz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[[version]]`, 1)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+
+	download, ok := got.Lock.Newest(SourcePrebuilt, "amd64", nil)
+	require.True(t, ok)
+	assert.Equal(t, "1.93.0", download.Version)
+
+	image, ok := got.Lock.Newest(SourceImage, "amd64", nil)
+	require.True(t, ok)
+	assert.Equal(t, "1.92.0", image.Version)
+
+	assert.True(t, image.Has(SourceImage, "arm64", nil))
+	assert.True(t, image.Has(SourcePrebuilt, "amd64", nil))
+	assert.False(t, download.Has(SourceImage, "amd64", nil))
+	assert.False(t, image.Has(SourcePackage, "amd64", nil))
+	assert.False(t, image.Has(SourceImage, "riscv64", nil))
+
+	_, ok = got.Lock.NewestWithin("1.93", SourceImage, "amd64", nil)
+	assert.False(t, ok)
+
+	within, ok := got.Lock.NewestWithin("1", SourceImage, "amd64", nil)
+	require.True(t, ok)
+	assert.Equal(t, "1.92.0", within.Version)
+
+	_, ok = got.Lock.Newest(SourcePackage, "amd64", nil)
+	assert.False(t, ok)
+}
+
+// An instance from an image cannot run without what runs a container, which
+// no recipe has to say. One from a download of the same recipe can.
+func TestRecipe_RequiresFor(t *testing.T) {
+	got, err := Parse(toFS(newImageFS(t)))
+	require.NoError(t, err)
+
+	assert.Empty(t, got.RequiresFor(SourcePrebuilt))
+	assert.Empty(t, got.RequiresFor(""), "no kind is the default, which is the download")
+	assert.Equal(t, []string{CapabilityContainerRuntime}, got.RequiresFor(SourceImage))
+	assert.Equal(t, []string{CapabilityContainerRuntime}, got.Needs(SourceImage))
+	assert.Empty(t, got.Requires, "the recipe's own list is left as it is")
+
+	only, err := Parse(toFS(newImageOnlyFS()))
+	require.NoError(t, err)
+	assert.Equal(t, []string{CapabilityContainerRuntime}, only.RequiresFor(""))
+
+	// A recipe that names it is not given it twice.
+	files := withCapabilities(t, `requires = ["container-runtime"]`)
+	named, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.Equal(t, []string{CapabilityContainerRuntime}, named.RequiresFor(SourceImage))
 }

@@ -4,6 +4,7 @@
 package recipe
 
 import (
+	"cmp"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -460,6 +461,12 @@ const CapabilityContainerRuntime = "container-runtime"
 // of the proxy. It is on unless set to false.
 const SetBasicAuth = "basic_auth"
 
+// SetDataRoot is the setting every instance that runs in a container takes
+// beside its inputs, as --set data_root=/srv/media: the directory with the
+// owner's downloads and library, which the container sees at the same path.
+// It is the owner's home unless set.
+const SetDataRoot = "data_root"
+
 // baseURLExpression is the base URL as a template names it.
 const baseURLExpression = "{{" + VarBaseURL + "}}"
 
@@ -822,17 +829,30 @@ func (r *Recipe) validateCapabilities() error {
 	return nil
 }
 
-// Needs returns the capabilities an instance of the recipe comes after in an
-// apply, and goes before in a remove: what it requires, and the proxy when
-// it has a route. An app with a route runs without a proxy, so that one is
-// no requirement, but a proxy that is installed first routes the app in the
-// same apply.
-func (r *Recipe) Needs() []string {
-	if r.Route == nil || slices.Contains(r.Requires, CapabilityProxy) {
+// RequiresFor returns the capabilities an instance of the recipe cannot run
+// without when it runs from a kind of source: what the recipe requires, and
+// for an image what runs a container. No kind stands for the default.
+func (r *Recipe) RequiresFor(source string) []string {
+	if cmp.Or(source, r.Source.Default) != SourceImage || slices.Contains(r.Requires, CapabilityContainerRuntime) {
 		return r.Requires
 	}
 
-	return append(slices.Clone(r.Requires), CapabilityProxy)
+	return append(slices.Clone(r.Requires), CapabilityContainerRuntime)
+}
+
+// Needs returns the capabilities an instance of the recipe comes after in an
+// apply, and goes before in a remove: what it requires from its kind of
+// source, and the proxy when it has a route. An app with a route runs
+// without a proxy, so that one is no requirement, but a proxy that is
+// installed first routes the app in the same apply.
+func (r *Recipe) Needs(source string) []string {
+	requires := r.RequiresFor(source)
+
+	if r.Route == nil || slices.Contains(requires, CapabilityProxy) {
+		return requires
+	}
+
+	return append(slices.Clone(requires), CapabilityProxy)
 }
 
 func (r *Recipe) validateHomepage() error {
@@ -1074,6 +1094,16 @@ func (r *Recipe) validateImage() error {
 		return err
 	}
 
+	// Where the owner's data is mounted is set as an input is, with a name
+	// every instance in a container shares.
+	if _, ok := r.Inputs[SetDataRoot]; ok {
+		return errors.New("input '%s' has the name of the setting every app from an image takes", SetDataRoot)
+	}
+
+	if _, ok := r.Variants[SetDataRoot]; ok {
+		return errors.New("variant '%s' has the name of the setting every app from an image takes", SetDataRoot)
+	}
+
 	if image.Owner != ImageOwnerUser && image.Owner != ImageOwnerPUID {
 		return errors.New("source.image owner '%s' must be %s, for an image that runs as any user, or %s, for one that takes %s and %s", image.Owner, ImageOwnerUser, ImageOwnerPUID, EnvPUID, EnvPGID)
 	}
@@ -1102,6 +1132,29 @@ func validateRepository(repository string) error {
 
 	if registry == dockerHub && !strings.Contains(name, "/") {
 		return errors.New("source.image image '%s' is %s/library/%s on Docker Hub: write it out", repository, dockerHub, name)
+	}
+
+	return nil
+}
+
+// CheckMount holds a directory of the machine that a container sees at its
+// own path to what a volume can name and an image can spare. A colon parts
+// the two ends of a volume, and a quote, a space, a dollar or a percent sign
+// would each need another escape on the way through Quadlet and systemd. A
+// directory every image has files of its own in would hide them.
+func CheckMount(dir string) error {
+	if !rxpMountPath.MatchString(dir) || path.Clean(dir) != dir || len(dir) > maxMountPath {
+		return errors.New("must be an absolute path of letters, digits, dots, underscores and hyphens")
+	}
+
+	if slices.Contains(systemDirs, dir) {
+		return errors.New("is a directory every image has files of its own in")
+	}
+
+	for _, tree := range systemTrees {
+		if dir == tree || strings.HasPrefix(dir, tree+"/") {
+			return errors.New("is in %s, which the container runtime fills", tree)
+		}
 	}
 
 	return nil

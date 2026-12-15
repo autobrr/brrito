@@ -23,6 +23,15 @@ name of its own. An app that comes as a package of the distro, such as nginx,
 is installed once for the machine: it takes no --owner, --name, --version or
 --url, and gets the version the release ships.
 
+An app that also comes as a container image runs in a container with
+--source image, which needs Podman: brrito install podman. The container is
+on the machine's own network and runs under systemd, as brrito-<name>.service,
+like any other instance. It sees the app's config directory and one directory
+with the owner's data, at the path it has on the machine: the owner's home,
+or the one --set data_root names. An instance stays on the source it was
+installed from. To move one, remove it and install it with the other source,
+which keeps its config directory.
+
 An install that fails puts back everything it changed, short of removing a
 package it installed, which it leaves to apt autoremove. One exception is a
 hook that fails on an instance that was installed before: the rest of the
@@ -71,6 +80,7 @@ func CommandInstall(a *app) *cobra.Command {
 	var (
 		owner   string
 		name    string
+		source  string
 		version string
 		url     string
 		sha256  string
@@ -82,6 +92,7 @@ func CommandInstall(a *app) *cobra.Command {
 
 	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo, and none for an app from a package)")
 	command.Flags().StringVar(&name, "name", "", "instance name (default: the recipe's name)")
+	command.Flags().StringVar(&source, "source", "", "what the app is installed from, such as prebuilt or image, which runs it in a container (default: the one it was installed from, or the recipe's default)")
 	command.Flags().StringVar(&version, "version", "", "version to install and to keep to: a version, a line such as 5.3, or latest (default: the one installed, or the newest built for the variants), or with --url a name for the build (default: the name the build has, or custom)")
 	command.Flags().StringVar(&url, "url", "", "install the build at this https URL or absolute path, in place of the recipe's")
 	command.Flags().StringVar(&sha256, "sha256", "", "sha256 of the build --url names")
@@ -110,6 +121,7 @@ func CommandInstall(a *app) *cobra.Command {
 			Recipe:    args[0],
 			Owner:     owner,
 			Name:      name,
+			Source:    source,
 			Version:   version,
 			Set:       set,
 			URL:       url,

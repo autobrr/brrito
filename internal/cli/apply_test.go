@@ -328,7 +328,7 @@ func TestApply_DryRun(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist)
 
 	out := mustRun(t, a, "apply", "--config=/root/brrito.toml", "--dry-run", "--output=json")
-	assert.Contains(t, out, `"owner":"ze0s","name":"demo","recipe":"demo","version":"2.0.0"`)
+	assert.Contains(t, out, `"owner":"ze0s","name":"demo","recipe":"demo","source":"prebuilt","version":"2.0.0"`)
 }
 
 func indent(text string) string {

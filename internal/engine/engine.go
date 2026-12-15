@@ -64,6 +64,10 @@ type machine interface {
 	ReloadUnit(ctx context.Context, name string) error
 	ResetFailedUnit(ctx context.Context, name string) error
 
+	ImageExists(ctx context.Context, reference string) (bool, error)
+	PullImage(ctx context.Context, reference string) error
+	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
+	QuadletErrors(ctx context.Context) ([]string, error)
 	Packages(ctx context.Context, names []string) ([]host.Package, error)
 	UpdatePackageLists(ctx context.Context) error
 	InstallPackages(ctx context.Context, names []string) error

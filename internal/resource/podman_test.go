@@ -180,13 +180,13 @@ func TestImage_Failures(t *testing.T) {
 	_, err = LoadImage(f, testPinned, []byte(`{"image":7}`))
 	require.ErrorContains(t, err, "could not read image from state: "+testPinned)
 
-	// A machine whose Podman is gone says so, and not that the image is.
+	// A machine without Podman has no image, which a plan may be made of
+	// before the run that installs Podman. The pull says what is missing.
 	f.RemovePackage("podman")
 
 	i := NewImage(f, testVersion, testImage, testDigest)
 
-	_, err = i.Diff(t.Context())
-	require.ErrorIs(t, err, host.ErrNoPodman)
+	assert.Equal(t, Change{Action: ActionCreate}, diff(t, i))
 	require.ErrorIs(t, i.Apply(t.Context()), host.ErrNoPodman)
 }
 

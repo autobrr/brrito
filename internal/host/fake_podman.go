@@ -46,6 +46,15 @@ func (f *Fake) PutImage(reference string) {
 	f.images[imageKey(reference)] = struct{}{}
 }
 
+// DropImage takes an image out of the machine's storage, as podman rmi or
+// a prune does.
+func (f *Fake) DropImage(reference string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	delete(f.images, imageKey(reference))
+}
+
 // FailPulls makes every later pull fail with err, as a registry that is
 // down does, and nil lets them through again.
 func (f *Fake) FailPulls(err error) {

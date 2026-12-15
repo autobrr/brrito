@@ -56,6 +56,7 @@ ze0s/second: ok
 		"owner": "ze0s",
 		"name": "demo",
 		"recipe": "demo",
+		"source": "prebuilt",
 		"version": "2.0.0",
 		"inputs": {"port": "7474"},
 		"health": "http://127.0.0.1:7474/healthz",

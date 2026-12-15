@@ -91,11 +91,11 @@ func (l *Lock) Find(version string) (LockVersion, bool) {
 	return LockVersion{}, false
 }
 
-// Newest returns the newest version that has an artifact for arch and the
-// variant values.
-func (l *Lock) Newest(arch string, variants map[string]string) (LockVersion, bool) {
+// Newest returns the newest version that has a build of a kind of source
+// for arch and the variant values.
+func (l *Lock) Newest(kind, arch string, variants map[string]string) (LockVersion, bool) {
 	for _, v := range l.Versions {
-		if _, ok := v.Artifact(arch, variants); ok {
+		if v.Has(kind, arch, variants) {
 			return v, true
 		}
 	}
@@ -130,15 +130,11 @@ func (l *Lock) Within(constraint, version string) bool {
 	return strings.HasPrefix(version, constraint+".")
 }
 
-// NewestWithin returns the newest version within a constraint that has an
-// artifact for arch and the variant values.
-func (l *Lock) NewestWithin(constraint, arch string, variants map[string]string) (LockVersion, bool) {
+// NewestWithin returns the newest version within a constraint that has a
+// build of a kind of source for arch and the variant values.
+func (l *Lock) NewestWithin(constraint, kind, arch string, variants map[string]string) (LockVersion, bool) {
 	for _, v := range l.Versions {
-		if !l.Within(constraint, v.Version) {
-			continue
-		}
-
-		if _, ok := v.Artifact(arch, variants); ok {
+		if l.Within(constraint, v.Version) && v.Has(kind, arch, variants) {
 			return v, true
 		}
 	}
@@ -195,6 +191,23 @@ func leadingNumbers(version string) []uint64 {
 	}
 
 	return numbers
+}
+
+// Has reports whether the version has a build of a kind of source for arch
+// and the variant values: a download for prebuilt, and an image for image.
+func (v LockVersion) Has(kind, arch string, variants map[string]string) bool {
+	switch kind {
+	case SourcePrebuilt:
+		_, ok := v.Artifact(arch, variants)
+
+		return ok
+	case SourceImage:
+		_, ok := v.Image(arch, variants)
+
+		return ok
+	default:
+		return false
+	}
 }
 
 // Artifact returns the version's artifact for arch and the variant values.

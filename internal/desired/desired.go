@@ -43,6 +43,9 @@ type Instance struct {
 	Owner string
 	// Name defaults to the recipe's name.
 	Name string
+	// Source is --source: the kind of source the instance runs from, one
+	// the recipe declares. With none it is the recipe's default.
+	Source string
 	// Version, URL and SHA256 are --version, --url and --sha256. The version
 	// is a constraint: a version, a line such as 5.1, or latest. With none of
 	// the three the instance keeps the build it runs, or a new one gets the
@@ -66,6 +69,7 @@ type instanceTOML struct {
 	Recipe  string         `toml:"recipe"`
 	Owner   string         `toml:"owner,omitempty"`
 	Name    string         `toml:"name,omitempty"`
+	Source  string         `toml:"source,omitempty"`
 	Version string         `toml:"version,omitempty"`
 	URL     string         `toml:"url,omitempty"`
 	SHA256  string         `toml:"sha256,omitempty"`
@@ -121,6 +125,7 @@ func parse(name string, data []byte) (*File, error) {
 			Recipe:  entry.Recipe,
 			Owner:   entry.Owner,
 			Name:    entry.Name,
+			Source:  entry.Source,
 			Version: entry.Version,
 			URL:     entry.URL,
 			SHA256:  entry.SHA256,
@@ -146,7 +151,7 @@ func parse(name string, data []byte) (*File, error) {
 }
 
 // instanceKeys are the keys of an [[instance]] table.
-var instanceKeys = []string{"recipe", "owner", "name", "version", "url", "sha256", "set"}
+var instanceKeys = []string{"recipe", "owner", "name", "source", "version", "url", "sha256", "set"}
 
 // checkKeys holds a file to its keys as brrito writes them. The decoder takes a
 // key in any case, so it reads `Recipe` as `recipe`, and of the two in one
@@ -331,7 +336,7 @@ func (o *ordering) ready(n int) bool {
 		return true
 	}
 
-	for _, capability := range o.recipes[n].Needs() {
+	for _, capability := range o.recipes[n].Needs(o.entries[n].Source) {
 		listed, ahead := false, false
 
 		for m := range o.entries {
@@ -380,6 +385,10 @@ func (o *ordering) left() []string {
 // none and goes by its recipe's name, and one that comes as a package gets
 // the version its package has.
 func CheckEntry(r *recipe.Recipe, entry Instance) error {
+	if err := checkSource(r, entry); err != nil {
+		return err
+	}
+
 	if !r.Machine() {
 		if entry.Owner == "" {
 			return errors.Invalid("no owner")
@@ -395,6 +404,23 @@ func CheckEntry(r *recipe.Recipe, entry Instance) error {
 		return errors.Invalid("recipe %s is installed once for the machine, as %s, and takes no other name", r.Name, r.Name)
 	case r.Packaged() && (entry.Version != "" || entry.URL != "" || entry.SHA256 != ""):
 		return errors.Invalid("recipe %s installs the package %s in the version this machine's release ships, and takes no version, url or sha256", r.Name, r.Source.Package.Name)
+	}
+
+	return nil
+}
+
+// checkSource holds an entry's source to the kinds its recipe declares, and
+// an entry that runs from an image to having no build of the user's: an image
+// is pinned by the recipe's lock alone.
+func checkSource(r *recipe.Recipe, entry Instance) error {
+	kinds := r.Source.Kinds()
+
+	if entry.Source != "" && !slices.Contains(kinds, entry.Source) {
+		return errors.Invalid("recipe %s has no source '%s': it has %s", r.Name, entry.Source, strings.Join(kinds, " and "))
+	}
+
+	if cmp.Or(entry.Source, r.Source.Default) == recipe.SourceImage && (entry.URL != "" || entry.SHA256 != "") {
+		return errors.Invalid("recipe %s runs from an image here, which its lock pins, and takes no url or sha256", r.Name)
 	}
 
 	return nil
@@ -432,6 +458,7 @@ func (f *File) Encode() ([]byte, error) {
 			Recipe:  entry.Recipe,
 			Owner:   entry.Owner,
 			Name:    entry.Name,
+			Source:  entry.Source,
 			Version: entry.Version,
 			URL:     entry.URL,
 			SHA256:  entry.SHA256,
@@ -484,7 +511,7 @@ func (f *File) Equal(other *File) bool {
 // Equal reports whether two entries ask for the same.
 func (i Instance) Equal(other Instance) bool {
 	return i.Recipe == other.Recipe && i.Owner == other.Owner && i.Name == other.Name &&
-		i.Version == other.Version && i.URL == other.URL && i.SHA256 == other.SHA256 &&
+		i.Source == other.Source && i.Version == other.Version && i.URL == other.URL && i.SHA256 == other.SHA256 &&
 		maps.Equal(i.Set, other.Set)
 }
 
@@ -508,6 +535,8 @@ func (f *File) index(key state.Key) int {
 // adds one, and returns the entry as it now is. The flags change an entry as
 // they change an installed instance: a url moves it onto a custom build, a
 // version alone moves it off one, and each value set replaces the one before.
+// A source replaces the entry's, which the engine then refuses for an
+// instance that runs from another.
 // Every error it returns is bad input.
 func (f *File) Ask(asked Instance) (Instance, error) {
 	entry, err := f.ask(asked)
@@ -546,6 +575,10 @@ func (f *File) ask(asked Instance) (Instance, error) {
 	entry := f.Instances[n]
 	if entry.Recipe != asked.Recipe {
 		return Instance{}, errors.New("instance %s is %s, not %s", entry.Key(), entry.Recipe, asked.Recipe)
+	}
+
+	if asked.Source != "" {
+		entry.Source = asked.Source
 	}
 
 	switch {
@@ -619,11 +652,35 @@ func FromState(instances []state.Instance, recipes map[string]*recipe.Recipe) *F
 			entry.Name = instance.Name
 		}
 
+		// The recipe's default can change, and the instance stays on what
+		// it runs from. With no recipe nothing says what the default is.
+		if r := recipes[instance.Recipe]; r == nil || instance.Source != r.Source.Default {
+			entry.Source = instance.Source
+		}
+
 		entry.Set = set(instance, recipes[instance.Recipe])
 		f.Instances = append(f.Instances, entry)
 	}
 
 	return f
+}
+
+// setting reports whether a value state keeps with an instance's inputs is
+// a setting brrito has for every recipe of a kind, which the instance moved
+// off its default.
+func setting(instance state.Instance, r *recipe.Recipe, name, value string) bool {
+	switch name {
+	// The login in front of a route is on unless the instance turned it
+	// off.
+	case recipe.SetBasicAuth:
+		return r.Route != nil && value == "false"
+	// State keeps the data root of an instance in a container only when it
+	// is not the owner's home.
+	case recipe.SetDataRoot:
+		return instance.Source == recipe.SourceImage
+	}
+
+	return false
 }
 
 // set is what of an instance's inputs and variants its entry sets: what
@@ -638,9 +695,7 @@ func set(instance state.Instance, r *recipe.Recipe) map[string]string {
 			continue
 		}
 
-		// The login in front of a route is on unless the instance turned
-		// it off, which state keeps with the inputs.
-		if name == recipe.SetBasicAuth && r.Route != nil && value == "false" {
+		if setting(instance, r, name, value) {
 			values[name] = value
 
 			continue

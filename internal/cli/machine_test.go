@@ -41,6 +41,7 @@ web is installed
 		"owner": "",
 		"name": "web",
 		"recipe": "web",
+		"source": "package",
 		"health": "http://127.0.0.1:80/",
 		"changes": false,
 		"steps": [
@@ -109,6 +110,7 @@ func TestStatus_Machine(t *testing.T) {
 	// brrito records no version of a package, which apt upgrades on its own.
 	assert.Equal(t, `Instance: web
 Recipe:   web
+Source:   package
 Unit:     nginx.service, active, enabled
 Health:   healthy at http://127.0.0.1:80/
 `, mustRun(t, a, "status", "web"))
@@ -117,6 +119,7 @@ Health:   healthy at http://127.0.0.1:80/
 		"owner": "",
 		"name": "web",
 		"recipe": "web",
+		"source": "package",
 		"version": "",
 		"inputs": {},
 		"unit": "nginx.service",
@@ -247,7 +250,7 @@ func TestInstall_Machine_NoService(t *testing.T) {
 kit   -      kit     -        -
 `, mustRun(t, a, "list"))
 
-	assert.Equal(t, "Instance: kit\nRecipe:   kit\n", mustRun(t, a, "status", "kit"))
+	assert.Equal(t, "Instance: kit\nRecipe:   kit\nSource:   package\n", mustRun(t, a, "status", "kit"))
 	assert.Equal(t, "kit: ok\n", mustRun(t, a, "doctor"))
 
 	assert.Equal(t, "keep package kit\nkit is removed\n", mustRun(t, a, "remove", "kit"))

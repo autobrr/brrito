@@ -90,8 +90,9 @@ type Plan struct {
 	// data is set when the apply changes the build an instance runs and the
 	// recipe names data files: the apply copies them first.
 	data *resource.Data
-	// build is the store directory of the build the apply puts the instance
-	// on, none for an instance that runs no artifact.
+	// build names the build the apply puts the instance on: its directory
+	// in the store, or the image of an instance in a container. It is empty
+	// for an instance with no data files to copy.
 	build string
 	// server is where the server that reads the routes goes, for a plan of
 	// a proxy.
@@ -171,9 +172,9 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 	}
 
 	// Only a recipe with data files has a copy that asks where the apply
-	// is headed, and such a recipe has an artifact.
+	// is headed, and such a recipe has an artifact or an image.
 	if i.recipe.Data != nil {
-		plan.build = e.store.Dir(i.storeArtifact())
+		plan.build = e.build(i)
 	}
 
 	return plan, nil
@@ -380,10 +381,7 @@ func (e *Engine) desired(i *instance) ([]managed, error) {
 
 	desired = append(desired, packages...)
 	desired = append(desired, e.user(i)...)
-
-	if !i.recipe.Packaged() {
-		desired = append(desired, resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact()))
-	}
+	desired = append(desired, e.program(i)...)
 
 	config, err := e.proxyConfig(i)
 	if err != nil {
@@ -472,9 +470,32 @@ func (e *Engine) user(i *instance) []managed {
 	return []managed{resource.NewUser(e.host, e.host, u.Name, u.Home), home}
 }
 
+// program builds what holds the app's program: the image of an instance in
+// a container, or the build in the store with the link to it. An app from a
+// package has its package for one.
+func (e *Engine) program(i *instance) []managed {
+	switch {
+	case i.contained():
+		return []managed{resource.NewImage(e.host, i.version, i.image.Image, i.image.Digest)}
+	case i.recipe.Packaged():
+		return nil
+	}
+
+	return []managed{resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact())}
+}
+
 // service builds the unit the instance runs as: the one its package ships,
 // or one brrito writes. A recipe without a service has none.
 func (e *Engine) service(i *instance) ([]managed, error) {
+	if i.contained() {
+		unit, err := e.containerUnit(i)
+		if err != nil {
+			return nil, err
+		}
+
+		return []managed{unit}, nil
+	}
+
 	switch {
 	case i.recipe.Service == nil:
 		return nil, nil
@@ -645,6 +666,49 @@ func dropAction(r managed, purge bool) Action {
 	return ActionDelete
 }
 
+// build names the build the instance is to run: its directory in the
+// store, or its image.
+func (e *Engine) build(i *instance) string {
+	if i.contained() {
+		return i.reference()
+	}
+
+	return e.store.Dir(i.storeArtifact())
+}
+
+// changesImage is changesBuild for an instance in a container. What says
+// which build it runs is its unit's file, which names the image, where a
+// native instance has its link.
+func (e *Engine) changesImage(i *instance) (bool, error) {
+	want := i.reference()
+
+	content, err := e.host.ReadFile(resource.QuadletPath(i.unit()))
+	if err == nil {
+		return resource.QuadletImage(content) != want, nil
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Wrap(err, "could not plan instance: %s", i.key)
+	}
+
+	for _, recorded := range i.recorded.Resources {
+		if recorded.Kind != resource.KindImage {
+			continue
+		}
+
+		loaded, err := e.load(recorded)
+		if err != nil {
+			return false, err
+		}
+
+		if image, ok := loaded.(*resource.Image); ok && image.Reference() != want {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 // changesBuild reports whether the apply moves the instance's link to
 // another build.
 //
@@ -656,6 +720,10 @@ func dropAction(r managed, purge bool) Action {
 // With no link there is nothing to say what the app ran last, and the
 // artifact state recorded is the best account of it.
 func (e *Engine) changesBuild(i *instance) (bool, error) {
+	if i.contained() {
+		return e.changesImage(i)
+	}
+
 	want := e.store.Dir(i.storeArtifact())
 
 	target, err := e.host.Readlink(e.link(i.key))
@@ -695,6 +763,8 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 	switch recorded.Kind {
 	case resource.KindArtifact:
 		r, err = resource.LoadArtifact(e.host, e.store, recorded.ID, recorded.Attrs)
+	case resource.KindImage:
+		r, err = resource.LoadImage(e.host, recorded.ID, recorded.Attrs)
 	case resource.KindDir:
 		r, err = resource.LoadDir(e.host, recorded.ID, recorded.Attrs)
 	case resource.KindFile:

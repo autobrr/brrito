@@ -182,6 +182,32 @@ var testSiteRecipe = strings.NewReplacer(
 	"default = 7474", "default = 7490",
 ).Replace(testRecipe)
 
+// testBoxedRecipe is the demo app as one that also comes as an image, and
+// testPodRecipe what runs a container.
+var testBoxedRecipe = strings.NewReplacer(
+	`name        = "demo"`, `name        = "boxed"`,
+	"default = 7474", "default = 7494",
+	"bins = [\"demo\"]\n", "bins = [\"demo\"]\n\n[source.image]\nimage  = \"registry.example.com/demo/boxed\"\nconfig = \"/config\"\nowner  = \"user\"\n",
+).Replace(testRecipe)
+
+const (
+	testBoxedImage = "registry.example.com/demo/boxed:2.0.0@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	testBoxedUnit  = "/etc/containers/systemd/brrito-boxed.container"
+)
+
+const testPodRecipe = `
+schema      = 1
+name        = "podman"
+description = "Container runtime"
+provides    = ["container-runtime"]
+
+[source]
+default = "package"
+
+[source.package]
+name = "podman"
+`
+
 // testEggRecipe and testHenRecipe each require what only the other provides.
 var (
 	testEggRecipe = strings.NewReplacer(
@@ -355,6 +381,10 @@ func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
 	f.AddMirrorPackage("shield")
 	f.ShipUnit("shield", "shield.service", true)
 
+	// And Podman, with a registry that has the image of the boxed app.
+	f.AddMirrorPackage("podman")
+	f.OfferImage(testBoxedImage)
+
 	// An app answers for as long as its unit runs. The tests install a
 	// second instance, which gets the next port up.
 	f.OnHTTP(func(url string) (int, error) {
@@ -369,6 +399,8 @@ func newTestApp(t *testing.T, only ...string) (*app, *host.Fake) {
 			unit = "brrito-site.service"
 		case strings.Contains(url, ":7491/"):
 			unit = "brrito-routed.service"
+		case strings.Contains(url, ":7494/"):
+			unit = "brrito-boxed.service"
 		}
 
 		if f.Unit(unit).Active != host.UnitActive {
@@ -405,6 +437,13 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 `
 	}
 
+	boxedLock := lock + `
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "registry.example.com/demo/boxed:2.0.0"
+digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+`
+
 	torrentLock := "schema = 1\n\n[[version]]\nversion = \"5.3.1\"\n" + torrentBuild("5.3.1", "2.1") +
 		"\n[[version]]\nversion = \"5.3.0\"\n" + torrentBuild("5.3.0", "2.1") + torrentBuild("5.3.0", "1.2")
 
@@ -423,6 +462,11 @@ sha256   = "` + hex.EncodeToString(sum[:]) + `"
 		"hooked/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
 		"hooked/templates/managed.conf": {Data: []byte("port={{inputs.port}}\n")},
 		"hooked/hooks/setup.sh":         {Data: []byte("#!/bin/bash\ntrue\n")},
+		"boxed/recipe.toml":             {Data: []byte(testBoxedRecipe)},
+		"boxed/versions.lock":           {Data: []byte(boxedLock)},
+		"boxed/templates/config.toml":   {Data: []byte("port = {{inputs.port}}\n")},
+		"boxed/templates/managed.conf":  {Data: []byte("port={{inputs.port}}\n")},
+		"podman/recipe.toml":            {Data: []byte(testPodRecipe)},
 		"web/recipe.toml":               {Data: []byte(testWebRecipe)},
 		"kit/recipe.toml":               {Data: []byte(testKitRecipe)},
 		"egg/recipe.toml":               {Data: []byte(testEggRecipe)},
