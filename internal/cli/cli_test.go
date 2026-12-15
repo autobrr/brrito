@@ -144,6 +144,9 @@ name        = "web"
 provides    = ["gateway"]
 description = "A web server from the distro's package"
 
+[unsupported]
+"ubuntu-22.04" = "it ships an nginx too old for the app"
+
 [source]
 default = "package"
 
