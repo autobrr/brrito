@@ -2,7 +2,10 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -129,7 +132,83 @@ func (f *Fake) pull(reference string) error {
 	return nil
 }
 
-func (f *Fake) QuadletRefusal(ctx context.Context, name string) (string, error) {
+// fakeQuadlet is what the fake's Quadlet makes of a file.
+type fakeQuadlet struct {
+	// name is the file's name in Quadlet's directory.
+	name string
+	data []byte
+	// image is what the [Container] section names to run.
+	image string
+	// wanted says the [Install] section names a target that starts the
+	// unit at boot.
+	wanted bool
+	// unread is why Quadlet could not read the file at all, and refused why
+	// it read the file and could make no unit of it.
+	unread  string
+	refused string
+}
+
+// unit is the service Quadlet makes of the file.
+func (q *fakeQuadlet) unit() string {
+	return strings.TrimSuffix(q.name, fakeQuadletSuffix) + serviceSuffix
+}
+
+// parseQuadlet reads a file the way Quadlet does, as far as the fake goes:
+// sections, keys with a value, and comments. It knows the mistakes of a
+// line that is none of those, of a key before the first section, and of a
+// file that names no image.
+//
+// A comment starts with a number sign. Podman 5 takes a semicolon too, and
+// Podman 4.9 cannot read a file with such a line, so the fake cannot either.
+func parseQuadlet(name string, data []byte) fakeQuadlet {
+	q := fakeQuadlet{name: name, data: data}
+	section, n := "", 0
+
+	for line := range strings.SplitSeq(string(data), "\n") {
+		n++
+
+		line = strings.TrimSpace(line)
+
+		switch {
+		case line == "", strings.HasPrefix(line, "#"):
+			continue
+		case strings.HasPrefix(line, ";"):
+			q.unread = fmt.Sprintf("file contains line %d: “%s” which is not a key-value pair, group, or comment", n, line)
+
+			return q
+		case strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]"):
+			section = line
+
+			continue
+		}
+
+		key, value, ok := strings.Cut(line, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+
+		switch {
+		case !ok:
+			q.unread = fmt.Sprintf("file contains line %d: “%s” which is not a key-value pair, group, or comment", n, line)
+
+			return q
+		case section == "":
+			q.unread = "key file does not start with a group"
+
+			return q
+		case section == "[Container]" && key == "Image":
+			q.image = value
+		case section == "[Install]" && (key == "WantedBy" || key == "RequiredBy"):
+			q.wanted = q.wanted || value != ""
+		}
+	}
+
+	if q.image == "" {
+		q.refused = fakeNoImage
+	}
+
+	return q
+}
+
+func (f *Fake) QuadletCheck(ctx context.Context, name string, content []byte) (string, error) {
 	f.m.Lock()
 	defer f.m.Unlock()
 
@@ -141,34 +220,75 @@ func (f *Fake) QuadletRefusal(ctx context.Context, name string) (string, error) 
 		return "", errors.Wrap(ErrNoPodman, "could not check container unit: %s", name)
 	}
 
-	at, err := f.existing(path.Join(fakeQuadletDir, name), true)
-	if err != nil || at.node.isDir() {
-		return "", nil //nolint:nilerr // Quadlet says nothing of a file it does not find.
-	}
+	q := parseQuadlet(name, content)
 
-	if _, ok := quadletImage(at.node.data); !ok {
-		return fakeNoImage, nil
-	}
-
-	return "", nil
+	return cmp.Or(q.unread, q.refused), nil
 }
 
-// quadletImage returns the image a Quadlet file names, and false for a file
-// that names none, which Quadlet makes no unit of.
-func quadletImage(data []byte) (string, bool) {
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if image, ok := strings.CutPrefix(strings.TrimSpace(line), "Image="); ok && image != "" {
-			return image, true
+func (f *Fake) QuadletErrors(ctx context.Context) ([]string, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Wrap(err, "could not check container units")
+	}
+
+	if !f.hasPodman() {
+		return nil, errors.Wrap(ErrNoPodman, "could not check container units")
+	}
+
+	var refusals []string
+
+	for _, q := range f.quadlets() {
+		switch {
+		case q.unread != "":
+			refusals = append(refusals, quadletLoading+path.Join(fakeQuadletDir, q.name)+`", `+q.unread)
+		case q.refused != "":
+			refusals = append(refusals, quadletConverting+q.name+`": `+q.refused)
 		}
 	}
 
-	return "", false
+	return refusals, nil
+}
+
+// quadlets returns what Quadlet makes of each container file in its
+// directory, in the order of their names. A symlink counts as what it leads
+// to, and one that leads to no file is a file Quadlet cannot read.
+func (f *Fake) quadlets() []fakeQuadlet {
+	dir, err := f.existing(fakeQuadletDir, true)
+	if err != nil || !dir.node.isDir() {
+		return nil
+	}
+
+	var files []fakeQuadlet
+
+	for _, name := range slices.Sorted(maps.Keys(dir.node.children)) {
+		if !strings.HasSuffix(name, fakeQuadletSuffix) {
+			continue
+		}
+
+		file, err := f.existing(path.Join(fakeQuadletDir, name), true)
+
+		switch {
+		case err != nil:
+			files = append(files, fakeQuadlet{name: name, unread: "no such file or directory"})
+		case file.node.isDir():
+			files = append(files, fakeQuadlet{name: name, unread: "is a directory"})
+		default:
+			files = append(files, parseQuadlet(name, file.node.data))
+		}
+	}
+
+	return files
 }
 
 // generate does what Quadlet does when systemd reloads: it makes a service
-// of every file in its directory that it can read, and drops the service of
-// a file that is gone. A machine without Podman has no Quadlet, and keeps no
-// such service.
+// of every file in its directory that names an image, and drops the service
+// of a file that is gone. A machine without Podman has no Quadlet, and keeps
+// no such service.
+//
+// The fake's Quadlet is Podman 5's. With one file it cannot read at all, it
+// makes no unit of any file, where Podman 4.9 passes over that one.
 func (f *Fake) generate() {
 	clear(f.generated)
 
@@ -176,31 +296,26 @@ func (f *Fake) generate() {
 		return
 	}
 
-	at, err := f.existing(fakeQuadletDir, true)
-	if err != nil || !at.node.isDir() {
+	files := f.quadlets()
+	if slices.ContainsFunc(files, func(q fakeQuadlet) bool { return q.unread != "" }) {
 		return
 	}
 
-	for name, file := range at.node.children {
-		unit, ok := strings.CutSuffix(name, fakeQuadletSuffix)
-		if !ok || file.isDir() {
+	for _, q := range files {
+		if q.refused != "" {
 			continue
 		}
 
-		if _, ok := quadletImage(file.data); !ok {
-			continue
-		}
-
-		f.generated[unit+".service"] = bytes.Clone(file.data)
+		f.generated[q.unit()] = bytes.Clone(q.data)
 
 		// The target that wants a unit has systemd hold it from the reload on.
-		f.unit(unit + ".service")
+		f.unit(q.unit())
 	}
 }
 
 // quadletSource returns the file a generated unit was made of, as it is now.
 func (f *Fake) quadletSource(unit string) ([]byte, bool) {
-	name := strings.TrimSuffix(unit, ".service") + fakeQuadletSuffix
+	name := strings.TrimSuffix(unit, serviceSuffix) + fakeQuadletSuffix
 
 	at, err := f.existing(path.Join(fakeQuadletDir, name), true)
 	if err != nil || at.node.isDir() {
@@ -213,10 +328,7 @@ func (f *Fake) quadletSource(unit string) ([]byte, bool) {
 // startContainer is what the start of a generated unit does before its
 // program runs: it pulls an image the storage does not hold.
 func (f *Fake) startContainer(definition []byte) error {
-	image, ok := quadletImage(definition)
-	if !ok {
-		return nil
-	}
+	image := parseQuadlet("", definition).image
 
 	if _, ok := f.images[imageKey(image)]; ok {
 		return nil

@@ -228,6 +228,10 @@ func (u *Unit) load(ctx context.Context, change Change) (bool, error) {
 	}
 
 	if write {
+		if err := u.check(ctx); err != nil {
+			return false, err
+		}
+
 		if err := u.write(u.content); err != nil {
 			return false, errors.Wrap(err, "could not write unit: %s", u.Name)
 		}

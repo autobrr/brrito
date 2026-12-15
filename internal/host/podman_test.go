@@ -37,7 +37,8 @@ const (
 type podmanMachine interface {
 	ImageExists(ctx context.Context, reference string) (bool, error)
 	PullImage(ctx context.Context, reference string) error
-	QuadletRefusal(ctx context.Context, name string) (string, error)
+	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
+	QuadletErrors(ctx context.Context) ([]string, error)
 
 	UnitState(ctx context.Context, name string) (UnitState, error)
 	ReloadUnits(ctx context.Context) error
@@ -184,9 +185,9 @@ func TestConformance_Podman_Quadlet(t *testing.T) {
 		require.NoError(t, h.ReloadUnits(ctx))
 		assert.Equal(t, UnitState{Exists: true, Enabled: true, Active: UnitInactive}, state(unit))
 
-		refusal, err := h.QuadletRefusal(ctx, filepath.Base(file))
+		refusals, err := h.QuadletErrors(ctx)
 		require.NoError(t, err)
-		assert.Empty(t, refusal)
+		assert.Empty(t, refusals)
 
 		// The file's [Install] section is what starts the unit at boot.
 		// systemctl links no generated unit, and has no link to take away.
@@ -219,7 +220,7 @@ func TestConformance_Podman_Quadlet(t *testing.T) {
 
 		// A file without [Install] is a unit that nothing starts at boot.
 		require.NoError(t, h.WriteFile(byHand, quadlet("brrito-conformance-manual", testImage, false), 0o644))
-		// A file Quadlet cannot read is no unit, and the reload says nothing
+		// A file that names no image is no unit, and the reload says nothing
 		// of it. The units of the files beside it are made all the same.
 		require.NoError(t, h.WriteFile(noGood, []byte("[Container]\nContainerName=brrito-conformance-refused\n"), 0o644))
 		require.NoError(t, h.ReloadUnits(ctx))
@@ -229,18 +230,9 @@ func TestConformance_Podman_Quadlet(t *testing.T) {
 		assert.Equal(t, UnitActive, state(unit).Active)
 		assert.True(t, state(unit).Exists)
 
-		refusal, err = h.QuadletRefusal(ctx, filepath.Base(noGood))
+		refusals, err = h.QuadletErrors(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, "no Image or Rootfs key specified", refusal)
-
-		refusal, err = h.QuadletRefusal(ctx, filepath.Base(file))
-		require.NoError(t, err)
-		assert.Empty(t, refusal)
-
-		// Quadlet says nothing of a file that is not there.
-		refusal, err = h.QuadletRefusal(ctx, "brrito-conformance-nothing.container")
-		require.NoError(t, err)
-		assert.Empty(t, refusal)
+		assert.Equal(t, []string{`converting "brrito-conformance-refused.container": no Image or Rootfs key specified`}, refusals)
 
 		require.NoError(t, h.Remove(noGood))
 
@@ -281,6 +273,200 @@ func TestConformance_Podman_Quadlet(t *testing.T) {
 	})
 }
 
+// Quadlet reads a file before it goes into its directory, where one it
+// cannot read would cost the machine every container's unit.
+func TestConformance_Podman_QuadletCheck(t *testing.T) {
+	conformPodman(t, func(t *testing.T, h podmanMachine) {
+		const name = "brrito-conformance-check.container"
+
+		for _, tc := range []struct {
+			name    string
+			content string
+			refusal string
+		}{
+			{name: "good", content: string(quadlet("brrito-conformance-check", testImage, true))},
+			{name: "spaces_around_the_equals_sign", content: "[Container]\nImage = " + testImage + "\n"},
+			{name: "comments", content: "# [Install]\n[Container]\n# Image=\nImage=" + testImage + "\n"},
+			{name: "no_image", content: "[Container]\nContainerName=x\n", refusal: "no Image or Rootfs key specified"},
+			{name: "image_in_another_section", content: "[Service]\nImage=" + testImage + "\n", refusal: "no Image or Rootfs key specified"},
+			{name: "empty", content: "", refusal: "no Image or Rootfs key specified"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				refusal, err := h.QuadletCheck(t.Context(), name, []byte(tc.content))
+				require.NoError(t, err)
+				assert.Equal(t, tc.refusal, refusal)
+			})
+		}
+
+		// Podman 4.9 does not say why it cannot read a file, and the others
+		// each say it in their own words.
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{name: "a_line_that_is_no_key", content: "[Container]\nImage=" + testImage + "\nnot a key\n"},
+			{name: "a_key_before_any_section", content: "Image=" + testImage + "\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				refusal, err := h.QuadletCheck(t.Context(), name, []byte(tc.content))
+				require.NoError(t, err)
+				assert.NotEmpty(t, refusal)
+			})
+		}
+
+		// The check leaves Quadlet's own directory alone.
+		refusals, err := h.QuadletErrors(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, refusals)
+
+		state, err := h.UnitState(t.Context(), "brrito-conformance-check.service")
+		require.NoError(t, err)
+		assert.False(t, state.Exists)
+	})
+}
+
+// systemd allows a unit five starts in ten seconds, the ones a person asks
+// for included, and a reset gives it five more.
+func TestConformance_Podman_StartLimit(t *testing.T) {
+	conformPodman(t, func(t *testing.T, h podmanMachine) {
+		const (
+			unit = "brrito-conformance-limit.service"
+			dir  = "/etc/systemd/system"
+			file = dir + "/" + unit
+		)
+
+		ctx := t.Context()
+
+		t.Cleanup(func() {
+			ctx := context.WithoutCancel(ctx)
+
+			_ = h.StopUnit(ctx, unit)
+			_ = h.ResetFailedUnit(ctx, unit)
+			_ = h.Remove(file)
+			_ = h.ReloadUnits(ctx)
+		})
+
+		// A unit of a plain program starts fast enough for six starts in
+		// ten seconds, which a container's does not on every machine.
+		require.NoError(t, h.MkdirAll(dir, 0o755))
+		require.NoError(t, h.WriteFile(file, []byte("[Service]\nExecStart=/bin/sleep infinity\n"), 0o644))
+		require.NoError(t, h.ReloadUnits(ctx))
+
+		for range 5 {
+			require.NoError(t, h.RestartUnit(ctx, unit))
+		}
+
+		require.Error(t, h.RestartUnit(ctx, unit))
+
+		state, err := h.UnitState(ctx, unit)
+		require.NoError(t, err)
+		assert.Equal(t, UnitFailed, state.Active)
+
+		require.NoError(t, h.ResetFailedUnit(ctx, unit))
+
+		for range 5 {
+			require.NoError(t, h.RestartUnit(ctx, unit))
+		}
+
+		// A reset leaves a unit that runs as it is.
+		running, err := h.UnitState(ctx, unit)
+		require.NoError(t, err)
+		require.NoError(t, h.ResetFailedUnit(ctx, unit))
+
+		after, err := h.UnitState(ctx, unit)
+		require.NoError(t, err)
+		assert.Equal(t, running, after)
+
+		require.NoError(t, h.RestartUnit(ctx, unit))
+
+		// The count goes with a unit that stops and that nothing wants.
+		for range 4 {
+			require.NoError(t, h.RestartUnit(ctx, unit))
+		}
+
+		require.NoError(t, h.StopUnit(ctx, unit))
+		require.Error(t, h.ResetFailedUnit(ctx, unit))
+
+		for range 5 {
+			require.NoError(t, h.RestartUnit(ctx, unit))
+		}
+	})
+}
+
+// The fake's Quadlet is Podman 5's: one file it cannot read costs every
+// container its unit at the next reload, and the dry run names the file.
+func TestFake_QuadletUnread(t *testing.T) {
+	f := NewFake()
+	f.PutPackage(fakePodmanPackage, false)
+	f.OfferImage(testImage)
+
+	const (
+		good   = quadletDir + "/brrito-autobrr.container"
+		broken = quadletDir + "/broken.container"
+		link   = quadletDir + "/linked.container"
+	)
+
+	require.NoError(t, f.MkdirAll(quadletDir, 0o755))
+	require.NoError(t, f.WriteFile(good, quadlet("brrito-autobrr", testImage, true), 0o644))
+	require.NoError(t, f.Symlink(good, link))
+	require.NoError(t, f.ReloadUnits(t.Context()))
+	require.NoError(t, f.StartUnit(t.Context(), testUnit))
+
+	// A link to a file counts as that file.
+	state, err := f.UnitState(t.Context(), "linked.service")
+	require.NoError(t, err)
+	assert.True(t, state.Exists)
+
+	for name, tc := range map[string]struct {
+		put    func() error
+		reason string
+	}{
+		"a_line_that_is_no_key": {
+			put:    func() error { return f.WriteFile(broken, []byte("[Container]\nnot a key\n"), 0o644) },
+			reason: "file contains line 2: “not a key” which is not a key-value pair, group, or comment",
+		},
+		"a_key_before_any_section": {
+			put:    func() error { return f.WriteFile(broken, []byte("Image=x\n"), 0o644) },
+			reason: "key file does not start with a group",
+		},
+		// Podman 5 reads the line as a comment, and Podman 4.9 does not.
+		"a_comment_with_a_semicolon": {
+			put:    func() error { return f.WriteFile(broken, []byte("[Container]\nImage=x\n; a comment\n"), 0o644) },
+			reason: "file contains line 3: “; a comment” which is not a key-value pair, group, or comment",
+		},
+		"a_directory": {
+			put:    func() error { return f.MkdirAll(broken, 0o755) },
+			reason: "is a directory",
+		},
+		"a_link_to_nothing": {
+			put:    func() error { return f.Symlink(quadletDir+"/nothing", broken) },
+			reason: "no such file or directory",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, tc.put())
+			require.NoError(t, f.ReloadUnits(t.Context()))
+
+			refusals, err := f.QuadletErrors(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []string{`error loading "` + broken + `", ` + tc.reason}, refusals)
+
+			// The container runs on, and its unit is gone.
+			state, err := f.UnitState(t.Context(), testUnit)
+			require.NoError(t, err)
+			assert.False(t, state.Exists)
+			assert.Equal(t, UnitActive, state.Active)
+
+			require.NoError(t, f.RemoveAll(broken))
+			require.NoError(t, f.ReloadUnits(t.Context()))
+
+			state, err = f.UnitState(t.Context(), testUnit)
+			require.NoError(t, err)
+			assert.True(t, state.Exists)
+		})
+	}
+}
+
 // A machine without Podman has no storage to ask and no Quadlet, and every
 // call says so.
 func TestFake_NoPodman(t *testing.T) {
@@ -291,7 +477,10 @@ func TestFake_NoPodman(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoPodman)
 	require.ErrorIs(t, f.PullImage(t.Context(), testImage), ErrNoPodman)
 
-	_, err = f.QuadletRefusal(t.Context(), "brrito-autobrr.container")
+	_, err = f.QuadletCheck(t.Context(), "brrito-autobrr.container", quadlet("brrito-autobrr", testImage, true))
+	require.ErrorIs(t, err, ErrNoPodman)
+
+	_, err = f.QuadletErrors(t.Context())
 	require.ErrorIs(t, err, ErrNoPodman)
 
 	// A Quadlet file is nothing to a systemd without the generator.
@@ -348,7 +537,10 @@ func TestFake_Pulls(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, f.PullImage(ctx, testImage), context.Canceled)
 
-	_, err = f.QuadletRefusal(ctx, "brrito-autobrr.container")
+	_, err = f.QuadletCheck(ctx, "brrito-autobrr.container", nil)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = f.QuadletErrors(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -419,35 +611,91 @@ exit 0
 	assert.Equal(t, "pull --quiet "+testImage+"\n", called())
 
 	// The generator is not there until the script below is written.
-	_, err = l.QuadletRefusal(t.Context(), "brrito-autobrr.container")
+	_, err = l.QuadletCheck(t.Context(), "brrito-autobrr.container", nil)
 	require.ErrorIs(t, err, ErrNoPodman)
 
+	_, err = l.QuadletErrors(t.Context())
+	require.ErrorIs(t, err, ErrNoPodman)
+
+	// It answers as Quadlet does: the units it would make on stdout, under
+	// a line with each one's name, and what it refuses on stderr.
 	generator := `#!/bin/sh
-echo "$*" > ` + calls + `
-echo 'quadlet-generator[493]: Loading source unit file /etc/containers/systemd/brrito-autobrr.container' >&2
-[ -e ` + status + ` ] || exit 0
-echo 'quadlet-generator[493]: converting "brrito-autobrr.container": no Image or Rootfs key specified' >&2
-exit "$(cat ` + status + `)"
+echo "$* ${QUADLET_UNIT_DIRS:+dir}" > ` + calls + `
+dir=${QUADLET_UNIT_DIRS:-/etc/containers/systemd}
+[ -e ` + status + ` ] || { echo '---brrito-autobrr.service---'; echo '[Service]'; exit 0; }
+case "$(cat ` + status + `)" in
+1) echo 'quadlet-generator[493]: converting "brrito-autobrr.container": no Image or Rootfs key specified' >&2; exit 1;;
+3) echo "quadlet-generator[493]: error loading \"$dir/brrito-autobrr.container\", key file does not start with a group" >&2; exit 1;;
+4) echo "quadlet-generator[574]: No files parsed from [$dir]" >&2; exit 0;;
+5) echo '---brrito-autobrr-other.service---'; exit 0;;
+*) exit "$(cat ` + status + `)";;
+esac
 `
 	//nolint:gosec // G306: a program has to be executable.
 	require.NoError(t, os.WriteFile(l.quadlet, []byte(generator), 0o700))
 
-	refusal, err := l.QuadletRefusal(t.Context(), "brrito-autobrr.container")
+	check := func() string {
+		t.Helper()
+
+		refusal, err := l.QuadletCheck(t.Context(), "brrito-autobrr.container", []byte("[Container]\n"))
+		require.NoError(t, err)
+
+		return refusal
+	}
+
+	// The check reads a directory of its own, and leaves nothing of it.
+	assert.Empty(t, check())
+	assert.Equal(t, "--dryrun dir\n", called())
+
+	left, err := filepath.Glob(filepath.Join(os.TempDir(), "brrito-quadlet-*"))
 	require.NoError(t, err)
-	assert.Empty(t, refusal)
-	assert.Equal(t, "--dryrun\n", called())
+	assert.Empty(t, left)
+
+	refusals, err := l.QuadletErrors(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, refusals)
+	assert.Equal(t, "--dryrun \n", called())
 
 	exits("1")
+	assert.Equal(t, "no Image or Rootfs key specified", check())
 
-	refusal, err = l.QuadletRefusal(t.Context(), "brrito-autobrr.container")
+	refusals, err = l.QuadletErrors(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, "no Image or Rootfs key specified", refusal)
+	assert.Equal(t, []string{`converting "brrito-autobrr.container": no Image or Rootfs key specified`}, refusals)
+
+	exits("3")
+	assert.Equal(t, "key file does not start with a group", check())
+
+	refusals, err = l.QuadletErrors(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t,
+		[]string{`error loading "/etc/containers/systemd/brrito-autobrr.container", key file does not start with a group`},
+		refusals)
+
+	// Podman 4.9 makes no unit of a file it cannot read and names no file.
+	exits("4")
+	assert.Equal(t, quadletSilent, check())
+
+	// A unit of another name is not the file's.
+	exits("5")
+	assert.Equal(t, quadletSilent, check())
 
 	// Another status is a generator that broke, and no word on the file.
 	exits("2")
 
-	_, err = l.QuadletRefusal(t.Context(), "brrito-autobrr.container")
+	_, err = l.QuadletCheck(t.Context(), "brrito-autobrr.container", nil)
 	require.ErrorContains(t, err, "could not check container unit: brrito-autobrr.container")
+
+	_, err = l.QuadletErrors(t.Context())
+	require.ErrorContains(t, err, "could not check container units")
+
+	// A check that ctx ended says so.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = l.QuadletCheck(ctx, "brrito-autobrr.container", nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, l.PullImage(ctx, testImage), context.Canceled)
 
 	// No Podman is its own error, for a caller to say what to install.
 	l.podman = filepath.Join(dir, "missing")
@@ -459,38 +707,61 @@ exit "$(cat ` + status + `)"
 
 // What the dry run of Quadlet printed on the three Podman brrito runs
 // containers with. Some start every line with the program and its pid.
-func TestQuadletRefusal(t *testing.T) {
+func TestQuadletErrors(t *testing.T) {
 	const (
-		// Podman 5.4.2 on Debian 13.
-		trixie = `quadlet-generator[493]: Loading source unit file /etc/containers/systemd/brrito-autobrr.container
+		unnamed = `converting "spike-bad.container": no Image or Rootfs key specified`
+		badKey  = `converting "spike-bad2.container": unsupported key 'Bogus' in group 'Container' in /etc/containers/systemd/spike-bad2.container`
+	)
+
+	for name, tc := range map[string]struct {
+		output string
+		want   []string
+	}{
+		// Podman 5.4.2.
+		"debian_13": {
+			output: `quadlet-generator[493]: Loading source unit file /etc/containers/systemd/brrito-autobrr.container
 quadlet-generator[493]: Loading source unit file /etc/containers/systemd/spike-bad.container
 quadlet-generator[493]: Loading source unit file /etc/containers/systemd/spike-bad2.container
 quadlet-generator[493]: converting "spike-bad.container": no Image or Rootfs key specified
 converting "spike-bad2.container": unsupported key 'Bogus' in group 'Container' in /etc/containers/systemd/spike-bad2.container
-`
-		// Podman 4.9.3 on Ubuntu 24.04, which also misses a directory.
-		noble = `quadlet-generator[574]: Error occurred resolving path "/usr/share/containers/systemd": lstat /usr/share/containers/systemd: no such file or directory
+`,
+			want: []string{unnamed, badKey},
+		},
+		// Podman 4.9.3, which also misses a directory.
+		"ubuntu_24.04": {
+			output: `quadlet-generator[574]: Error occurred resolving path "/usr/share/containers/systemd": lstat /usr/share/containers/systemd: no such file or directory
 quadlet-generator[574]: Loading source unit file /etc/containers/systemd/spike-bad.container
 quadlet-generator[574]: converting "spike-bad.container": no Image or Rootfs key specified
 converting "spike-bad2.container": unsupported key 'Bogus' in group 'Container' in /etc/containers/systemd/spike-bad2.container
-`
-		// Podman 5.7.0 on Ubuntu 26.04.
-		resolute = `quadlet-generator[499]: Loading source unit file /etc/containers/systemd/spike-bad.container
+`,
+			want: []string{unnamed, badKey},
+		},
+		// Podman 5.7.0.
+		"ubuntu_26.04": {
+			output: `quadlet-generator[499]: Loading source unit file /etc/containers/systemd/spike-bad.container
 quadlet-generator[499]: converting "spike-bad.container": no Image or Rootfs key specified
 quadlet-generator[499]: converting "spike-bad2.container": unsupported key 'Bogus' in group 'Container' in /etc/containers/systemd/spike-bad2.container
 quadlet-generator[499]: processing encountered some errors
-`
-	)
-
-	for name, output := range map[string]string{"debian_13": trixie, "ubuntu_24.04": noble, "ubuntu_26.04": resolute} {
+`,
+			want: []string{unnamed, badKey},
+		},
+		// Podman 5 on a file it cannot read, where it makes no unit at all.
+		"unread": {
+			output: `quadlet-generator[2311]: Loading source unit file /etc/containers/systemd/broken.container
+quadlet-generator[2311]: error loading "/etc/containers/systemd/broken.container", key file does not start with a group
+quadlet-generator[2311]: No files parsed from [/etc/containers/systemd]
+`,
+			want: []string{`error loading "/etc/containers/systemd/broken.container", key file does not start with a group`},
+		},
+		// Podman 4.9 on the same file.
+		"unread_and_unsaid": {
+			output: `quadlet-generator[574]: No files parsed from [/etc/containers/systemd]
+`,
+		},
+		"nothing": {},
+	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, "no Image or Rootfs key specified", quadletRefusal(output, "spike-bad.container"))
-			assert.Equal(t,
-				"unsupported key 'Bogus' in group 'Container' in /etc/containers/systemd/spike-bad2.container",
-				quadletRefusal(output, "spike-bad2.container"))
-			assert.Empty(t, quadletRefusal(output, "brrito-autobrr.container"))
-			// A name that ends another's is not that file.
-			assert.Empty(t, quadletRefusal(output, "bad.container"))
+			assert.Equal(t, tc.want, quadletErrors(tc.output))
 		})
 	}
 }

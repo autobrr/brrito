@@ -33,6 +33,8 @@ const (
 		"Environment=AUTOBRR__LOG_LEVEL=DEBUG\n\n[Install]\nWantedBy=multi-user.target\n"
 	// Quadlet makes no unit of a file that names no image.
 	testQuadletRefused = "[Container]\nContainerName=brrito-resource\n"
+	// And cannot read one with a line that is no key.
+	testQuadletUnread = "[Container]\nImage=" + testImage + "@" + testDigest + "\nnot a key\n"
 )
 
 var (
@@ -50,6 +52,22 @@ type podmanHost interface {
 	systemd
 
 	Lstat(name string) (host.FileInfo, error)
+}
+
+// forget takes the test's image out of a real machine's storage, where an
+// earlier test left it.
+func forget(t *testing.T, h podmanHost) {
+	t.Helper()
+
+	l, ok := h.(*host.Local)
+	if !ok {
+		return
+	}
+
+	_, err := l.Run(t.Context(), host.Command{Name: "podman", Args: []string{"rmi", "--force", testPinned}})
+	if err != nil {
+		t.Logf("podman rmi: %v", err)
+	}
 }
 
 // onPodman runs fn on a fake machine that has Podman and a registry with the
@@ -111,13 +129,17 @@ func TestImage(t *testing.T) {
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"image":"`+testImage+`"}`, string(attrs))
 
-		// The local machine may hold the image from an earlier run.
-		if _, fake := h.(*host.Fake); fake {
-			assert.Equal(t, Change{Action: ActionCreate}, diff(t, i))
-		}
+		forget(t, h)
 
+		assert.Equal(t, Change{Action: ActionCreate}, diff(t, i))
 		require.NoError(t, i.Apply(t.Context()))
 		assert.Equal(t, Change{Action: ActionNone}, diff(t, i))
+
+		// The pull names the tag beside the digest, which is what a person
+		// then reads in the list of images.
+		if f, fake := h.(*host.Fake); fake {
+			assert.Equal(t, []string{i.Reference()}, f.Pulls())
+		}
 
 		// State keeps enough to find the image again.
 		loaded, err := LoadImage(h, i.ID(), attrs)
@@ -283,8 +305,8 @@ func TestQuadletUnit(t *testing.T) {
 	})
 }
 
-// Quadlet makes no unit of a file it cannot read, and the reload that ran it
-// says nothing. The apply says what Quadlet's dry run says.
+// Quadlet reads the file before it is written. One it refuses never gets to
+// its directory, where it could cost every other container its unit.
 func TestQuadletUnit_Refused(t *testing.T) {
 	onPodman(t, func(t *testing.T, h podmanHost) {
 		ctx := t.Context()
@@ -295,22 +317,66 @@ func TestQuadletUnit_Refused(t *testing.T) {
 			_ = u.Delete(context.WithoutCancel(ctx), true)
 		})
 
-		before, err := u.Snapshot(ctx)
-		require.NoError(t, err)
-
 		require.EqualError(t, u.Apply(ctx),
-			"could not load unit "+testContainer+": Quadlet refuses "+testContainerPath+": no Image or Rootfs key specified")
+			"could not write unit "+testContainer+": Quadlet refuses the file: no Image or Rootfs key specified")
 
-		// The file is there for the next try to find wrong.
-		change := diff(t, u)
-		assert.Equal(t, ActionUpdate, change.Action)
-		assert.Contains(t, change.Differences, Difference{Field: "loaded", Have: "false", Want: "true"})
+		_, err := h.Lstat(testContainerPath)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		assert.Equal(t, Change{Action: ActionCreate}, diff(t, u))
 
-		require.NoError(t, u.Restore(ctx, before))
+		// Each Podman has its own words for a file it cannot read, and
+		// Podman 4.9 has none.
+		unread := NewQuadletUnit(h, h, h, testContainer, []byte(testQuadletUnread))
+		require.ErrorContains(t, unread.Apply(ctx), "could not write unit "+testContainer+": Quadlet refuses the file: ")
 
 		_, err = h.Lstat(testContainerPath)
 		require.ErrorIs(t, err, fs.ErrNotExist)
+
+		// A refused update leaves the container on the file it has.
+		good := NewQuadletUnit(h, h, h, testContainer, []byte(testQuadletV1))
+		require.NoError(t, NewImage(h, testImage, testDigest).Apply(ctx))
+		require.NoError(t, good.Apply(ctx))
+
+		ran := containerState(t, h)
+
+		require.Error(t, u.Apply(ctx))
+		assert.Equal(t, ran, containerState(t, h))
+		assert.Equal(t, Change{Action: ActionNone}, diff(t, good))
 	})
+}
+
+// A file of someone else's that Podman 5 cannot read stops Quadlet making
+// any unit. The apply names that file, and its undo leaves no file of
+// brrito's.
+func TestQuadletUnit_Refused_AnotherFile(t *testing.T) {
+	const broken = quadletDir + "/broken.container"
+
+	f := newPodmanHost(t)
+	require.NoError(t, f.MkdirAll(quadletDir, quadletDirMode))
+	require.NoError(t, f.WriteFile(broken, []byte("Image=x\n"), unitMode))
+
+	u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1))
+
+	before, err := u.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.EqualError(t, u.Apply(t.Context()),
+		"could not load unit "+testContainer+": Quadlet made no unit of "+testContainerPath+
+			`: error loading "`+broken+`", key file does not start with a group`)
+
+	// The file is right, and the unit comes with the reload after the
+	// other file is fixed.
+	assert.Equal(t, update([]Difference{
+		{Field: "loaded", Have: "false", Want: "true"},
+		{Field: "active", Have: host.UnitInactive, Want: host.UnitActive},
+	}), diff(t, u))
+
+	require.NoError(t, u.Restore(t.Context(), before))
+	assertMissing(t, f, testContainerPath)
+
+	require.NoError(t, f.Remove(broken))
+	require.NoError(t, u.Apply(t.Context()))
+	assert.Equal(t, host.UnitActive, containerState(t, f).Active)
 }
 
 // The file was deleted under a container that runs on. A remove still stops
@@ -379,11 +445,12 @@ func TestQuadletUnit_Failures(t *testing.T) {
 
 		u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1))
 
-		// systemd has no generator, so the file is no unit, and the reason
-		// is one a user can act on.
+		// The reason is one a user can act on, and no file is left for a
+		// systemd that has no generator to read it.
 		err := u.Apply(t.Context())
 		require.ErrorIs(t, err, host.ErrNoPodman)
-		require.ErrorContains(t, err, "could not load unit: "+testContainer)
+		require.ErrorContains(t, err, "could not write unit: "+testContainer)
+		assertMissing(t, f, testContainerPath)
 	})
 
 	t.Run("never_enabled", func(t *testing.T) {

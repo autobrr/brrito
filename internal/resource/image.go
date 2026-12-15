@@ -20,8 +20,8 @@ type images interface {
 // storage. Instances share an image as they share an artifact in the store,
 // so brrito pulls one and never removes it.
 type Image struct {
-	// Pinned is the repository and the digest, which is what Podman goes by.
-	Pinned string `json:"-"`
+	// ByDigest is the repository and the digest, which is what Podman goes by.
+	ByDigest string `json:"-"`
 	// Image is the repository with the tag the lock names beside the
 	// digest. The tag is for people: Podman passes over it.
 	Image string `json:"image"`
@@ -33,15 +33,15 @@ type Image struct {
 // and digest what the tag led to when the pin was made.
 func NewImage(podman images, image, digest string) *Image {
 	return &Image{
-		Pinned: repository(image) + "@" + digest,
-		Image:  image,
-		podman: podman,
+		ByDigest: repository(image) + "@" + digest,
+		Image:    image,
+		podman:   podman,
 	}
 }
 
 // LoadImage builds an image from what state keeps of it.
 func LoadImage(podman images, id string, attrs jsontext.Value) (*Image, error) {
-	i := &Image{Pinned: id, podman: podman}
+	i := &Image{ByDigest: id, podman: podman}
 
 	if err := json.Unmarshal(attrs, i); err != nil {
 		return nil, errors.Wrap(err, "could not read image from state: %s", id)
@@ -65,13 +65,13 @@ func (i *Image) Kind() string {
 }
 
 func (i *Image) ID() string {
-	return i.Pinned
+	return i.ByDigest
 }
 
 // Reference names the image for Podman and for people at once: the
 // repository, the tag and the digest. It is what a container's unit runs.
 func (i *Image) Reference() string {
-	_, digest, _ := strings.Cut(i.Pinned, "@")
+	_, digest, _ := strings.Cut(i.ByDigest, "@")
 
 	return i.Image + "@" + digest
 }
@@ -79,7 +79,7 @@ func (i *Image) Reference() string {
 func (i *Image) Attrs() (jsontext.Value, error) {
 	attrs, err := json.Marshal(i)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not encode image: %s", i.Pinned)
+		return nil, errors.Wrap(err, "could not encode image: %s", i.ByDigest)
 	}
 
 	return attrs, nil
@@ -88,7 +88,7 @@ func (i *Image) Attrs() (jsontext.Value, error) {
 func (i *Image) Diff(ctx context.Context) (Change, error) {
 	exists, err := i.podman.ImageExists(ctx, i.Reference())
 	if err != nil {
-		return Change{}, errors.Wrap(err, "could not check image: %s", i.Pinned)
+		return Change{}, errors.Wrap(err, "could not check image: %s", i.ByDigest)
 	}
 
 	if !exists {
@@ -112,7 +112,7 @@ func (i *Image) Apply(ctx context.Context) error {
 	}
 
 	if err := i.podman.PullImage(ctx, i.Reference()); err != nil {
-		return errors.Wrap(err, "could not fetch image: %s", i.Pinned)
+		return errors.Wrap(err, "could not fetch image: %s", i.ByDigest)
 	}
 
 	return nil

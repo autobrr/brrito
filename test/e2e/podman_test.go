@@ -299,9 +299,37 @@ func TestHostPodman(t *testing.T) {
 
 	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
 
-	t.Log(sh(t, instance, "BRRITO_TEST_PODMAN=1 "+hostSuitePath+" -test.run '^TestConformance_Podman' -test.v"))
+	output := sh(t, instance, "BRRITO_TEST_PODMAN=1 "+hostSuitePath+" -test.run '^TestConformance_Podman' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output,
+		"TestConformance_Podman_Image/local",
+		"TestConformance_Podman_Quadlet/local",
+		"TestConformance_Podman_QuadletCheck/local",
+		"TestConformance_Podman_StartLimit/local",
+	)
 
 	require.NoError(t, instance.PushFile(t.Context(), resources, resourceSuitePath, 0o755))
 
-	t.Log(sh(t, instance, "BRRITO_TEST_PODMAN=1 "+resourceSuitePath+" -test.run '^(TestImage|TestQuadletUnit)' -test.v"))
+	output = sh(t, instance, "BRRITO_TEST_PODMAN=1 "+resourceSuitePath+" -test.run '^(TestImage|TestQuadletUnit)' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output,
+		"TestImage/local",
+		"TestQuadletUnit/local",
+		"TestQuadletUnit_Refused/local",
+		"TestQuadletUnit_Delete_FileDeleted/not_reloaded/local",
+		"TestQuadletUnit_Delete_FileDeleted/reloaded/local",
+	)
+}
+
+// ranOnMachine fails the test unless each named test of a suite passed, and
+// none was skipped. A suite exits 0 as well when its tests skip the machine,
+// or when its pattern matches no test.
+func ranOnMachine(t *testing.T, output string, tests ...string) {
+	t.Helper()
+
+	assert.NotContains(t, output, "--- SKIP")
+
+	for _, name := range tests {
+		assert.Contains(t, output, "--- PASS: "+name+" (")
+	}
 }

@@ -28,7 +28,7 @@ type UnitState struct {
 	Exists bool
 	// Enabled says the unit starts at boot. A unit a generator makes, as
 	// Quadlet does of a container's file, cannot be enabled: it starts at
-	// boot when its source says which target wants it.
+	// boot when its source says which target wants or requires it.
 	Enabled bool
 	// Active is the unit's state in systemd's own word.
 	Active string
@@ -50,7 +50,7 @@ func (l *Local) UnitState(ctx context.Context, name string) (UnitState, error) {
 	// where is-enabled and is-active differ in exit codes and wording.
 	res, err := l.Run(ctx, Command{
 		Name: "systemctl",
-		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID,WantedBy", name},
+		Args: []string{"show", "--property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID,WantedBy,RequiredBy", name},
 	})
 	if err != nil {
 		return UnitState{}, errors.Wrap(err, "could not read state of unit: %s", name)
@@ -75,8 +75,8 @@ func parseUnitState(output string) UnitState {
 		case "UnitFileState":
 			state.Enabled = value == "enabled"
 			generated = value == "generated"
-		case "WantedBy":
-			wanted = value != ""
+		case "WantedBy", "RequiredBy":
+			wanted = wanted || value != ""
 		case "ActiveState":
 			state.Active = value
 		case "NeedDaemonReload":

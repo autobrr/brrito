@@ -68,6 +68,11 @@ func TestParseUnitState(t *testing.T) {
 			want:   UnitState{Exists: true, Enabled: true, Active: UnitActive},
 		},
 		{
+			name:   "generated_and_required",
+			output: "RequiredBy=multi-user.target\nWantedBy=\nLoadState=loaded\nActiveState=inactive\nUnitFileState=generated\n",
+			want:   UnitState{Exists: true, Enabled: true, Active: UnitInactive},
+		},
+		{
 			name:   "generated_and_started_by_hand",
 			output: "WantedBy=\nLoadState=loaded\nActiveState=inactive\nUnitFileState=generated\nNeedDaemonReload=no\n",
 			want:   UnitState{Exists: true, Active: UnitInactive},
@@ -154,7 +159,7 @@ exit 0
 
 				return err
 			},
-			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID,WantedBy " + testUnit,
+			want:    "show --property=LoadState,UnitFileState,ActiveState,NeedDaemonReload,InvocationID,WantedBy,RequiredBy " + testUnit,
 			wantErr: "could not read state of unit: " + testUnit,
 		},
 		{

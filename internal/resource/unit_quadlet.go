@@ -23,7 +23,8 @@ const (
 )
 
 type quadlet interface {
-	QuadletRefusal(ctx context.Context, name string) (string, error)
+	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
+	QuadletErrors(ctx context.Context) ([]string, error)
 }
 
 type quadletDirs interface {
@@ -77,24 +78,46 @@ func (u *Unit) write(content []byte) error {
 	return nil
 }
 
+// check has Quadlet read the unit's file before it is written. A file that
+// Quadlet cannot read costs more than its own unit: Podman 5 then makes no
+// unit of any file in the directory, and the reload that follows takes the
+// unit of every container on the machine.
+func (u *Unit) check(ctx context.Context) error {
+	if u.generator == nil {
+		return nil
+	}
+
+	reason, err := u.generator.QuadletCheck(ctx, u.quadletFile(), u.content)
+	if err != nil {
+		return errors.Wrap(err, "could not write unit: %s", u.Name)
+	}
+
+	if reason != "" {
+		return errors.New("could not write unit %s: Quadlet refuses the file: %s", u.Name, reason)
+	}
+
+	return nil
+}
+
 // refused says why systemd knows no unit after the reload that was to make
-// it. Quadlet passes over a file it cannot read without failing the reload,
-// and only its dry run says what is wrong with the file.
+// it. Quadlet took the unit's own file before it was written, so what stops
+// it is another file in its directory, which a reload does not fail on and
+// only a dry run names.
 func (u *Unit) refused(ctx context.Context) error {
 	if u.generator == nil {
 		return errors.New("could not load unit %s: systemd made no unit of %s", u.Name, u.Path())
 	}
 
-	reason, err := u.generator.QuadletRefusal(ctx, u.quadletFile())
+	refusals, err := u.generator.QuadletErrors(ctx)
 	if err != nil {
 		return errors.Wrap(err, "could not load unit: %s", u.Name)
 	}
 
-	if reason == "" {
-		return errors.New("could not load unit %s: systemd made no unit of %s, and Quadlet names nothing wrong with the file", u.Name, u.Path())
+	if len(refusals) == 0 {
+		return errors.New("could not load unit %s: systemd made no unit of %s, and Quadlet names nothing wrong in %s", u.Name, u.Path(), quadletDir)
 	}
 
-	return errors.New("could not load unit %s: Quadlet refuses %s: %s", u.Name, u.Path(), reason)
+	return errors.New("could not load unit %s: Quadlet made no unit of %s: %s", u.Name, u.Path(), strings.Join(refusals, "; "))
 }
 
 // quadletPath is where the Quadlet file of a unit is.
