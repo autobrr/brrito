@@ -959,3 +959,45 @@ func TestUpgrade_Image_Killed_BeforeTheUnit(t *testing.T) {
 	assert.Equal(t, before, picture(t, f, testHome))
 	assert.Equal(t, boxUnit("2.0.0", boxDigest2), readFile(t, f, boxUnitPath))
 }
+
+// A hook runs on the machine whatever the app runs from, so the packages
+// its script calls are installed for a container too, which gets none of
+// what apt lists for the program.
+func TestInstall_Image_HookPackages(t *testing.T) {
+	e, f, _ := boxEngine(t)
+
+	recipeTOML := strings.Replace(boxRecipe(t), "[source]\n", "[apt]\npackages = [\"libdemo1\"]\n\n[source]\n", 1) + `
+[hooks.post_install]
+script   = "hooks/set-login.sh"
+packages = ["curl", "jq"]
+`
+
+	c, err := catalog.NewCatalog(fstest.MapFS{
+		"demo/recipe.toml":            {Data: []byte(recipeTOML)},
+		"demo/versions.lock":          {Data: []byte(boxLock)},
+		"demo/templates/config.toml":  {Data: []byte("host = \"{{inputs.host}}\"\nport = {{inputs.port}}\n")},
+		"demo/templates/managed.conf": {Data: []byte("peer_port={{inputs.peer_port}}\n")},
+		"demo/hooks/set-login.sh":     {Data: []byte(hookScript)},
+		"podman/recipe.toml":          {Data: []byte(podRecipe)},
+	})
+	require.NoError(t, err)
+
+	e.recipes = c
+
+	for _, name := range []string{"libdemo1", "curl", "jq"} {
+		f.AddMirrorPackage(name)
+	}
+
+	plan, err := e.Install(t.Context(), boxRequest)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"create package curl", "create package jq", "create image " + boxPinned3}, summary(plan)[:3])
+	assert.Equal(t, "run hook post_install", summary(plan)[len(plan.Steps)-1])
+	assert.Len(t, hookRuns(f), 1)
+
+	// The download gets the program's packages, then the hook's.
+	native := Request{Recipe: "demo", Owner: "ze0s", Name: "native", Set: map[string]string{"port": "7475"}}
+
+	plan, err = e.Plan(t.Context(), native)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"none package ca-certificates", "create package libdemo1", "none package curl", "none package jq"}, summary(plan)[:4])
+}

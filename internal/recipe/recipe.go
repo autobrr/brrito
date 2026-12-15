@@ -565,6 +565,28 @@ type Hook struct {
 	// environment is for its user and root alone, where its command line is
 	// for anyone.
 	Env map[string]string `toml:"env"`
+	// Packages are the apt packages the script calls, such as curl. The
+	// script runs on the machine whatever the app runs from, so these are
+	// installed for an instance in a container too, which gets none of what
+	// apt lists for the program.
+	Packages []string `toml:"packages"`
+}
+
+// Packages lists the apt packages the recipe's hooks call, each once.
+func (h *Hooks) Packages() []string {
+	var names []string
+
+	hooks := h.Each()
+
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		for _, pkg := range hooks[name].Packages {
+			if !slices.Contains(names, pkg) {
+				names = append(names, pkg)
+			}
+		}
+	}
+
+	return names
 }
 
 // Each returns the recipe's hooks by name.
@@ -1857,6 +1879,36 @@ func (r *Recipe) validateHooks() error {
 
 		if err := r.validateHookEnv(name, hook); err != nil {
 			return err
+		}
+
+		if err := r.validateHookPackages(hook); err != nil {
+			return errors.Wrap(err, "hook %s packages", name)
+		}
+	}
+
+	return nil
+}
+
+// validateHookPackages holds a hook's packages to names apt takes, and to
+// ones apt does not list for the program: a package has one place in a
+// recipe, which says what needs it.
+func (r *Recipe) validateHookPackages(hook *Hook) error {
+	if err := checkPackages(hook.Packages); err != nil {
+		return err
+	}
+
+	if r.Apt == nil {
+		return nil
+	}
+
+	listed := slices.Clone(r.Apt.Packages)
+	for _, release := range slices.Sorted(maps.Keys(r.Apt.Release)) {
+		listed = append(listed, r.Apt.Release[release]...)
+	}
+
+	for _, name := range hook.Packages {
+		if slices.Contains(listed, name) {
+			return errors.New("package '%s' is listed under apt too", name)
 		}
 	}
 

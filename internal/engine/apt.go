@@ -67,8 +67,9 @@ func (e *Engine) packages(i *instance) ([]managed, error) {
 // keeps it where it lists it.
 func (e *Engine) packageNames(i *instance) ([]string, error) {
 	// An image brings what its app needs beside it, and Podman fetches it.
+	// A hook still runs on the machine, with the tools it calls.
 	if i.contained() {
-		return nil, nil
+		return i.recipe.Hooks.Packages(), nil
 	}
 
 	names, err := e.besidePackages(i.recipe)
@@ -80,6 +81,12 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 
 	if i.fetches() && !slices.Contains(names, store.CAPackage) {
 		names = slices.Insert(names, 0, store.CAPackage)
+	}
+
+	for _, name := range i.recipe.Hooks.Packages() {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 
 	if i.recipe.Source.Package != nil {
