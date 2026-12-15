@@ -280,6 +280,12 @@ func (s Source) Kinds() []string {
 	return kinds
 }
 
+// Sources returns every kind of source brrito knows, whichever of them a
+// recipe has.
+func Sources() []string {
+	return []string{SourcePrebuilt, SourceImage, SourcePackage}
+}
+
 // Formats a prebuilt download comes in.
 const (
 	// FormatTarGz is a gzipped tar archive. It is the default.
@@ -884,6 +890,20 @@ func (r *Recipe) RequiresFor(source string) []string {
 	return append(slices.Clone(r.Requires), CapabilityContainerRuntime)
 }
 
+// RanFrom returns the kind of source an installed instance runs from, given
+// what state records of it. State from before brrito ran containers records
+// none, and such an instance is of the recipe's download, or of its package.
+func (r *Recipe) RanFrom(recorded string) string {
+	switch {
+	case recorded != "":
+		return recorded
+	case r.Source.Prebuilt != nil:
+		return SourcePrebuilt
+	default:
+		return r.Source.Default
+	}
+}
+
 // Needs returns the capabilities an instance of the recipe comes after in an
 // apply, and goes before in a remove: what it requires from its kind of
 // source, and the proxy when it has a route. An app with a route runs
@@ -1198,7 +1218,7 @@ func validateRepository(repository string) error {
 // directory every image has files of its own in would hide them.
 func CheckMount(dir string) error {
 	if !rxpMountPath.MatchString(dir) || path.Clean(dir) != dir || len(dir) > maxMountPath {
-		return errors.New("must be an absolute path of letters, digits, dots, underscores and hyphens")
+		return errors.New("must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end")
 	}
 
 	if slices.Contains(systemDirs, dir) {

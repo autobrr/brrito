@@ -437,6 +437,19 @@ func TestFromState_Source(t *testing.T) {
 	other := &File{Instances: slices.Clone(f.Instances)}
 	other.Instances[1].Source = ""
 	assert.False(t, f.Equal(other))
+
+	// Once the image is the default, the older instance is the one off it.
+	recipes["autobrr"].Source.Default = recipe.SourceImage
+
+	f = FromState([]state.Instance{
+		{Owner: "ze0s", Name: "boxed", Recipe: "autobrr", Source: recipe.SourceImage},
+		{Owner: "ze0s", Name: "older", Recipe: "autobrr"},
+	}, recipes)
+
+	assert.Equal(t, []Instance{
+		{Recipe: "autobrr", Owner: "ze0s", Name: "boxed"},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "older", Source: recipe.SourcePrebuilt},
+	}, f.Instances)
 }
 
 func TestCheckEntry_Source(t *testing.T) {
@@ -448,6 +461,11 @@ func TestCheckEntry_Source(t *testing.T) {
 	require.NoError(t, CheckEntry(both, Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourcePrebuilt, URL: "/root/autobrr.tar.gz", SHA256: "abc"}))
 	require.NoError(t, CheckEntry(nginx, Instance{Recipe: "nginx", Source: recipe.SourcePackage}))
 
+	// A kind the recipe does not have is the engine's to refuse, of that
+	// instance: the entry of one that runs from a kind its recipe dropped
+	// has to leave the file readable for the remove.
+	require.NoError(t, CheckEntry(both, Instance{Recipe: "autobrr", Owner: "ze0s", Source: recipe.SourcePackage}))
+
 	tests := []struct {
 		name    string
 		recipe  *recipe.Recipe
@@ -455,16 +473,10 @@ func TestCheckEntry_Source(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "a_kind_the_recipe_does_not_have",
-			recipe:  both,
-			entry:   Instance{Recipe: "autobrr", Owner: "ze0s", Source: "package"},
-			wantErr: "recipe autobrr has no source 'package': it has prebuilt and image",
-		},
-		{
 			name:    "no_kind_at_all",
 			recipe:  nginx,
 			entry:   Instance{Recipe: "nginx", Source: "docker"},
-			wantErr: "recipe nginx has no source 'docker': it has package",
+			wantErr: "'docker' is no kind of source: brrito has prebuilt, image, package",
 		},
 		{
 			name:    "a_build_of_the_users_as_an_image",
@@ -694,7 +706,7 @@ func TestOrdered(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			before := slices.Clone(tt.entries)
 
-			got, err := Ordered(tt.entries, find)
+			got, err := Ordered(tt.entries, find, nil)
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 				assert.True(t, errors.IsInvalid(err))
@@ -757,7 +769,7 @@ func TestOrdered_Image(t *testing.T) {
 		{Recipe: "boxed", Owner: "ze0s"},
 		{Recipe: "autobrr", Owner: "ze0s"},
 		{Recipe: "podman"},
-	}, find)
+	}, find, nil)
 	require.NoError(t, err)
 
 	keys := make([]string, 0, len(ordered))
@@ -766,4 +778,20 @@ func TestOrdered_Image(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"ze0s/autobrr", "podman", "ze0s/contained", "ze0s/boxed"}, keys)
+
+	// An entry that names no kind is of the one its instance runs from,
+	// and waits for Podman as that one does.
+	ordered, err = Ordered([]Instance{
+		{Recipe: "autobrr", Owner: "ze0s"},
+		{Recipe: "autobrr", Owner: "ze0s", Name: "other"},
+		{Recipe: "podman"},
+	}, find, map[state.Key]string{{Owner: "ze0s", Name: "autobrr"}: recipe.SourceImage})
+	require.NoError(t, err)
+
+	keys = keys[:0]
+	for _, entry := range ordered {
+		keys = append(keys, entry.Key().String())
+	}
+
+	assert.Equal(t, []string{"ze0s/other", "podman", "ze0s/autobrr"}, keys)
 }

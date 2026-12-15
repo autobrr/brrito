@@ -1146,3 +1146,40 @@ func TestParse_Image_ConfigAtItsPath(t *testing.T) {
 	assert.False(t, plain.Source.Image.AtItsPath())
 	assert.Equal(t, "/config", plain.Source.Image.Mount("/home/seed/.config/autobrr"))
 }
+
+func TestRecipe_RanFrom(t *testing.T) {
+	both := &Recipe{Source: Source{Default: SourceImage, Prebuilt: &Prebuilt{}, Image: &Image{}}}
+	boxed := &Recipe{Source: Source{Default: SourceImage, Image: &Image{}}}
+	nginx := &Recipe{Source: Source{Default: SourcePackage, Package: &Package{Name: "nginx"}}}
+
+	assert.Equal(t, SourceImage, both.RanFrom(SourceImage))
+	assert.Equal(t, SourcePrebuilt, both.RanFrom(SourcePrebuilt))
+
+	// State from before brrito ran containers records no kind, and is of
+	// the download whatever the default has become since.
+	assert.Equal(t, SourcePrebuilt, both.RanFrom(""))
+	assert.Equal(t, SourceImage, boxed.RanFrom(""))
+	assert.Equal(t, SourcePackage, nginx.RanFrom(""))
+
+	for _, kind := range []string{SourcePrebuilt, SourceImage, SourcePackage} {
+		assert.Contains(t, Sources(), kind)
+	}
+}
+
+func TestCheckMount(t *testing.T) {
+	const wantErr = "must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end"
+
+	for _, dir := range []string{"/home/ze0s", "/mnt/media.2/tv_shows-4k", "/" + strings.Repeat("a", 254)} {
+		require.NoError(t, CheckMount(dir), dir)
+	}
+
+	for _, dir := range []string{
+		"", "/", "media", "/mnt/media/", "/mnt//media", "/mnt/../etc", "/mnt/./media", "/mnt/media:ro",
+		"/mnt/my media", "/mnt/100%", "/mnt/$HOME", "/" + strings.Repeat("a", 255),
+	} {
+		require.EqualError(t, CheckMount(dir), wantErr, dir)
+	}
+
+	require.EqualError(t, CheckMount("/etc"), "is a directory every image has files of its own in")
+	require.EqualError(t, CheckMount("/sys/fs"), "is in /sys, which the container runtime fills")
+}

@@ -145,16 +145,16 @@ type applying struct {
 // It returns the plan of each instance it applied, or with dryRun of each it
 // could plan.
 func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run applying) ([]*engine.Plan, error) {
-	// An entry that provides what another needs goes ahead of it. The file
-	// stays as it was written.
-	entries, err := desired.Ordered(run.file.Instances, e.Recipe)
-	if err != nil {
-		return nil, errors.Wrap(err, "invalid %s", run.name)
-	}
-
 	statuses, err := e.List(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	// An entry that provides what another needs goes ahead of it. The file
+	// stays as it was written.
+	entries, err := desired.Ordered(run.file.Instances, e.Recipe, ranFrom(e, statuses))
+	if err != nil {
+		return nil, errors.Wrap(err, "invalid %s", run.name)
 	}
 
 	unlisted := unlisted(e, run.file, statuses)
@@ -502,6 +502,22 @@ func proxyAmong(e engineService, entries []desired.Instance) string {
 	return ""
 }
 
+// ranFrom names the kind of source each installed instance runs from. One
+// whose recipe brrito no longer has keeps what state records of it.
+func ranFrom(e engineService, statuses []engine.Status) map[state.Key]string {
+	ran := make(map[state.Key]string, len(statuses))
+
+	for _, status := range statuses {
+		ran[status.Instance.Key] = status.Instance.Source
+
+		if r, err := e.Recipe(status.Instance.Recipe); err == nil {
+			ran[status.Instance.Key] = r.RanFrom(status.Instance.Source)
+		}
+	}
+
+	return ran
+}
+
 // unlisted returns the instances state has and the file does not list, in
 // the order a remove takes them: that of state, but for an instance that
 // needs what another provides, which goes before that one. Instances that
@@ -521,7 +537,7 @@ func unlisted(e engineService, f *desired.File, statuses []engine.Status) []stat
 	// An order to install them in, read from its end.
 	slices.Reverse(instances)
 
-	ordered, err := desired.Ordered(instances, e.Recipe)
+	ordered, err := desired.Ordered(instances, e.Recipe, ranFrom(e, statuses))
 	if err != nil {
 		ordered = instances
 	}

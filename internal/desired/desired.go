@@ -279,12 +279,22 @@ func (f *File) CheckRecipes(find func(name string) (*recipe.Recipe, error)) erro
 // everyone. find returns the recipe of a name, and an entry whose recipe it
 // does not have stays where it is. Entries that each need what only the
 // other provides have no order, which is bad input.
-func Ordered(entries []Instance, find func(name string) (*recipe.Recipe, error)) ([]Instance, error) {
-	o := ordering{entries: entries, recipes: make([]*recipe.Recipe, len(entries)), placed: make([]bool, len(entries))}
+//
+// ran names the kind of source each installed instance runs from. An entry
+// that names no kind is of that one, as the engine applies it, and needs
+// what that kind needs.
+func Ordered(entries []Instance, find func(name string) (*recipe.Recipe, error), ran map[state.Key]string) ([]Instance, error) {
+	o := ordering{
+		entries: entries,
+		recipes: make([]*recipe.Recipe, len(entries)),
+		sources: make([]string, len(entries)),
+		placed:  make([]bool, len(entries)),
+	}
 
 	for n, entry := range entries {
 		// An entry without a recipe provides and needs nothing.
 		o.recipes[n], _ = find(entry.Recipe)
+		o.sources[n] = cmp.Or(entry.Source, ran[entry.Key()])
 	}
 
 	ordered := make([]Instance, 0, len(entries))
@@ -304,10 +314,12 @@ func Ordered(entries []Instance, find func(name string) (*recipe.Recipe, error))
 }
 
 // ordering is the state of one run of Ordered: the entries, the recipe of
-// each, nil for one brrito does not have, and which of them have a place.
+// each, nil for one brrito does not have, the kind of source of each, empty
+// for the recipe's default, and which of them have a place.
 type ordering struct {
 	entries []Instance
 	recipes []*recipe.Recipe
+	sources []string
 	placed  []bool
 }
 
@@ -336,7 +348,7 @@ func (o *ordering) ready(n int) bool {
 		return true
 	}
 
-	for _, capability := range o.recipes[n].Needs(o.entries[n].Source) {
+	for _, capability := range o.recipes[n].Needs(o.sources[n]) {
 		listed, ahead := false, false
 
 		for m := range o.entries {
@@ -409,14 +421,17 @@ func CheckEntry(r *recipe.Recipe, entry Instance) error {
 	return nil
 }
 
-// checkSource holds an entry's source to the kinds its recipe declares, and
-// an entry that runs from an image to having no build of the user's: an image
-// is pinned by the recipe's lock alone.
+// checkSource holds an entry's source to a kind brrito knows, and an entry
+// that runs from an image to having no build of the user's: an image is
+// pinned by the recipe's lock alone.
+//
+// Whether the recipe has the kind is the engine's to say, of that instance
+// alone. An instance can run from a kind its recipe has dropped since, and
+// its entry, which brrito wrote, would cost every command the file: the
+// remove that is the way out of it too.
 func checkSource(r *recipe.Recipe, entry Instance) error {
-	kinds := r.Source.Kinds()
-
-	if entry.Source != "" && !slices.Contains(kinds, entry.Source) {
-		return errors.Invalid("recipe %s has no source '%s': it has %s", r.Name, entry.Source, strings.Join(kinds, " and "))
+	if kinds := recipe.Sources(); entry.Source != "" && !slices.Contains(kinds, entry.Source) {
+		return errors.Invalid("'%s' is no kind of source: brrito has %s", entry.Source, strings.Join(kinds, ", "))
 	}
 
 	if cmp.Or(entry.Source, r.Source.Default) == recipe.SourceImage && (entry.URL != "" || entry.SHA256 != "") {
@@ -654,8 +669,11 @@ func FromState(instances []state.Instance, recipes map[string]*recipe.Recipe) *F
 
 		// The recipe's default can change, and the instance stays on what
 		// it runs from. With no recipe nothing says what the default is.
-		if r := recipes[instance.Recipe]; r == nil || instance.Source != r.Source.Default {
+		switch r := recipes[instance.Recipe]; {
+		case r == nil:
 			entry.Source = instance.Source
+		case r.RanFrom(instance.Source) != r.Source.Default:
+			entry.Source = r.RanFrom(instance.Source)
 		}
 
 		entry.Set = set(instance, recipes[instance.Recipe])

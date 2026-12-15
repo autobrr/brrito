@@ -123,3 +123,28 @@ recipe = "podman"
 	_, err := run(t, a, "apply")
 	require.ErrorContains(t, err, "instance ze0s/boxed runs from the recipe's image source, and brrito moves no instance to another")
 }
+
+// The order of an apply goes by what an instance runs from, which its entry
+// need not say: an app in a container comes after Podman and leaves before
+// it.
+func TestApply_Source_Order(t *testing.T) {
+	a, f := newTestApp(t)
+
+	mustRun(t, a, "install", "podman")
+	mustRun(t, a, "install", "boxed", "--owner", "ze0s", "--source", "image")
+
+	// The entry names no source, and stands ahead of Podman.
+	writeDesired(t, f, desiredPath, "schema = 1\n\n[[instance]]\nrecipe = \"boxed\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"podman\"\n")
+
+	out := mustRun(t, a, "apply")
+	assert.IsIncreasing(t, order(t, out, "podman is up to date\n", "ze0s/boxed 2.0.0 is up to date\n"))
+
+	// A file that drops both removes the app first.
+	writeDesired(t, f, desiredPath, "schema = 1\n")
+
+	out = mustRun(t, a, "apply", "--dry-run")
+	assert.IsIncreasing(t, order(t, out, "remove ze0s/boxed\n", "remove podman\n"))
+
+	mustRun(t, a, "apply")
+	assert.Empty(t, listed(t, a))
+}

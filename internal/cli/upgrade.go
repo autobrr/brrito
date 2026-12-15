@@ -192,7 +192,7 @@ func (a *app) upgradable(ctx context.Context, out *printer, e engineService, f *
 		return nil, err
 	}
 
-	ordered, err := desired.Ordered(f.Instances, e.Recipe)
+	ordered, err := desired.Ordered(f.Instances, e.Recipe, ranFrom(e, statuses))
 	if err != nil {
 		return nil, errors.Wrap(err, "invalid %s", a.desired.Path())
 	}

@@ -275,7 +275,7 @@ func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key, asked string) (*
 		return nil, "", err
 	}
 
-	source, err := sourceOf(r, key, recorded, asked)
+	source, err := e.sourceOf(r, key, recorded, asked)
 	if err != nil {
 		return nil, "", err
 	}
@@ -320,19 +320,28 @@ func (e *Engine) checkRelease(r *recipe.Recipe, recorded *state.Instance) error 
 // the way that an undo has to put back. So a request that names another
 // kind is refused, and the way there is a remove and an install, which keeps
 // the config directory.
-func sourceOf(r *recipe.Recipe, key state.Key, recorded *state.Instance, asked string) (string, error) {
-	if err := checkSource(r, asked); err != nil {
-		return "", err
-	}
-
+func (e *Engine) sourceOf(r *recipe.Recipe, key state.Key, recorded *state.Instance, asked string) (string, error) {
 	if recorded == nil {
+		if err := checkSource(r, asked); err != nil {
+			return "", err
+		}
+
 		return cmp.Or(asked, r.Source.Default), nil
 	}
 
-	// State from before brrito ran containers is of a download.
-	running := cmp.Or(recorded.Source, recipe.SourcePrebuilt)
+	running := r.RanFrom(recorded.Source)
 
+	// An entry that names the kind the instance runs from asks for nothing
+	// new, and gets the answer below when the recipe has dropped the kind.
 	if asked != "" && asked != running {
+		if err := checkSource(r, asked); err != nil {
+			return "", err
+		}
+
+		if err := e.checkMove(r, key, running, asked); err != nil {
+			return "", err
+		}
+
 		return "", errors.Invalid("instance %s runs from the recipe's %s source, and brrito moves no instance to another: remove it and install it with --source %s, which keeps its config directory", key, running, asked)
 	}
 

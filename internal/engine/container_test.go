@@ -116,7 +116,7 @@ Network=host
 User=1000
 Group=1000
 Volume=/home/ze0s/.config/demo:/config
-Volume=/home/ze0s:/home/ze0s
+Volume=/home/ze0s:/home/ze0s:rslave
 Environment="DEMO_BANNER=say \"hi\" to C:\\demo, 100%% of the $$time"
 Environment="DEMO_HOME=/home/ze0s"
 Environment="DEMO_HOST=127.0.0.1"
@@ -147,12 +147,19 @@ func boxRecipe(t *testing.T) string {
 func boxCatalog(t *testing.T, recipeTOML, lock string) *catalog.Catalog {
 	t.Helper()
 
+	return podCatalog(t, recipeTOML, lock, podRecipe)
+}
+
+// podCatalog is boxCatalog with a recipe of the test's own for Podman.
+func podCatalog(t *testing.T, recipeTOML, lock, pod string) *catalog.Catalog {
+	t.Helper()
+
 	c, err := catalog.NewCatalog(fstest.MapFS{
 		"demo/recipe.toml":            {Data: []byte(recipeTOML)},
 		"demo/versions.lock":          {Data: []byte(lock)},
 		"demo/templates/config.toml":  {Data: []byte("host = \"{{inputs.host}}\"\nport = {{inputs.port}}\n")},
 		"demo/templates/managed.conf": {Data: []byte("peer_port={{inputs.peer_port}}\n")},
-		"podman/recipe.toml":          {Data: []byte(podRecipe)},
+		"podman/recipe.toml":          {Data: []byte(pod)},
 	})
 	require.NoError(t, err)
 
@@ -489,10 +496,10 @@ func TestInstall_Image_DataRoot(t *testing.T) {
 	for root, wantErr := range map[string]string{
 		"/mnt/nothing":          "data_root '/mnt/nothing' is not there: make the directory first",
 		"/mnt/file":             "data_root '/mnt/file' is not a directory",
-		"media":                 "data_root 'media' must be an absolute path of letters, digits, dots, underscores and hyphens",
-		testHome + "/has space": "data_root '/home/ze0s/has space' must be an absolute path of letters, digits, dots, underscores and hyphens",
-		"/mnt/media:ro":         "data_root '/mnt/media:ro' must be an absolute path of letters, digits, dots, underscores and hyphens",
-		"/":                     "data_root '/' must be an absolute path of letters, digits, dots, underscores and hyphens",
+		"media":                 "data_root 'media' must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end",
+		testHome + "/has space": "data_root '/home/ze0s/has space' must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end",
+		"/mnt/media:ro":         "data_root '/mnt/media:ro' must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end",
+		"/":                     "data_root '/' must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end",
 		"/usr":                  "data_root '/usr' is a directory every image has files of its own in",
 		"/proc/1":               "data_root '/proc/1' is in /proc, which the container runtime fills",
 		"/config":               "data_root '/config' and /config, where the image keeps the app's config, would be mounted one over the other",
@@ -507,7 +514,7 @@ func TestInstall_Image_DataRoot(t *testing.T) {
 	require.NoError(t, err)
 
 	want := strings.NewReplacer(
-		"Volume=/home/ze0s:/home/ze0s\n", "Volume=/mnt/media:/mnt/media\n",
+		"Volume=/home/ze0s:/home/ze0s:rslave\n", "Volume=/mnt/media:/mnt/media:rslave\n",
 		"DEMO_HOME=/home/ze0s", "DEMO_HOME=/mnt/media",
 	).Replace(boxUnit("3.0.0", boxDigest3))
 	assert.Equal(t, want, readFile(t, f, boxUnitPath))
@@ -562,7 +569,7 @@ func TestInstall_Image_HomeNotMountable(t *testing.T) {
 	require.NoError(t, f.MkdirAll("/home/odd one", 0o755))
 
 	_, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "odd", Source: recipe.SourceImage})
-	require.EqualError(t, err, "instance odd/demo cannot run in a container: its config directory '/home/odd one/.config/demo' must be an absolute path of letters, digits, dots, underscores and hyphens")
+	require.EqualError(t, err, "instance odd/demo cannot run in a container: its config directory '/home/odd one/.config/demo' must be an absolute path of letters, digits, dots, underscores and hyphens, with no '..' in it and no slash at its end")
 	assert.True(t, errors.IsInvalid(err))
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "demo", Owner: "odd"})
@@ -584,7 +591,7 @@ func TestInstall_Image_PUID(t *testing.T) {
 	assert.NotContains(t, unit, "User=")
 	assert.NotContains(t, unit, "Group=")
 	assert.Contains(t, unit, "Network=host\nVolume=/home/ze0s/.config/demo:/config\n")
-	assert.Contains(t, unit, "Volume=/home/ze0s:/home/ze0s\nEnvironment=PUID=1000\nEnvironment=PGID=1000\nEnvironment=\"DEMO_BANNER=")
+	assert.Contains(t, unit, "Volume=/home/ze0s:/home/ze0s:rslave\nEnvironment=PUID=1000\nEnvironment=PGID=1000\nEnvironment=\"DEMO_BANNER=")
 }
 
 // An input's value reaches the program as it is, or the install is refused:
@@ -1023,10 +1030,12 @@ func TestInstall_Image_ConfigAtItsPath(t *testing.T) {
 	require.NoError(t, err)
 
 	unit := readFile(t, f, boxUnitPath)
-	assert.Contains(t, unit, "Volume=/home/ze0s/.config/demo:/home/ze0s/.config/demo\nVolume=/home/ze0s:/home/ze0s\n")
+	// The config directory is in the data root, and there through its mount:
+	// one of its own would make a move between the two a copy.
+	assert.Contains(t, unit, "Network=host\nUser=1000\nGroup=1000\nVolume=/home/ze0s:/home/ze0s:rslave\n")
 	assert.Contains(t, unit, `Exec="--config=/home/ze0s/.config/demo" "--port=7474"`)
 
-	// The data root can be elsewhere, or hold the config directory.
+	// A data root elsewhere leaves the config directory a mount of its own.
 	require.NoError(t, f.MkdirAll("/mnt/media", 0o755))
 
 	req := boxRequest
@@ -1034,5 +1043,164 @@ func TestInstall_Image_ConfigAtItsPath(t *testing.T) {
 
 	_, err = e.Install(t.Context(), req)
 	require.NoError(t, err)
-	assert.Contains(t, readFile(t, f, boxUnitPath), "Volume=/home/ze0s/.config/demo:/home/ze0s/.config/demo\nVolume=/mnt/media:/mnt/media\n")
+	assert.Contains(t, readFile(t, f, boxUnitPath), "Volume=/home/ze0s/.config/demo:/home/ze0s/.config/demo\nVolume=/mnt/media:/mnt/media:rslave\n")
+}
+
+// On a release whose Podman is too old, the refusal says so, and says what
+// the app does install from. The advice to install Podman, or to remove a
+// running instance and install it from the image, would lead nowhere.
+func TestInstall_Image_NoRuntimeOnRelease(t *testing.T) {
+	const (
+		oldPod  = podRecipe + "\n[unsupported]\ndebian-12 = \"it ships Podman 4.3\"\n"
+		refusal = "which nothing installed provides to ze0s/demo: recipe podman does not install on debian-12: it ships Podman 4.3: " +
+			"demo installs here from its prebuilt source, without --source image"
+	)
+
+	e, f, _ := bareBoxEngine(t)
+	e.recipes = podCatalog(t, boxRecipe(t), boxLock, oldPod)
+
+	require.NoError(t, f.WriteFile(osRelease, []byte(debian12), 0o644))
+
+	_, err := e.Plan(t.Context(), boxRequest)
+	require.EqualError(t, err, "recipe demo requires container-runtime, "+refusal)
+	assert.True(t, errors.IsInvalid(err))
+
+	_, err = e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	_, err = e.Plan(t.Context(), boxRequest)
+	require.EqualError(t, err, "recipe demo requires container-runtime from its image source, "+refusal)
+	assert.True(t, errors.IsInvalid(err))
+
+	// Where Podman installs, the way to the image is a remove and an
+	// install, and the install then asks for Podman.
+	require.NoError(t, f.WriteFile(osRelease, []byte(ubuntu24), 0o644))
+
+	_, err = e.Plan(t.Context(), boxRequest)
+	require.ErrorContains(t, err, "remove it and install it with --source image")
+}
+
+// A recipe that dropped its image leaves an instance from it with nothing to
+// run. It is refused as that, whether or not the request names the image as
+// its entry in brrito.toml does, and can still be removed.
+func TestInstall_Image_KindDropped(t *testing.T) {
+	const wantErr = "instance ze0s/demo runs from the image source, which recipe demo no longer has: remove it and install it again, which keeps its config directory"
+
+	_, f, repo := boxInstalled(t, "")
+
+	e, _, _ := withEngine(t, f)
+
+	for name, req := range map[string]Request{"asked": boxRequest, "not_asked": demoRequest} {
+		_, err := e.Plan(t.Context(), req)
+		require.EqualError(t, err, wantErr, name)
+		assert.True(t, errors.IsInvalid(err), name)
+	}
+
+	require.NoError(t, e.Remove(t.Context(), demoKey, false))
+
+	_, err := repo.FindByKey(demoKey)
+	require.Error(t, err)
+
+	_, err = e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+}
+
+// State from before brrito ran containers names no kind of source. Such an
+// instance is of a download, whatever the recipe's default has become, and
+// holds no Podman back.
+func TestRemove_Image_OldState(t *testing.T) {
+	e, f, repo := boxEngine(t)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	recorded, err := repo.FindByKey(demoKey)
+	require.NoError(t, err)
+
+	recorded.Source = ""
+	require.NoError(t, repo.Store(recorded))
+
+	e, _, _ = withEngine(t, f)
+	e.recipes = boxCatalog(t, strings.Replace(boxRecipe(t), `default = "prebuilt"`, `default = "image"`, 1), boxLock)
+
+	plan, err := e.Plan(t.Context(), demoRequest)
+	require.NoError(t, err)
+	assert.Equal(t, recipe.SourcePrebuilt, plan.Instance.Source)
+
+	require.NoError(t, e.Remove(t.Context(), podKey, false))
+}
+
+// The container takes the machine's time zone, when the machine has one.
+// Podman fails the start of a container told to take a zone that is not
+// there.
+func TestInstall_Image_Timezone(t *testing.T) {
+	const zone = "/usr/share/zoneinfo/Europe/Stockholm"
+
+	e, f, _ := boxEngine(t)
+
+	_, err := e.Install(t.Context(), boxRequest)
+	require.NoError(t, err)
+	assert.Equal(t, boxUnit("3.0.0", boxDigest3), readFile(t, f, boxUnitPath))
+
+	// A link that leads nowhere, as on a machine without the zone files.
+	require.NoError(t, f.Symlink(zone, localtime))
+
+	plan, err := e.Plan(t.Context(), boxRequest)
+	require.NoError(t, err)
+	assert.Empty(t, changing(plan))
+
+	require.NoError(t, f.MkdirAll("/usr/share/zoneinfo/Europe", 0o755))
+	require.NoError(t, f.WriteFile(zone, []byte("TZif"), 0o644))
+
+	_, err = e.Install(t.Context(), boxRequest)
+	require.NoError(t, err)
+
+	want := strings.Replace(boxUnit("3.0.0", boxDigest3), "Network=host\n", "Network=host\nTimezone=local\n", 1)
+	assert.Equal(t, want, readFile(t, f, boxUnitPath))
+}
+
+// An owner whose home is not there has no data root, which nobody set.
+func TestInstall_Image_NoHome(t *testing.T) {
+	e, f, _ := boxEngine(t)
+
+	f.AddUser(host.User{Name: "nobody", UID: 65534, GID: 65534, Home: "/nonexistent"})
+
+	_, err := e.Plan(t.Context(), Request{Recipe: "demo", Owner: "nobody", Source: recipe.SourceImage})
+	require.EqualError(t, err, "the home of nobody, '/nonexistent', is not there, and a container sees its owner's data in it: make the directory, or set data_root to another")
+	assert.True(t, errors.IsInvalid(err))
+}
+
+// The image's config directory and the data root cannot hold one another,
+// whichever of the two is the outer one.
+func TestInstall_Image_DataRoot_HoldsConfig(t *testing.T) {
+	e, f, _ := boxEngine(t)
+	e.recipes = boxCatalog(t, strings.NewReplacer(
+		`config = "/config"`, `config = "/mnt/media/config"`,
+		`"--config=/config"`, `"--config=/mnt/media/config"`,
+	).Replace(boxRecipe(t)), boxLock)
+
+	require.NoError(t, f.MkdirAll("/mnt/media", 0o755))
+
+	req := boxRequest
+	req.Set = map[string]string{recipe.SetDataRoot: "/mnt/media"}
+
+	_, err := e.Plan(t.Context(), req)
+	require.EqualError(t, err, "data_root '/mnt/media' and /mnt/media/config, where the image keeps the app's config, would be mounted one over the other")
+}
+
+// A pull that fails ahead of a change that keeps data fails before the app
+// is stopped for the copy.
+func TestUpgrade_Image_PullFails_KeepsRunning(t *testing.T) {
+	e, f, _ := boxDataEngine(t)
+
+	f.FailPulls(syscall.ECONNREFUSED)
+
+	started := f.Unit(demoUnit).Starts
+
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Upgrade: true})
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+
+	assert.Equal(t, started, f.Unit(demoUnit).Starts)
+	assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+	assert.Equal(t, boxUnit("2.0.0", boxDigest2), readFile(t, f, boxUnitPath))
 }

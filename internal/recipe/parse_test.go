@@ -1412,6 +1412,11 @@ func TestParse_Hooks_Errors(t *testing.T) {
 			wantErr: "hook post_install packages: package 'jq' is listed under apt too",
 		},
 		{
+			name:    "package_of_the_program_on_one_release_too",
+			edit:    replace("recipe.toml", "[hooks.post_install]", "[apt]\npackages = [\"ca-certificates\"]\n\n[apt.release]\ndebian-12 = [\"aa\"]\ndebian-13 = [\"jq\"]\n\"ubuntu-22.04\" = [\"aa\"]\n\"ubuntu-24.04\" = [\"aa\"]\n\"ubuntu-26.04\" = [\"aa\"]\n\n[hooks.post_install]"),
+			wantErr: "hook post_install packages: package 'jq' is listed under apt too",
+		},
+		{
 			name:    "invalid_env_name",
 			edit:    replace("recipe.toml", "PORT     = ", "PO-RT = "),
 			wantErr: "invalid hook post_install env name 'PO-RT': must be letters, digits and underscores",

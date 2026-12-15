@@ -18,6 +18,8 @@ const (
 	// unit, so an app has as long to write out what it holds on both.
 	// Podman's own is 10 seconds, after which the unit reads as failed.
 	containerStop = 90
+	// localtime is the machine's time zone, as a file.
+	localtime = "/etc/localtime"
 	// unitStop is how long systemd waits for the stop of the container's
 	// unit. It has to outlast containerStop: a wait that ends first has
 	// systemd kill Podman in the middle of the stop.
@@ -45,7 +47,7 @@ Wants=network-online.target
 Image={{image}}
 ContainerName={{container}}
 Network=host
-{{user}}{{volumes}}{{environment}}{{exec}}PodmanArgs=--stop-timeout={{stop}}
+{{timezone}}{{user}}{{volumes}}{{environment}}{{exec}}PodmanArgs=--stop-timeout={{stop}}
 
 [Service]
 Restart=always
@@ -104,7 +106,7 @@ func (e *Engine) resolveDataRoot(i *instance, set map[string]string) (map[string
 // volume can name, and that leaves the image's own config directory alone.
 func (e *Engine) checkDataRoot(i *instance) error {
 	root, image := i.dataRoot, i.recipe.Source.Image
-	config := image.Config
+	config := image.Mount(i.configDir())
 
 	if err := recipe.CheckMount(root); err != nil {
 		return errors.Invalid("%s '%s' %s", recipe.SetDataRoot, root, err)
@@ -119,6 +121,9 @@ func (e *Engine) checkDataRoot(i *instance) error {
 	info, err := e.host.Stat(root)
 
 	switch {
+	// Nobody set the home, so the message names what can be set.
+	case errors.Is(err, fs.ErrNotExist) && root == i.owner.Home:
+		return errors.Invalid("the home of %s, '%s', is not there, and a container sees its owner's data in it: make the directory, or set %s to another", i.key.Owner, root, recipe.SetDataRoot)
 	case errors.Is(err, fs.ErrNotExist):
 		return errors.Invalid("%s '%s' is not there: make the directory first", recipe.SetDataRoot, root)
 	case err != nil:
@@ -149,8 +154,9 @@ func (i *instance) reference() string {
 	return i.image.Pinned()
 }
 
-// quadletText renders the Quadlet file of an instance in a container.
-func (i *instance) quadletText() (string, error) {
+// quadletText renders the Quadlet file of an instance in a container. zoned
+// says the machine has a time zone for the container to take.
+func (i *instance) quadletText(zoned bool) (string, error) {
 	image := i.recipe.Source.Image
 
 	environment, err := i.containerEnvironment()
@@ -173,15 +179,22 @@ func (i *instance) quadletText() (string, error) {
 		environment = "Environment=" + recipe.EnvPUID + "=" + uid + "\nEnvironment=" + recipe.EnvPGID + "=" + gid + "\n" + environment
 	}
 
-	volumes := "Volume=" + i.configDir() + ":" + image.Mount(i.configDir()) + "\nVolume=" + i.dataRoot + ":" + i.dataRoot + "\n"
+	// A container starts in UTC, and its app would log and plan in another
+	// time than it does natively. Podman fails the start when told to take
+	// the zone of a machine that has none, as a minimal image is.
+	timezone := ""
+	if zoned {
+		timezone = "Timezone=local\n"
+	}
 
 	text, err := recipe.Render(quadletTemplate, map[string]string{
 		"description": unitValue(i.recipe.Description),
 		"instance":    unitValue(i.key.Name),
 		"image":       i.reference(),
 		"container":   strings.TrimSuffix(unitName(i.key), ".service"),
+		"timezone":    timezone,
 		"user":        user,
-		"volumes":     volumes,
+		"volumes":     i.volumes(),
 		"environment": environment,
 		"exec":        exec,
 		"stop":        strconv.Itoa(containerStop),
@@ -192,6 +205,28 @@ func (i *instance) quadletText() (string, error) {
 	}
 
 	return text, nil
+}
+
+// volumes renders the directories of the machine the container sees: the
+// instance's config directory, where the image keeps its config, and the
+// data root at its own path.
+//
+// A mount that comes under the data root later, as a disk or a network share
+// does, shows in the container too: Podman's own propagation would leave the
+// app writing to the directory under it.
+func (i *instance) volumes() string {
+	image, config, root := i.recipe.Source.Image, i.configDir(), i.dataRoot
+
+	volumes := "Volume=" + root + ":" + root + ":rslave\n"
+
+	// A config directory the container sees at its own path, inside the
+	// data root, is there through that mount. A mount of its own would part
+	// the two, and a move from one to the other would be a copy.
+	if image.AtItsPath() && within(config, root) {
+		return volumes
+	}
+
+	return "Volume=" + config + ":" + image.Mount(config) + "\n" + volumes
 }
 
 // containerValues are the values of what the container starts with: the
@@ -289,9 +324,29 @@ func quadletWord(value string) (string, error) {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$").Replace(value) + `"`, nil
 }
 
+// zoned reports whether the machine has a time zone. A link that leads
+// nowhere is none.
+func (e *Engine) zoned() (bool, error) {
+	_, err := e.host.Stat(localtime)
+
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, errors.Wrap(err, "could not read the machine's time zone")
+	}
+}
+
 // containerUnit builds the unit of an instance in a container.
 func (e *Engine) containerUnit(i *instance) (managed, error) {
-	text, err := i.quadletText()
+	zoned, err := e.zoned()
+	if err != nil {
+		return nil, err
+	}
+
+	text, err := i.quadletText(zoned)
 	if err != nil {
 		return nil, err
 	}
