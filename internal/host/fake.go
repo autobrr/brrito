@@ -41,6 +41,15 @@ type Fake struct {
 	units   map[string]*fakeUnit
 	// shipped holds the units that packages ship, by the unit's name.
 	shipped map[string]shippedUnit
+	// generated holds the units Quadlet made at the last reload, by the
+	// unit's name, each with the file it was made of as it was then.
+	generated map[string][]byte
+	// registry is the images a pull finds, images the ones the machine's
+	// container storage holds, and pulls the references that were pulled.
+	registry map[string]struct{}
+	images   map[string]struct{}
+	pulls    []string
+	pullErr  error
 	// runs counts the runs of every unit, and names each new one.
 	runs     int
 	ports    map[int]struct{}
@@ -104,9 +113,12 @@ func NewFake() *Fake {
 		// An address set aside for documentation, RFC 5737.
 		address: "192.0.2.10",
 
-		shipped:  make(map[string]shippedUnit),
-		packages: make(map[string]*fakePackage),
-		mirror:   make(map[string][]string),
+		shipped:   make(map[string]shippedUnit),
+		generated: make(map[string][]byte),
+		registry:  make(map[string]struct{}),
+		images:    make(map[string]struct{}),
+		packages:  make(map[string]*fakePackage),
+		mirror:    make(map[string][]string),
 	}
 }
 

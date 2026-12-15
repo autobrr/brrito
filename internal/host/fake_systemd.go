@@ -17,6 +17,10 @@ const fakeUnitDir = "/etc/systemd/system"
 // ErrUnitFailed is what starting a unit fails with after FailUnit.
 var ErrUnitFailed = errors.Sentinel("unit failed to start")
 
+// ErrUnitGenerated is what enabling a unit fails with when a generator made
+// it.
+var ErrUnitGenerated = errors.Sentinel("unit is transient or generated")
+
 // fakeUnit is a unit as the fake systemd holds it in memory.
 type fakeUnit struct {
 	// loaded is the unit file as systemd read it last, which is not what
@@ -114,12 +118,16 @@ func (f *Fake) unit(name string) *fakeUnit {
 }
 
 // unitFile returns the content of a unit's file, and false when it has none.
-// A file the admin put in fakeUnitDir wins over the one a package ships, as
-// /etc does over /usr/lib.
+// A file the admin put in fakeUnitDir wins over the one a generator made or
+// a package ships, as /etc does over /run and /usr/lib.
 func (f *Fake) unitFile(name string) ([]byte, bool) {
 	at, err := f.existing(path.Join(fakeUnitDir, name), true)
 	if err == nil && !at.node.isDir() {
 		return at.node.data, true
+	}
+
+	if data, ok := f.generated[name]; ok {
+		return data, true
 	}
 
 	if unit, ok := f.shipped[name]; ok && f.packages[unit.pkg] != nil {
@@ -219,14 +227,35 @@ func (f *Fake) UnitState(ctx context.Context, name string) (UnitState, error) {
 
 	// systemd answers from the definition it holds, for as long as it has one.
 	known := exists || u.loaded != nil
+	enabled := u.enabled
+
+	// A generated unit is as old as the file it was made of. A change to
+	// that file, or its removal, shows before the reload that acts on it.
+	// The unit starts at boot when the file says which target wants it.
+	if f.isGenerated(name) {
+		data, exists = f.quadletSource(name)
+		enabled = bytes.Contains(u.loaded, []byte("[Install]"))
+	}
 
 	return UnitState{
 		Exists:       known,
-		Enabled:      u.enabled && known,
+		Enabled:      enabled && known,
 		Active:       u.active,
 		NeedsReload:  u.loaded != nil && (!exists || !bytes.Equal(u.loaded, data)),
 		InvocationID: u.invocation,
 	}, nil
+}
+
+// isGenerated reports whether systemd holds a unit a generator made, and no
+// file of the admin's in its place.
+func (f *Fake) isGenerated(name string) bool {
+	if at, err := f.existing(path.Join(fakeUnitDir, name), true); err == nil && !at.node.isDir() {
+		return false
+	}
+
+	_, ok := f.generated[name]
+
+	return ok
 }
 
 func (f *Fake) ReloadUnits(ctx context.Context) error {
@@ -236,6 +265,8 @@ func (f *Fake) ReloadUnits(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Wrap(err, "could not reload units")
 	}
+
+	f.generate()
 
 	for _, name := range slices.Sorted(maps.Keys(f.units)) {
 		u := f.units[name]
@@ -268,6 +299,12 @@ func (f *Fake) EnableUnit(ctx context.Context, name string) error {
 		return errors.Wrap(ErrUnitNotFound, "could not enable unit: %s", name)
 	}
 
+	// And it links no unit a generator made, which the next reload may not
+	// make again.
+	if f.isGenerated(name) {
+		return errors.Wrap(ErrUnitGenerated, "could not enable unit: %s", name)
+	}
+
 	f.unit(name).enabled = true
 
 	return nil
@@ -286,6 +323,11 @@ func (f *Fake) DisableUnit(ctx context.Context, name string) error {
 	// refuses.
 	if _, ok := f.unitFile(name); !ok {
 		return errors.Wrap(ErrUnitNotFound, "could not disable unit: %s", name)
+	}
+
+	// A generated unit has no link to take away, which is no error.
+	if f.isGenerated(name) {
+		return nil
 	}
 
 	f.unit(name).enabled = false
@@ -352,7 +394,13 @@ func (f *Fake) start(name, msg string) error {
 	u.starts++
 	f.run(u)
 
-	if u.failing {
+	failed := u.failing
+
+	if !failed && f.isGenerated(name) {
+		failed = f.startContainer(u.loaded) != nil
+	}
+
+	if failed {
 		u.active = UnitFailed
 
 		return errors.Wrap(ErrUnitFailed, msg, name)

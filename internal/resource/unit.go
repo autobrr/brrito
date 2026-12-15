@@ -57,6 +57,9 @@ type Unit struct {
 	// brrito has it start at boot and keeps it running. Its file is the
 	// package's, and brrito never writes, changes or removes it.
 	Packaged bool `json:"packaged,omitzero"`
+	// Quadlet marks the unit of a container. Its file is a Quadlet file,
+	// which Podman's generator makes the unit of when systemd reloads.
+	Quadlet bool `json:"quadlet,omitzero"`
 
 	content []byte
 	// recorded marks a unit built from state, which keeps the hash and not
@@ -64,6 +67,11 @@ type Unit struct {
 	recorded bool
 	files    unitFiles
 	systemd  systemd
+	// generator says what Quadlet refuses of a file, and dirs makes the
+	// directory of one. A unit built from state has neither: it is never
+	// written anew, and a file it puts back was in that directory before.
+	generator quadlet
+	dirs      quadletDirs
 }
 
 func NewUnit(files unitFiles, manager systemd, name string, content []byte) *Unit {
@@ -99,6 +107,10 @@ func (u *Unit) ID() string {
 
 // Path is where the unit's file is.
 func (u *Unit) Path() string {
+	if u.Quadlet {
+		return quadletPath(u.Name)
+	}
+
 	return filepath.Join(unitDir, u.Name)
 }
 
@@ -137,13 +149,14 @@ func (u *Unit) Diff(ctx context.Context) (Change, error) {
 		return Change{}, errors.Wrap(err, "could not check unit: %s", u.Name)
 	}
 
-	if !state.Enabled {
+	if !state.Enabled && !u.Quadlet {
 		differences = append(differences, Difference{Field: "enabled", Have: strconv.FormatBool(state.Enabled), Want: "true"})
 	}
 
 	// The file can be right while systemd holds what an older one said. A
 	// brrito that was killed between the write and the reload leaves that.
-	if state.NeedsReload {
+	// A container's file is no unit at all until the reload.
+	if state.NeedsReload || (u.Quadlet && !state.Exists) {
 		differences = append(differences, Difference{Field: "loaded", Have: "false", Want: "true"})
 	}
 
@@ -182,7 +195,11 @@ func (u *Unit) Apply(ctx context.Context) error {
 		return errors.Wrap(err, "could not check unit: %s", u.Name)
 	}
 
-	if !state.Enabled {
+	if u.Quadlet && !state.Exists {
+		return u.refused(ctx)
+	}
+
+	if !state.Enabled && !u.Quadlet {
 		if err := u.systemd.EnableUnit(ctx, u.Name); err != nil {
 			return errors.Wrap(err, "could not apply unit: %s", u.Name)
 		}
@@ -211,7 +228,7 @@ func (u *Unit) load(ctx context.Context, change Change) (bool, error) {
 	}
 
 	if write {
-		if err := u.files.WriteFile(u.Path(), u.content, unitMode); err != nil {
+		if err := u.write(u.content); err != nil {
 			return false, errors.Wrap(err, "could not write unit: %s", u.Name)
 		}
 	}
@@ -231,7 +248,7 @@ func (u *Unit) run(ctx context.Context, restart bool) error {
 		return u.Restart(ctx)
 	}
 
-	if err := u.systemd.StartUnit(ctx, u.Name); err != nil {
+	if err := u.start(ctx, false); err != nil {
 		return errors.Wrap(err, "could not apply unit: %s", u.Name)
 	}
 
@@ -241,11 +258,36 @@ func (u *Unit) run(ctx context.Context, restart bool) error {
 // Restart makes the app pick up what changed around it, such as its config
 // or the artifact it runs.
 func (u *Unit) Restart(ctx context.Context) error {
-	if err := u.systemd.RestartUnit(ctx, u.Name); err != nil {
+	if err := u.start(ctx, true); err != nil {
 		return errors.Wrap(err, "could not restart unit: %s", u.Name)
 	}
 
 	return nil
+}
+
+// start starts the unit, or restarts it, however often it was started
+// before.
+//
+// systemd counts the starts of a unit, the ones asked for by hand too. It
+// refuses the sixth within ten seconds and leaves the unit failed, where no
+// Restart= brings it back. A container starts in a fraction of a second, so
+// an apply, its undo and the apply after it get there. A reset clears the
+// count.
+func (u *Unit) start(ctx context.Context, restart bool) error {
+	if err := u.systemd.ResetFailedUnit(ctx, u.Name); err != nil {
+		// systemd drops a unit at rest from memory, with its count, and
+		// then has nothing to reset.
+		state, stateErr := u.systemd.UnitState(ctx, u.Name)
+		if stateErr != nil || state.Active != host.UnitInactive {
+			return err //nolint:wrapcheck // The callers say what the start was for.
+		}
+	}
+
+	if restart {
+		return u.systemd.RestartUnit(ctx, u.Name) //nolint:wrapcheck // As above.
+	}
+
+	return u.systemd.StartUnit(ctx, u.Name) //nolint:wrapcheck // As above.
 }
 
 // Stop leaves the app not running and the unit as it is otherwise.
@@ -295,9 +337,12 @@ func (u *Unit) remove(ctx context.Context, stop bool) error {
 	}
 
 	// Before the file goes. systemctl reads it for what else the unit put
-	// into the boot, such as an alias.
-	if err := u.disable(ctx); err != nil {
-		return err
+	// into the boot, such as an alias. A container's unit is in the boot by
+	// its file alone, and goes out of it with the file.
+	if !u.Quadlet {
+		if err := u.disable(ctx); err != nil {
+			return err
+		}
 	}
 
 	if err := u.files.Remove(u.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -399,7 +444,8 @@ func (u *Unit) Snapshot(ctx context.Context) (jsontext.Value, error) {
 		return json.Marshal(snapshot) //nolint:wrapcheck // A struct of one bool always encodes.
 	}
 
-	snapshot.Enabled = state.Enabled
+	// Whether a container's unit starts at boot is in its file.
+	snapshot.Enabled = state.Enabled && !u.Quadlet
 	snapshot.Active = state.Active == host.UnitActive
 
 	data, err := json.Marshal(snapshot)
@@ -428,7 +474,7 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 		return u.remove(ctx, !snapshot.Active)
 	}
 
-	if err := u.files.WriteFile(u.Path(), snapshot.Content, unitMode); err != nil {
+	if err := u.write(snapshot.Content); err != nil {
 		return errors.Wrap(err, "could not restore unit: %s", u.Name)
 	}
 
@@ -445,14 +491,18 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 }
 
 func (u *Unit) restoreState(ctx context.Context, snapshot unitSnapshot, state host.UnitState) error {
-	if err := u.restoreEnabled(ctx, snapshot.Enabled, state.Enabled); err != nil {
-		return err
+	// The file that was put back says whether a container's unit starts at
+	// boot.
+	if !u.Quadlet {
+		if err := u.restoreEnabled(ctx, snapshot.Enabled, state.Enabled); err != nil {
+			return err
+		}
 	}
 
 	switch {
 	case snapshot.Active:
 		// A restart and not a start, so that the file put back is what runs.
-		if err := u.systemd.RestartUnit(ctx, u.Name); err != nil {
+		if err := u.start(ctx, true); err != nil {
 			return errors.Wrap(err, "could not restore unit: %s", u.Name)
 		}
 

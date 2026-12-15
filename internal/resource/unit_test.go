@@ -487,3 +487,32 @@ func TestUnit_State(t *testing.T) {
 	_, err = LoadUnit(f, f, u.ID(), []byte(`{"sha256":1}`))
 	assert.ErrorContains(t, err, "could not read unit from state: "+testUnit)
 }
+
+// resetFails is a systemd that cannot reset a unit.
+type resetFails struct {
+	*host.Fake
+}
+
+func (r resetFails) ResetFailedUnit(context.Context, string) error {
+	return errors.New("could not reset failed unit")
+}
+
+// Every start comes after a reset, which clears systemd's count of starts.
+// A reset that fails for a unit at rest is systemd having dropped the unit
+// from memory, count and all. For any other unit it is a failure.
+func TestUnit_Start_Reset(t *testing.T) {
+	f := running(t)
+	u := NewUnit(f, resetFails{f}, testUnit, []byte(testUnitV1))
+
+	require.EqualError(t, u.Restart(t.Context()), "could not restart unit: "+testUnit+": could not reset failed unit")
+	assert.Equal(t, 1, f.Unit(testUnit).Starts)
+
+	require.NoError(t, f.StopUnit(t.Context(), testUnit))
+	require.NoError(t, u.Apply(t.Context()))
+	assert.Equal(t, host.FakeUnit{Enabled: true, Active: host.UnitActive, Started: testUnitV1, Starts: 2}, f.Unit(testUnit))
+
+	// A unit systemd gave up on starts again.
+	f.SetUnitActive(testUnit, host.UnitFailed)
+	require.NoError(t, NewUnit(f, f, testUnit, []byte(testUnitV1)).Apply(t.Context()))
+	assert.Equal(t, host.UnitActive, f.Unit(testUnit).Active)
+}

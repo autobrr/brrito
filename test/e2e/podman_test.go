@@ -275,3 +275,33 @@ func podmanRefused(t *testing.T, instance *incus.Instance, release, reason strin
 	brrito(t, instance, "install", "autobrr", "--owner", owner)
 	assertUp(t, instance, "autobrr")
 }
+
+const resourceSuitePath = "/root/resource.test"
+
+// TestHostPodman runs the host's Podman conformance suite as root on a
+// machine brrito installed Podman on, and then the tests of the image and of
+// a container's unit. The engine's tests pull images and run containers on a
+// fake Podman and a fake Quadlet, and this holds the fake to what Podman and
+// systemd do on each release that has both.
+func TestHostPodman(t *testing.T) {
+	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
+	resources := buildSuite(t, "github.com/autobrr/brrito/internal/resource")
+
+	instance := launchNesting(t)
+	connected(t, instance)
+
+	release := sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`)
+	if _, ok := shipped(t, "podman").Unsupported[release]; ok {
+		t.Skipf("%s has no Podman that reads a Quadlet file", release)
+	}
+
+	brrito(t, instance, "install", "podman")
+
+	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
+
+	t.Log(sh(t, instance, "BRRITO_TEST_PODMAN=1 "+hostSuitePath+" -test.run '^TestConformance_Podman' -test.v"))
+
+	require.NoError(t, instance.PushFile(t.Context(), resources, resourceSuitePath, 0o755))
+
+	t.Log(sh(t, instance, "BRRITO_TEST_PODMAN=1 "+resourceSuitePath+" -test.run '^(TestImage|TestQuadletUnit)' -test.v"))
+}
