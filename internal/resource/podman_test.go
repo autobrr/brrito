@@ -19,6 +19,7 @@ const envPodman = "BRRITO_TEST_PODMAN"
 
 const (
 	testImage      = "ghcr.io/autobrr/autobrr:v1.92.0"
+	testVersion    = "1.92.0"
 	testRepository = "ghcr.io/autobrr/autobrr"
 	testDigest     = "sha256:31e3bddf14c9e9ade98610b3f105626dbc67e99b9574e03f3c3866dac01f5fb4"
 	testPinned     = testRepository + "@" + testDigest
@@ -119,7 +120,7 @@ func diff(t *testing.T, r resource) Change {
 
 func TestImage(t *testing.T) {
 	onPodman(t, func(t *testing.T, h podmanHost) {
-		i := NewImage(h, testImage, testDigest)
+		i := NewImage(h, testVersion, testImage, testDigest)
 
 		assert.Equal(t, KindImage, i.Kind())
 		assert.Equal(t, testPinned, i.ID())
@@ -127,7 +128,7 @@ func TestImage(t *testing.T) {
 
 		attrs, err := i.Attrs()
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"image":"`+testImage+`"}`, string(attrs))
+		assert.JSONEq(t, `{"image":"`+testImage+`","version":"`+testVersion+`"}`, string(attrs))
 
 		forget(t, h)
 
@@ -145,6 +146,7 @@ func TestImage(t *testing.T) {
 		loaded, err := LoadImage(h, i.ID(), attrs)
 		require.NoError(t, err)
 		assert.Equal(t, i.Reference(), loaded.Reference())
+		assert.Equal(t, testVersion, loaded.Version)
 		assert.Equal(t, Change{Action: ActionNone}, diff(t, loaded))
 
 		// An image is shared, so a remove and an undo leave it, a purge too.
@@ -164,13 +166,13 @@ func TestImage_Failures(t *testing.T) {
 	f := newPodmanHost(t)
 
 	// No registry has it.
-	missing := NewImage(f, testImage, "sha256:0000000000000000000000000000000000000000000000000000000000000000")
+	missing := NewImage(f, testVersion, testImage, "sha256:0000000000000000000000000000000000000000000000000000000000000000")
 	err := missing.Apply(t.Context())
 	require.ErrorIs(t, err, host.ErrImageNotFound)
 	require.ErrorContains(t, err, "could not fetch image: "+testRepository+"@sha256:0000")
 
 	// A registry with a port in its name has no tag there.
-	local := NewImage(f, "localhost:5000/autobrr", testDigest)
+	local := NewImage(f, testVersion, "localhost:5000/autobrr", testDigest)
 	assert.Equal(t, "localhost:5000/autobrr@"+testDigest, local.ID())
 	assert.Equal(t, "localhost:5000/autobrr@"+testDigest, local.Reference())
 
@@ -180,7 +182,7 @@ func TestImage_Failures(t *testing.T) {
 	// A machine whose Podman is gone says so, and not that the image is.
 	f.RemovePackage("podman")
 
-	i := NewImage(f, testImage, testDigest)
+	i := NewImage(f, testVersion, testImage, testDigest)
 
 	_, err = i.Diff(t.Context())
 	require.ErrorIs(t, err, host.ErrNoPodman)
@@ -200,7 +202,7 @@ func TestQuadletUnit(t *testing.T) {
 			_ = v1.Delete(context.WithoutCancel(ctx), true)
 		})
 
-		require.NoError(t, NewImage(h, testImage, testDigest).Apply(ctx))
+		require.NoError(t, NewImage(h, testVersion, testImage, testDigest).Apply(ctx))
 
 		assert.Equal(t, KindUnit, v1.Kind())
 		assert.Equal(t, testContainer, v1.ID())
@@ -334,7 +336,7 @@ func TestQuadletUnit_Refused(t *testing.T) {
 
 		// A refused update leaves the container on the file it has.
 		good := NewQuadletUnit(h, h, h, testContainer, []byte(testQuadletV1))
-		require.NoError(t, NewImage(h, testImage, testDigest).Apply(ctx))
+		require.NoError(t, NewImage(h, testVersion, testImage, testDigest).Apply(ctx))
 		require.NoError(t, good.Apply(ctx))
 
 		ran := containerState(t, h)
@@ -395,7 +397,7 @@ func TestQuadletUnit_Delete_FileDeleted(t *testing.T) {
 					_ = u.Delete(context.WithoutCancel(ctx), true)
 				})
 
-				require.NoError(t, NewImage(h, testImage, testDigest).Apply(ctx))
+				require.NoError(t, NewImage(h, testVersion, testImage, testDigest).Apply(ctx))
 				require.NoError(t, u.Apply(ctx))
 				require.NoError(t, h.Remove(testContainerPath))
 

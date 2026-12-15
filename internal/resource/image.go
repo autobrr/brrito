@@ -25,16 +25,21 @@ type Image struct {
 	// Image is the repository with the tag the lock names beside the
 	// digest. The tag is for people: Podman passes over it.
 	Image string `json:"image"`
+	// Version is the app's version the lock pins the image as. State keeps
+	// it so that an instance can stay on an image its lock no longer lists.
+	Version string `json:"version"`
 
 	podman images
 }
 
-// NewImage is the image a lock pins: image is the repository with its tag,
-// and digest what the tag led to when the pin was made.
-func NewImage(podman images, image, digest string) *Image {
+// NewImage is the image a lock pins as a version of the app: image is the
+// repository with its tag, and digest what the tag led to when the pin was
+// made.
+func NewImage(podman images, version, image, digest string) *Image {
 	return &Image{
 		ByDigest: repository(image) + "@" + digest,
 		Image:    image,
+		Version:  version,
 		podman:   podman,
 	}
 }
