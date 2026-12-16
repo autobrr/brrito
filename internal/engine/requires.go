@@ -137,8 +137,9 @@ func (e *Engine) howToProvide(r *recipe.Recipe, source, capability string) strin
 
 	why := strings.Join(refused, "; ")
 
+	// A build installs nowhere yet, so it is no way around the refusal.
 	kinds := slices.DeleteFunc(r.Source.Kinds(), func(kind string) bool {
-		return slices.Contains(r.RequiresFor(kind), capability)
+		return kind == recipe.SourceBuild || slices.Contains(r.RequiresFor(kind), capability)
 	})
 	if len(kinds) == 0 {
 		return why

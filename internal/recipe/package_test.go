@@ -351,7 +351,7 @@ func TestParse_Package_PrebuiltErrors(t *testing.T) {
 			name:    "no_kind",
 			from:    "[source.prebuilt]\nbins = [\"autobrr\", \"autobrrctl\"]\n",
 			to:      "",
-			wantErr: "source has no kind: declare [source.prebuilt], [source.image] or [source.package]",
+			wantErr: "source has no kind: declare [source.prebuilt], [source.image], [source.build] or [source.package]",
 		},
 	}
 	for _, tt := range tests {

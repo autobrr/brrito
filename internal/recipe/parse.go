@@ -49,6 +49,10 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, err
 	}
 
+	if err := r.loadBuild(fsys); err != nil {
+		return nil, err
+	}
+
 	if err := r.validate(); err != nil {
 		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
 	}
@@ -130,6 +134,70 @@ func (r *Recipe) loadScripts(fsys fs.FS) error {
 		}
 
 		r.Scripts[script] = string(content)
+	}
+
+	return nil
+}
+
+// loadBuild reads the build's script and its patches, which fs.FS keeps
+// inside the recipe as it does a template. Each path is checked before it is
+// read, so a path outside build/ gets the message that says where it goes.
+func (r *Recipe) loadBuild(fsys fs.FS) error {
+	r.Patches = map[string]string{}
+
+	build := r.Source.Build
+	if build == nil {
+		return nil
+	}
+
+	if build.Script == "" {
+		return errors.New("invalid recipe %s: source.build has no script", r.Name)
+	}
+
+	if err := checkScriptPath(build.Script); err != nil {
+		return errors.Wrap(err, "invalid recipe %s", r.Name)
+	}
+
+	content, err := fs.ReadFile(fsys, build.Script)
+	if err != nil {
+		return errors.Wrap(err, "invalid recipe %s: could not read script of source.build", r.Name)
+	}
+
+	r.Scripts[build.Script] = string(content)
+
+	for _, patch := range build.Patches {
+		if err := checkPatchPath(patch); err != nil {
+			return errors.Wrap(err, "invalid recipe %s", r.Name)
+		}
+
+		content, err := fs.ReadFile(fsys, patch)
+		if err != nil {
+			return errors.Wrap(err, "invalid recipe %s: could not read patch of source.build", r.Name)
+		}
+
+		r.Patches[patch] = string(content)
+	}
+
+	return r.checkUnlistedPatches(fsys)
+}
+
+// checkUnlistedPatches refuses a file in build/patches/ that the recipe does
+// not list. It would be shipped and never applied, where a user's patch
+// directory applies every file in it.
+func (r *Recipe) checkUnlistedPatches(fsys fs.FS) error {
+	err := fs.WalkDir(fsys, buildPatchDir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() || slices.Contains(r.Source.Build.Patches, name) {
+			return nil
+		}
+
+		return errors.New("%s is in %s/ and not in source.build patches: list it, or take it out", name, buildPatchDir)
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "invalid recipe %s", r.Name)
 	}
 
 	return nil

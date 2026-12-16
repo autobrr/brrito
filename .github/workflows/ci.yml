@@ -86,9 +86,9 @@ jobs:
       - name: gitleaks scan
         run: ./gitleaks git . --config .gitleaks.toml --redact --exit-code 1
 
-  # A recipe's hooks run as shell, which no Go test reads, and install.sh has
-  # to stay POSIX sh, which its tests only show for the shells they run it
-  # under. shellcheck is pinned by version and SHA-256, as gitleaks is.
+  # A recipe's hooks and build scripts run as shell, which no Go test reads,
+  # and install.sh has to stay POSIX sh, which its tests only show for the
+  # shells they run it under. shellcheck is pinned by version and SHA-256, as gitleaks is.
   shellcheck:
     name: shellcheck
     runs-on: ubuntu-24.04
@@ -106,8 +106,8 @@ jobs:
           echo "${SHELLCHECK_SHA256}  shellcheck.tar.gz" | sha256sum -c -
           tar -xzf shellcheck.tar.gz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
           ./shellcheck --version
-      - name: shellcheck hooks
-        run: find recipes -path '*/hooks/*' -type f -print0 | xargs -0 --no-run-if-empty ./shellcheck
+      - name: shellcheck hooks and build scripts
+        run: find recipes \( -path '*/hooks/*' -o -path '*/build/*.sh' \) -type f -print0 | xargs -0 --no-run-if-empty ./shellcheck
       - name: shellcheck install.sh
         run: ./shellcheck install.sh
 

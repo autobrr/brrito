@@ -3,6 +3,7 @@ package recipe
 import (
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,6 +24,10 @@ var (
 	// what is safe in a path. The store has the same rule and refuses
 	// anything else at install.
 	rxpVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$`)
+	// A build's source is named in a directory of patches and in the
+	// variable the script finds it by, BRRITO_SRC_<NAME>, so it is held to
+	// what is safe in both, as a variant's name is.
+	rxpSourceName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 )
 
 // Lock is a recipe's versions.lock: every version brrito can install and where
@@ -45,6 +50,61 @@ type LockVersion struct {
 	// architectures it is built for. A version may have a download and no
 	// image, or an image and no download.
 	Images []LockImage `toml:"image"`
+	// Builds holds the sources of one build per set of variant values. A
+	// source is the same tarball on every architecture, so a build has none.
+	Builds []LockBuild `toml:"build"`
+}
+
+// LockBuild is what one build compiles: its sources, each pinned by its
+// hash.
+type LockBuild struct {
+	// Variants holds a value for every variant the recipe declares, and is
+	// empty for a recipe without any.
+	Variants map[string]string `toml:"variants"`
+	Sources  []BuildSource     `toml:"source"`
+}
+
+// BuildSource is one tarball a build unpacks and compiles.
+type BuildSource struct {
+	// Name is how the script finds the source, as BRRITO_SRC_<NAME>, and
+	// the directory the recipe's patches of it are in.
+	Name string `toml:"name"`
+	// URL is a .tar.gz, .tar.xz or .tar.bz2 over https. A git checkout is
+	// not taken: a tag can move, and a tarball's sha256 cannot.
+	URL    string `toml:"url"`
+	SHA256 string `toml:"sha256"`
+	// Builder limits the source to one builder, such as a library that the
+	// container builder compiles and the host builder takes from apt. Empty
+	// is every builder.
+	Builder string `toml:"builder"`
+}
+
+// Compression returns how the source's tarball is compressed, gz, xz or
+// bz2, from the suffix of the URL's path, which validation held to one of
+// them. A query or a fragment is not the path.
+func (s BuildSource) Compression() string {
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		return ""
+	}
+
+	for _, suffix := range sourceSuffixes {
+		if strings.HasSuffix(u.Path, suffix) {
+			return strings.TrimPrefix(path.Ext(suffix), ".")
+		}
+	}
+
+	return ""
+}
+
+// For reports whether a builder compiles the source.
+func (s BuildSource) For(builder string) bool {
+	return s.Builder == "" || s.Builder == builder
+}
+
+// SourcesFor returns the sources a builder compiles, in the lock's order.
+func (b LockBuild) SourcesFor(builder string) []BuildSource {
+	return slices.DeleteFunc(slices.Clone(b.Sources), func(s BuildSource) bool { return !s.For(builder) })
 }
 
 // Artifact is one download, pinned by its hash.
@@ -194,9 +254,14 @@ func leadingNumbers(version string) []uint64 {
 }
 
 // Has reports whether the version has a build of a kind of source for arch
-// and the variant values: a download for prebuilt, and an image for image.
+// and the variant values: a download for prebuilt, an image for image, and
+// sources to compile for build, which are the same on every architecture.
 func (v LockVersion) Has(kind, arch string, variants map[string]string) bool {
 	switch kind {
+	case SourceBuild:
+		_, ok := v.Build(variants)
+
+		return ok && slices.Contains(architectures, arch)
 	case SourcePrebuilt:
 		_, ok := v.Artifact(arch, variants)
 
@@ -230,6 +295,17 @@ func (v LockVersion) Image(arch string, variants map[string]string) (LockImage, 
 	}
 
 	return LockImage{}, false
+}
+
+// Build returns the version's build for the variant values.
+func (v LockVersion) Build(variants map[string]string) (LockBuild, bool) {
+	for _, b := range v.Builds {
+		if maps.Equal(b.Variants, variants) {
+			return b, true
+		}
+	}
+
+	return LockBuild{}, false
 }
 
 func (l *Lock) validate(r *Recipe) error {
@@ -269,9 +345,17 @@ func (l *Lock) validate(r *Recipe) error {
 		if err := v.validateImages(r); err != nil {
 			return errors.Wrap(err, "version %s", v.Version)
 		}
+
+		if err := v.validateBuilds(r); err != nil {
+			return errors.Wrap(err, "version %s", v.Version)
+		}
 	}
 
 	if err := l.validateDefault(r); err != nil {
+		return err
+	}
+
+	if err := l.validatePatchSources(r); err != nil {
 		return err
 	}
 
@@ -291,6 +375,10 @@ func (l *Lock) validateDefault(r *Recipe) error {
 		if !slices.ContainsFunc(l.Versions, func(v LockVersion) bool { return len(v.Images) > 0 }) {
 			return errors.New("no version has an image, and %s is the recipe's default source", SourceImage)
 		}
+	case SourceBuild:
+		if !slices.ContainsFunc(l.Versions, func(v LockVersion) bool { return len(v.Builds) > 0 }) {
+			return errors.New("no version has a build, and %s is the recipe's default source", SourceBuild)
+		}
 	}
 
 	return nil
@@ -308,19 +396,149 @@ func (v LockVersion) validateKinds(r *Recipe) error {
 		return errors.New("version %s has an image, and the recipe declares no [source.image]", v.Version)
 	}
 
-	if len(v.Prebuilt) > 0 || len(v.Images) > 0 {
+	if r.Source.Build == nil && len(v.Builds) > 0 {
+		return errors.New("version %s has a build, and the recipe declares no [source.build]", v.Version)
+	}
+
+	if len(v.Prebuilt) > 0 || len(v.Images) > 0 || len(v.Builds) > 0 {
 		return nil
 	}
 
-	if r.Source.Image == nil {
-		return errors.New("version %s has no prebuilt artifact", v.Version)
+	// What the version lacks, of the kinds the recipe declares.
+	var lacks []string
+
+	if r.Source.Prebuilt != nil {
+		lacks = append(lacks, "no prebuilt artifact")
 	}
 
-	if r.Source.Prebuilt == nil {
-		return errors.New("version %s has no image", v.Version)
+	if r.Source.Image != nil {
+		lacks = append(lacks, "no image")
 	}
 
-	return errors.New("version %s has no prebuilt artifact and no image", v.Version)
+	if r.Source.Build != nil {
+		lacks = append(lacks, "no build")
+	}
+
+	last := len(lacks) - 1
+	if last == 0 {
+		return errors.New("version %s has %s", v.Version, lacks[0])
+	}
+
+	return errors.New("version %s has %s and %s", v.Version, strings.Join(lacks[:last], ", "), lacks[last])
+}
+
+// validateBuilds checks the builds of a version, and that it has one at most
+// for each set of variant values.
+func (v LockVersion) validateBuilds(r *Recipe) error {
+	seen := make(map[string]struct{}, len(v.Builds))
+
+	for _, b := range v.Builds {
+		label := strings.TrimSpace("build " + FormatVariants(b.Variants))
+
+		if err := b.validate(r); err != nil {
+			return errors.Wrap(err, "%s", label)
+		}
+
+		// The engine takes the first match, as it does of the downloads.
+		if _, ok := seen[label]; ok {
+			return errors.New("the %s is listed twice", label)
+		}
+
+		seen[label] = struct{}{}
+	}
+
+	return nil
+}
+
+func (b LockBuild) validate(r *Recipe) error {
+	if err := validateVariants(b.Variants, r.Variants); err != nil {
+		return err
+	}
+
+	if len(b.Sources) == 0 {
+		return errors.New("lists no source")
+	}
+
+	// validateKinds refused a build of a recipe that declares none.
+	listed := r.Source.Build.Builders
+
+	for n, s := range b.Sources {
+		if err := s.validate(listed); err != nil {
+			return err
+		}
+
+		// The script finds a source by its name alone.
+		if slices.ContainsFunc(b.Sources[:n], func(other BuildSource) bool { return other.Name == s.Name }) {
+			return errors.New("lists source %s twice", s.Name)
+		}
+	}
+
+	for _, builder := range listed {
+		if len(b.SourcesFor(builder)) == 0 {
+			return errors.New("has no source the %s builder compiles", builder)
+		}
+	}
+
+	return nil
+}
+
+func (s BuildSource) validate(builders []string) error {
+	if !rxpSourceName.MatchString(s.Name) {
+		return errors.New("source name '%s' must be a lowercase letter, then lowercase letters, digits and underscores, at most 32 characters", s.Name)
+	}
+
+	u, err := url.Parse(s.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("source %s url '%s' is not an https url", s.Name, s.URL)
+	}
+
+	// The error leaves the URL out, since what it holds is a secret.
+	if u.User != nil {
+		return errors.New("source %s url must not hold a user or a password", s.Name)
+	}
+
+	// The build unpacks a source by its suffix, and takes nothing that is
+	// not a tarball: a git checkout of a tag can change under the same name.
+	if !slices.ContainsFunc(sourceSuffixes, func(suffix string) bool { return strings.HasSuffix(u.Path, suffix) }) {
+		return errors.New("source %s url '%s' is not a %s", s.Name, s.URL, strings.Join(sourceSuffixes, ", "))
+	}
+
+	if !rxpSHA256.MatchString(s.SHA256) {
+		return errors.New("source %s sha256 must be 64 lowercase hex characters", s.Name)
+	}
+
+	if s.Builder != "" && !slices.Contains(builders, s.Builder) {
+		return errors.New("source %s builder '%s' is not one source.build lists: %s", s.Name, s.Builder, strings.Join(builders, ", "))
+	}
+
+	return nil
+}
+
+// sourceSuffixes are the tarballs a build's source can be.
+var sourceSuffixes = []string{".tar.gz", ".tar.xz", ".tar.bz2"}
+
+// validatePatchSources holds every patch of the recipe's to a source that a
+// build in the lock has. A patch of a source no build has would never apply.
+func (l *Lock) validatePatchSources(r *Recipe) error {
+	if r.Source.Build == nil {
+		return nil
+	}
+
+	for _, patch := range r.Source.Build.Patches {
+		// validateBuildPatches refused a path that names no source.
+		source, _ := patchSource(patch)
+
+		has := slices.ContainsFunc(l.Versions, func(v LockVersion) bool {
+			return slices.ContainsFunc(v.Builds, func(b LockBuild) bool {
+				return slices.ContainsFunc(b.Sources, func(s BuildSource) bool { return s.Name == source })
+			})
+		})
+		if !has {
+			return errors.New("source.build patch %s is for source %s, which no build in the lock has", patch, source)
+		}
+	}
+
+	return nil
 }
 
 // validateImages checks the images of a version, and that it has one at

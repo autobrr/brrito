@@ -476,7 +476,7 @@ func TestCheckEntry_Source(t *testing.T) {
 			name:    "no_kind_at_all",
 			recipe:  nginx,
 			entry:   Instance{Recipe: "nginx", Source: "docker"},
-			wantErr: "'docker' is no kind of source: brrito has prebuilt, image, package",
+			wantErr: "'docker' is no kind of source: brrito has prebuilt, image, build, package",
 		},
 		{
 			name:    "a_build_of_the_users_as_an_image",
