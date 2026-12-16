@@ -832,6 +832,34 @@ func TestUpgrade_Image_RolledBack_RestoresData(t *testing.T) {
 	}
 }
 
+// An upgrade that fails after someone deleted the unit file under the
+// container cannot start the container it undoes: the only file there is
+// the one the upgrade wrote, which names the new image. The undo says so,
+// and leaves the journal and state for the next apply.
+func TestUpgrade_Image_UnitFileDeleted_RolledBack(t *testing.T) {
+	e, f, repo := boxInstalled(t, "2.0.0")
+
+	require.NoError(t, f.Remove(boxUnitPath))
+	require.NoError(t, f.ReloadUnits(t.Context()))
+
+	unhealthy(e, f)
+
+	_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Upgrade: true})
+	require.ErrorContains(t, err, "did not become healthy")
+	require.ErrorContains(t, err, "could not undo the failed apply of instance: ze0s/demo: could not restore unit: "+demoUnit+": it ran without its file, and the file in its place may name another image, so it is left stopped")
+
+	assert.Equal(t, host.UnitInactive, f.Unit(demoUnit).Active)
+
+	_, err = f.Stat(boxUnitPath)
+	require.ErrorIs(t, err, syscall.ENOENT)
+
+	_, err = f.Stat(demoJournal)
+	require.NoError(t, err)
+
+	_, err = repo.FindByKey(demoKey)
+	require.NoError(t, err)
+}
+
 // dyingUnit is a machine on which brrito dies as it writes a unit's file:
 // right after the write, or before it.
 type dyingUnit struct {

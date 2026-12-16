@@ -492,8 +492,12 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 
 	// A unit can run without its file, when the file was deleted under it.
 	// That one keeps running, and every other goes with its file.
+	if !snapshot.Exists && snapshot.Active {
+		return u.restoreRunning(ctx)
+	}
+
 	if !snapshot.Exists {
-		return u.remove(ctx, !snapshot.Active)
+		return u.remove(ctx, true)
 	}
 
 	wrote, err := u.putBack(snapshot.Content)
@@ -520,6 +524,48 @@ func (u *Unit) Restore(ctx context.Context, data jsontext.Value) error {
 	}
 
 	return u.restoreState(ctx, snapshot, state)
+}
+
+// restoreRunning puts back a unit that ran without its file, and leaves it
+// running without one.
+//
+// An undo stops the app before it puts back what the app runs on, so a unit
+// stopped by then starts again. It starts on what systemd holds: the file
+// the apply wrote, or with none the unit as it ran. A
+// native unit runs its build through the instance's current link, which is
+// back by now. A container's file names its image, so the one the apply
+// wrote can start an image that never ran here, such as the one an upgrade
+// failed on. That container is left stopped, and the undo is not done.
+func (u *Unit) restoreRunning(ctx context.Context) error {
+	state, err := u.systemd.UnitState(ctx, u.Name)
+	if err != nil {
+		return errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	if state.Active == host.UnitActive {
+		return u.remove(ctx, false)
+	}
+
+	if u.Quadlet {
+		_, err := u.files.ReadFile(u.Path())
+
+		switch {
+		case err == nil:
+			if err := u.remove(ctx, true); err != nil {
+				return err
+			}
+
+			return errors.New("could not restore unit: %s: it ran without its file, and the file in its place may name another image, so it is left stopped", u.Name)
+		case !errors.Is(err, fs.ErrNotExist):
+			return errors.Wrap(err, "could not restore unit: %s", u.Name)
+		}
+	}
+
+	if err := u.start(ctx, false); err != nil {
+		return errors.Wrap(err, "could not restore unit: %s", u.Name)
+	}
+
+	return u.remove(ctx, false)
 }
 
 // putBack writes content into the unit's file unless the file holds it, and

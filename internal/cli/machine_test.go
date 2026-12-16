@@ -76,22 +76,13 @@ func TestInstall_Machine_Refuses(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 			assert.True(t, errors.IsInvalid(err))
 
-			// A machine brrito never ran on gets no file from a refusal the
-			// recipe alone decides, which is every one but the --set.
-			if tt.name == "set" {
-				assert.Empty(t, readDesired(t, f))
-			} else {
-				_, err = f.Stat(desiredPath)
-				require.ErrorIs(t, err, fs.ErrNotExist)
-			}
+			// A machine brrito never ran on gets no file from a refusal.
+			_, err = f.Stat(desiredPath)
+			require.ErrorIs(t, err, fs.ErrNotExist)
 
 			assert.Equal(t, host.FakeUnit{Active: host.UnitInactive}, f.Unit(testWebUnit))
 
 			// And a file that is there is not written again.
-			if tt.name == "set" {
-				return
-			}
-
 			writeDesired(t, f, desiredPath, file)
 
 			_, err = run(t, a, append([]string{"install", "web"}, tt.args...)...)

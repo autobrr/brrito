@@ -480,6 +480,53 @@ func TestQuadletUnit_Delete_FileDeleted(t *testing.T) {
 	}
 }
 
+// A container that ran without its file, and that an undo stopped, stays
+// stopped. The file the apply wrote names the image the apply asked for,
+// which need not be the one that ran, and the undo says it is not done.
+func TestQuadletUnit_Restore_RanWithoutFile_Stopped(t *testing.T) {
+	f := newPodmanHost(t)
+
+	require.NoError(t, NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1)).Apply(t.Context()))
+	require.NoError(t, f.Remove(testContainerPath))
+	require.NoError(t, f.ReloadUnits(t.Context()))
+
+	u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV2))
+
+	snapshot, err := u.Snapshot(t.Context())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"exists":false,"active":true}`, string(snapshot))
+
+	require.NoError(t, u.Apply(t.Context()))
+	require.NoError(t, u.Stop(t.Context()))
+
+	err = u.Restore(t.Context(), snapshot)
+	require.EqualError(t, err, "could not restore unit: "+testContainer+": it ran without its file, and the file in its place may name another image, so it is left stopped")
+
+	assertMissing(t, f, testContainerPath)
+	assert.Equal(t, host.UnitState{Active: host.UnitInactive}, containerState(t, f))
+}
+
+// Before the apply wrote a file, what systemd holds of the container is what
+// ran, and it starts again.
+func TestQuadletUnit_Restore_RanWithoutFile_NotWritten(t *testing.T) {
+	f := newPodmanHost(t)
+
+	require.NoError(t, NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV1)).Apply(t.Context()))
+	require.NoError(t, f.Remove(testContainerPath))
+
+	u := NewQuadletUnit(f, f, f, testContainer, []byte(testQuadletV2))
+
+	snapshot, err := u.Snapshot(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, u.Stop(t.Context()))
+	require.NoError(t, u.Restore(t.Context(), snapshot))
+
+	assertMissing(t, f, testContainerPath)
+	assert.Equal(t, host.UnitActive, f.Unit(testContainer).Active)
+	assert.Equal(t, testQuadletV1, f.Unit(testContainer).Started)
+}
+
 func TestQuadletUnit_Failures(t *testing.T) {
 	t.Run("start_fails", func(t *testing.T) {
 		f := newPodmanHost(t)

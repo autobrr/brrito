@@ -1127,6 +1127,61 @@ func TestUpgrade_DataNotRestored_NextStart(t *testing.T) {
 	})
 }
 
+// An upgrade that fails after someone deleted the unit file under the app
+// goes back to the version before, and the app runs on without its file, as
+// it did. The undo stops the app before it puts the link back, so it is the
+// unit's undo that starts it again.
+func TestUpgrade_UnitFileDeleted_RolledBack(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine func(t *testing.T) (*Engine, *host.Fake, *state.Repo)
+	}{
+		{name: "no_data", engine: func(t *testing.T) (*Engine, *host.Fake, *state.Repo) {
+			t.Helper()
+
+			e, f, repo := newEngine(t)
+			healthy(f)
+
+			_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"})
+			require.NoError(t, err)
+
+			return e, f, repo
+		}},
+		// The app stops ahead of the steps, for the copy of its data.
+		{name: "data", engine: dataEngine},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, repo := tt.engine(t)
+
+			require.NoError(t, f.Remove(demoUnitPath))
+			require.NoError(t, f.ReloadUnits(t.Context()))
+
+			unhealthy(e, f)
+
+			_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Upgrade: true})
+			require.ErrorContains(t, err, "did not become healthy")
+			assert.NotContains(t, err.Error(), "could not undo")
+
+			assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)
+
+			_, err = f.Stat(demoUnitPath)
+			require.ErrorIs(t, err, syscall.ENOENT)
+
+			target, err := f.Readlink(demoLink)
+			require.NoError(t, err)
+			assert.Equal(t, storeDir("1.0.0"), target)
+
+			instance, err := repo.FindByKey(demoKey)
+			require.NoError(t, err)
+			assert.Equal(t, "1.0.0", instance.Version)
+
+			_, err = f.Stat(demoJournal)
+			require.ErrorIs(t, err, syscall.ENOENT)
+		})
+	}
+}
+
 // The copy outlives a journal that cannot be removed: an undo that follows
 // the journal still needs it.
 func TestUpgrade_JournalStays(t *testing.T) {

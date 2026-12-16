@@ -55,6 +55,8 @@ sudo brrito apply --config /root/brrito.toml --dry-run
 sudo brrito apply --config /root/brrito.toml
 ```
 
+If the file drops an app that another app requires, such as Podman under an app running in a container, brrito refuses the file before writing it and applies none of it. `/etc/brrito/brrito.toml` stays as it was.
+
 Supply initial secrets for apps that do not have them yet through `BRRITO_SECRET_<NAME>` environment variables (see [Secrets](secrets.md)). Existing secrets are preserved, including across removes without `--purge`.
 
 ## Permissions and symlinks

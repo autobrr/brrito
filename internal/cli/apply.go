@@ -30,7 +30,9 @@ drops needs a brrito remove of that one first. Ctrl-C stops the apply before the
 next instance, and before its removes.
 
 With no brrito.toml yet, brrito writes one from what is installed. --config checks
-another file, writes it as /etc/brrito/brrito.toml and applies it. A dry run plans
+another file, writes it as /etc/brrito/brrito.toml and applies it. A file whose
+removes brrito would refuse, for what another instance requires, is refused
+before it is written, and nothing of it is applied. A dry run plans
 each instance against the machine as it is, so two new instances can show the
 same free port.
 
@@ -174,6 +176,14 @@ func (a *app) applyFile(ctx context.Context, out *printer, e engineService, run 
 	}
 
 	if run.write {
+		// A remove the engine refuses would fail every apply of the file, so
+		// a file that is not the machine's yet does not become it. The
+		// installs wait too: applied, they would be instances the file on
+		// the machine does not list, and the next apply would remove them.
+		if err := checkRemoves(e, swapped, unlisted); err != nil {
+			return nil, errors.Join(err, errors.Invalid("applied none of %s, and %s stays as it was", run.name, a.desired.Path()))
+		}
+
 		if err := a.desired.Write(run.file); err != nil {
 			return nil, err
 		}
@@ -266,6 +276,35 @@ func swappedProxies(e engineService, entries []desired.Instance, statuses []engi
 	}
 
 	return swapped, rest
+}
+
+// checkRemoves returns what the engine refuses of the removes an apply
+// makes: those of swapped ahead of the installs, and those of unlisted after
+// them.
+func checkRemoves(e engineService, swapped, unlisted []state.Key) error {
+	gone, failed := removable(e, swapped, nil)
+	_, refused := removable(e, unlisted, gone)
+
+	return errors.Join(append(failed, refused...)...)
+}
+
+// removable asks the engine about the remove of each of keys in turn, with
+// the instances in gone and the keys before it taken as removed. It returns
+// gone with the keys the engine would remove, and why it refuses the rest.
+func removable(e engineService, keys, gone []state.Key) ([]state.Key, []error) {
+	var failed []error
+
+	for _, key := range keys {
+		if err := e.CheckRemove(key, gone); err != nil {
+			failed = append(failed, err)
+
+			continue
+		}
+
+		gone = append(gone, key)
+	}
+
+	return gone, failed
 }
 
 // removedAll reports whether every remove went through. A hook that failed
@@ -395,29 +434,13 @@ func (a *app) installAll(ctx context.Context, out *printer, e engineService, ent
 func (a *app) planAll(ctx context.Context, out *printer, e engineService, entries []desired.Instance, swapped, unlisted []state.Key) ([]*engine.Plan, error) {
 	plans, failed := a.plans(ctx, e, entries, swapped)
 
-	var gone []state.Key
-
-	for _, key := range swapped {
-		if err := e.CheckRemove(key, gone); err != nil {
-			failed = append(failed, err)
-
-			continue
-		}
-
-		gone = append(gone, key)
-	}
+	gone, refused := removable(e, swapped, nil)
+	failed = append(failed, refused...)
 
 	// An apply that fails an entry removes nothing.
 	if len(failed) == 0 {
-		for _, key := range unlisted {
-			if err := e.CheckRemove(key, gone); err != nil {
-				failed = append(failed, err)
-
-				continue
-			}
-
-			gone = append(gone, key)
-		}
+		gone, refused = removable(e, unlisted, gone)
+		failed = append(failed, refused...)
 	} else if len(unlisted) > 0 {
 		failed = append(failed, a.keptUnlisted(unlisted))
 	}
