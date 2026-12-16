@@ -39,6 +39,10 @@ type Local struct {
 	// podman and quadlet are the programs of the distro's Podman package.
 	podman  string
 	quadlet string
+	// buildPoll is how often RunIsolated asks systemd about its unit, and
+	// hiddenPaths what the unit does not see.
+	buildPoll   time.Duration
+	hiddenPaths []string
 }
 
 func NewLocal() *Local {
@@ -49,6 +53,8 @@ func NewLocal() *Local {
 		groupWaitDelay: defaultGroupWaitDelay,
 		podman:         defaultPodman,
 		quadlet:        defaultQuadlet,
+		buildPoll:      defaultBuildPoll,
+		hiddenPaths:    hiddenPaths,
 	}
 }
 

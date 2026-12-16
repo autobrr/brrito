@@ -50,6 +50,31 @@ func TestHostUsers(t *testing.T) {
 	t.Log(sh(t, instance, "BRRITO_TEST_USERS=1 "+hostSuitePath+" -test.run '^TestConformance_SystemUser$' -test.v"))
 }
 
+// TestHostIsolated runs the host's suite of RunIsolated as root on the
+// machine under test. The engine's tests build on a fake, and this holds the
+// fake to what systemd does with a transient unit of a user of its own, on
+// each distro the e2e launches: the sandbox, the work directory handed over
+// and back, and a unit stopped when its context ends.
+func TestHostIsolated(t *testing.T) {
+	instance := launch(t)
+
+	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
+
+	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
+
+	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+hostSuitePath+" -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover))' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output,
+		"TestConformance_Isolated/local",
+		"TestConformance_Isolated_Exit/local",
+		"TestConformance_Isolated_Canceled/canceled/local",
+		"TestConformance_Isolated_Canceled/deadline/local",
+		"TestConformance_Isolated_Refused/local",
+		"TestLocal_RunIsolated_Sandbox",
+		"TestLocal_RunIsolated_Leftover",
+	)
+}
+
 // buildSuite compiles the tests of a package into a static binary, which
 // runs on every distro.
 func buildSuite(t *testing.T, pkg string) string {

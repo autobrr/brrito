@@ -88,13 +88,22 @@ type Result struct {
 
 // ExitError reports a command that ran and exited non-zero. Run returns it
 // together with the Result, so a caller can treat an exit code as an answer.
+// RunIsolated and RunContainer return it with the exit code alone, since
+// the output is in their log.
 type ExitError struct {
 	Command Command
 	Result  Result
 }
 
 func (e *ExitError) Error() string {
-	return fmt.Sprintf("command '%s' exited %d: %s", e.Command, e.Result.ExitCode, strings.TrimSpace(e.Result.Stderr))
+	stderr := strings.TrimSpace(e.Result.Stderr)
+
+	// A command whose output went to a log has none here.
+	if stderr == "" {
+		return fmt.Sprintf("command '%s' exited %d", e.Command, e.Result.ExitCode)
+	}
+
+	return fmt.Sprintf("command '%s' exited %d: %s", e.Command, e.Result.ExitCode, stderr)
 }
 
 // cause drops the operation and path that os errors carry, because every
