@@ -110,6 +110,9 @@ cmake --build build --parallel "$BRRITO_JOBS"
 cmake --install build --strip
 `
 
+// testBuildPatches is the line of the test recipe that lists its patches.
+const testBuildPatches = `patches  = ["build/patches/libtorrent/010-fix.patch", "build/patches/torrent/010-version.patch", "build/patches/torrent/020-racing.patch"]`
+
 // testPatch is a patch as diff -u writes one.
 const testPatch = `--- a/src/app/main.cpp
 +++ b/src/app/main.cpp
@@ -289,9 +292,44 @@ func TestBuildHost_PackagesFor(t *testing.T) {
 		},
 	}
 
-	assert.Equal(t, []string{"build-essential", "qt6-base-dev"}, host.PackagesFor("ubuntu-24.04"))
-	assert.Equal(t, []string{"libssl3", "libssl3t64"}, host.RuntimeFor("ubuntu-24.04"))
-	assert.Equal(t, []string{"build-essential"}, host.PackagesFor("debian-13"))
+	packages, err := host.PackagesFor("ubuntu-24.04")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"build-essential", "qt6-base-dev"}, packages)
+
+	runtime, err := host.RuntimeFor("ubuntu-24.04")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"libssl3", "libssl3t64"}, runtime)
+
+	// A release the table does not name has no packages to give, as a newer
+	// release brrito does not know yet, or one it cannot read.
+	for _, release := range []string{"debian-13", "debian-14", ""} {
+		_, err = host.PackagesFor(release)
+		require.EqualError(t, err, "the host build's packages are listed for ubuntu-24.04, and not for this machine's release "+release)
+
+		_, err = host.RuntimeFor(release)
+		require.Error(t, err)
+	}
+
+	// With no table, every release gets the same.
+	host.Release = nil
+
+	packages, err = host.PackagesFor("debian-14")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"build-essential"}, packages)
+}
+
+func TestBuildSource_Compression(t *testing.T) {
+	tests := map[string]string{
+		"https://example.com/a-1.0.tar.gz":            "gz",
+		"https://example.com/a-1.0.tar.xz":            "xz",
+		"https://example.com/a-1.0.tar.bz2":           "bz2",
+		"https://example.com/a-1.0.tar.xz?download=1": "xz",
+		"https://example.com/a-1.0.tar.xz#a.tar.gz":   "xz",
+		"https://example.com/a-1.0.zip":               "",
+	}
+	for url, want := range tests {
+		assert.Equal(t, want, BuildSource{URL: url}.Compression(), url)
+	}
 }
 
 func TestParse_Build_Accepts(t *testing.T) {
@@ -315,10 +353,8 @@ runtime = ["libqt6network6t64"]
 			edits: []func(*testing.T, map[string]string){edit("recipe.toml", `default = "prebuilt"`, `default = "build"`)},
 		},
 		{
-			name: "no_patches",
-			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", `patches  = ["build/patches/libtorrent/010-fix.patch", "build/patches/torrent/010-version.patch", "build/patches/torrent/020-racing.patch"]`, ""),
-			},
+			name:  "no_patches",
+			edits: []func(*testing.T, map[string]string){setPatches("")},
 		},
 		{
 			name: "container_alone",
@@ -389,6 +425,31 @@ runtime = ["libqt6network6t64"]
 			},
 		},
 		{
+			// apt's packages on a release the host build does not run on
+			// are no clash.
+			name: "apt_on_a_release_the_host_build_skips",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", "\n[service]\n", "\n[apt.release]\ndebian-12 = [\"cmake\"]\ndebian-13 = []\n\"ubuntu-22.04\" = []\n\"ubuntu-24.04\" = []\n\"ubuntu-26.04\" = [\"libfmt9\"]\n\n[service]\n"),
+			},
+		},
+		{
+			name: "patch_from_git_format_patch",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `"build/patches/torrent/020-racing.patch"`, `"build/patches/torrent/020-Add-racing-mode.patch"`),
+				func(_ *testing.T, files map[string]string) {
+					files["build/patches/torrent/020-Add-racing-mode.patch"] = files["build/patches/torrent/020-racing.patch"]
+					delete(files, "build/patches/torrent/020-racing.patch")
+				},
+			},
+		},
+		{
+			// A release is left out for one value and runs the other.
+			name: "host_unsupported_for_one_value_of_the_last_release",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `"ubuntu-26.04 libtorrent=1.2" =`, "debian-13 = \"no\"\n\"ubuntu-24.04\" = \"no\"\n\"ubuntu-26.04 libtorrent=1.2\" ="),
+			},
+		},
+		{
 			name:  "a_build_with_apt",
 			files: newBuildOnlyFS,
 			edits: []func(*testing.T, map[string]string){
@@ -431,6 +492,22 @@ func removeTable(header string) func(t *testing.T, files map[string]string) {
 	}
 }
 
+// setPatches puts a line of patches in place of the test recipe's, and takes
+// out the files of the patches it no longer lists.
+func setPatches(line string) func(t *testing.T, files map[string]string) {
+	return func(t *testing.T, files map[string]string) {
+		t.Helper()
+
+		edit("recipe.toml", testBuildPatches, line)(t, files)
+
+		for name := range files {
+			if strings.HasPrefix(name, "build/patches/") && !strings.Contains(line, `"`+name+`"`) {
+				delete(files, name)
+			}
+		}
+	}
+}
+
 // cutFrom takes the text of a file from one mark up to another out.
 func cutFrom(file, from, to string) func(t *testing.T, files map[string]string) {
 	return func(t *testing.T, files map[string]string) {
@@ -447,8 +524,6 @@ func cutFrom(file, from, to string) func(t *testing.T, files map[string]string) 
 }
 
 func TestParse_Build_Errors(t *testing.T) {
-	const patches = `patches  = ["build/patches/libtorrent/010-fix.patch", "build/patches/torrent/010-version.patch", "build/patches/torrent/020-racing.patch"]`
-
 	tests := []struct {
 		name    string
 		files   func() map[string]string
@@ -471,11 +546,60 @@ func TestParse_Build_Errors(t *testing.T) {
 			wantErr: "could not read script of source.build",
 		},
 		{
+			// The path is checked before it is read, so the message says
+			// where the script goes.
 			name: "script_outside_the_recipe",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "../build.sh"`),
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "../build/build.sh"`),
 			},
-			wantErr: "could not read script of source.build",
+			wantErr: "invalid recipe torrent: source.build script '../build/build.sh' must be a .sh file in build/",
+		},
+		{
+			name: "script_absolute",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "/build/build.sh"`),
+			},
+			wantErr: "source.build script '/build/build.sh' must be a .sh file in build/",
+		},
+		{
+			name: "script_below_build",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "build/sub/build.sh"`),
+				func(_ *testing.T, files map[string]string) { files["build/sub/build.sh"] = testBuildScript },
+			},
+			wantErr: "source.build script 'build/sub/build.sh' must be a .sh file in build/",
+		},
+		{
+			name: "script_named_like_an_option",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "build/-x.sh"`),
+				func(_ *testing.T, files map[string]string) { files["build/-x.sh"] = testBuildScript },
+			},
+			wantErr: "source.build script 'build/-x.sh' must be a .sh file in build/",
+		},
+		{
+			name: "script_with_a_space",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "build/a b.sh"`),
+				func(_ *testing.T, files map[string]string) { files["build/a b.sh"] = testBuildScript },
+			},
+			wantErr: "source.build script 'build/a b.sh' must be a .sh file in build/",
+		},
+		{
+			name: "script_with_a_line_break",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "build/a\nb.sh"`),
+				func(_ *testing.T, files map[string]string) { files["build/a\nb.sh"] = testBuildScript },
+			},
+			wantErr: "must be a .sh file in build/",
+		},
+		{
+			name: "script_with_no_name",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "build/.sh"`),
+				func(_ *testing.T, files map[string]string) { files["build/.sh"] = testBuildScript },
+			},
+			wantErr: "source.build script 'build/.sh' must be a .sh file in build/",
 		},
 		{
 			name: "script_outside_build",
@@ -483,7 +607,7 @@ func TestParse_Build_Errors(t *testing.T) {
 				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "hooks/build.sh"`),
 				func(_ *testing.T, files map[string]string) { files["hooks/build.sh"] = testBuildScript },
 			},
-			wantErr: "source.build script 'hooks/build.sh' must be a .sh file in build/ and not in build/patches/",
+			wantErr: "source.build script 'hooks/build.sh' must be a .sh file in build/, such as build/build.sh",
 		},
 		{
 			name: "script_among_the_patches",
@@ -491,7 +615,7 @@ func TestParse_Build_Errors(t *testing.T) {
 				edit("recipe.toml", `script   = "build/build.sh"`, `script   = "build/patches/build.sh"`),
 				func(_ *testing.T, files map[string]string) { files["build/patches/build.sh"] = testBuildScript },
 			},
-			wantErr: "source.build script 'build/patches/build.sh' must be a .sh file in build/",
+			wantErr: "source.build script 'build/patches/build.sh' must be a .sh file in build/, such as",
 		},
 		{
 			name: "script_not_sh",
@@ -542,7 +666,7 @@ func TestParse_Build_Errors(t *testing.T) {
 		{
 			name: "patch_outside_patches",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", patches, `patches  = ["build/fix.patch"]`),
+				setPatches(`patches  = ["build/fix.patch"]`),
 				func(_ *testing.T, files map[string]string) { files["build/fix.patch"] = testPatch },
 			},
 			wantErr: "source.build patch 'build/fix.patch' must be a .patch file in build/patches/<source>/",
@@ -550,7 +674,7 @@ func TestParse_Build_Errors(t *testing.T) {
 		{
 			name: "patch_too_deep",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", patches, `patches  = ["build/patches/torrent/src/fix.patch"]`),
+				setPatches(`patches  = ["build/patches/torrent/src/fix.patch"]`),
 				func(_ *testing.T, files map[string]string) { files["build/patches/torrent/src/fix.patch"] = testPatch },
 			},
 			wantErr: "source.build patch 'build/patches/torrent/src/fix.patch' must be a .patch file in build/patches/<source>/",
@@ -558,7 +682,7 @@ func TestParse_Build_Errors(t *testing.T) {
 		{
 			name: "patch_of_a_source_name_that_cannot_be",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", patches, `patches  = ["build/patches/Torrent/fix.patch"]`),
+				setPatches(`patches  = ["build/patches/Torrent/fix.patch"]`),
 				func(_ *testing.T, files map[string]string) { files["build/patches/Torrent/fix.patch"] = testPatch },
 			},
 			wantErr: "source.build patch 'build/patches/Torrent/fix.patch' must be a .patch file",
@@ -566,7 +690,7 @@ func TestParse_Build_Errors(t *testing.T) {
 		{
 			name: "patch_not_a_patch",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", patches, `patches  = ["build/patches/torrent/fix.diff"]`),
+				setPatches(`patches  = ["build/patches/torrent/fix.diff"]`),
 				func(_ *testing.T, files map[string]string) { files["build/patches/torrent/fix.diff"] = testPatch },
 			},
 			wantErr: "source.build patch 'build/patches/torrent/fix.diff' must be a .patch file",
@@ -574,19 +698,61 @@ func TestParse_Build_Errors(t *testing.T) {
 		{
 			name: "patch_hidden",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", patches, `patches  = ["build/patches/torrent/.fix.patch"]`),
+				setPatches(`patches  = ["build/patches/torrent/.fix.patch"]`),
 				func(_ *testing.T, files map[string]string) { files["build/patches/torrent/.fix.patch"] = testPatch },
 			},
 			wantErr: "source.build patch 'build/patches/torrent/.fix.patch' must be a .patch file",
 		},
 		{
+			name: "patch_named_like_an_option",
+			edits: []func(*testing.T, map[string]string){
+				setPatches(`patches  = ["build/patches/torrent/-p0.patch"]`),
+				func(_ *testing.T, files map[string]string) {
+					files["build/patches/torrent/-p0.patch"] = testPatch
+					delete(files, "build/patches/torrent/010-version.patch")
+				},
+			},
+			wantErr: "source.build patch 'build/patches/torrent/-p0.patch' must be a .patch file",
+		},
+		{
+			name: "patch_with_a_space",
+			edits: []func(*testing.T, map[string]string){
+				setPatches(`patches  = ["build/patches/torrent/a b.patch"]`),
+			},
+			wantErr: "source.build patch 'build/patches/torrent/a b.patch' must be a .patch file",
+		},
+		{
+			name: "patch_outside_the_recipe",
+			edits: []func(*testing.T, map[string]string){
+				setPatches(`patches  = ["build/patches/torrent/../../../x.patch"]`),
+			},
+			wantErr: "invalid recipe torrent: source.build patch 'build/patches/torrent/../../../x.patch' must be a .patch file",
+		},
+		{
+			// It would ship with the recipe and never apply.
+			name: "patch_not_listed",
+			edits: []func(*testing.T, map[string]string){
+				func(_ *testing.T, files map[string]string) {
+					files["build/patches/torrent/030-extra.patch"] = testPatch
+				},
+			},
+			wantErr: "invalid recipe torrent: build/patches/torrent/030-extra.patch is in build/patches/ and not in source.build patches: list it, or take it out",
+		},
+		{
+			name: "file_in_patches_not_listed",
+			edits: []func(*testing.T, map[string]string){
+				func(_ *testing.T, files map[string]string) { files["build/patches/README"] = "notes" },
+			},
+			wantErr: "build/patches/README is in build/patches/ and not in source.build patches",
+		},
+		{
 			name:    "patch_twice",
-			edits:   []func(*testing.T, map[string]string){edit("recipe.toml", patches, `patches  = ["build/patches/torrent/010-version.patch", "build/patches/torrent/010-version.patch"]`)},
+			edits:   []func(*testing.T, map[string]string){setPatches(`patches  = ["build/patches/torrent/010-version.patch", "build/patches/torrent/010-version.patch"]`)},
 			wantErr: "source.build lists patch 'build/patches/torrent/010-version.patch' twice",
 		},
 		{
 			name:    "patches_out_of_order",
-			edits:   []func(*testing.T, map[string]string){edit("recipe.toml", patches, `patches  = ["build/patches/torrent/020-racing.patch", "build/patches/torrent/010-version.patch"]`)},
+			edits:   []func(*testing.T, map[string]string){setPatches(`patches  = ["build/patches/torrent/020-racing.patch", "build/patches/torrent/010-version.patch"]`)},
 			wantErr: "source.build patch 'build/patches/torrent/010-version.patch' is listed after 'build/patches/torrent/020-racing.patch': list the patches in the order of their paths",
 		},
 		{
@@ -604,7 +770,7 @@ func TestParse_Build_Errors(t *testing.T) {
 		{
 			name: "patch_of_a_source_no_build_has",
 			edits: []func(*testing.T, map[string]string){
-				edit("recipe.toml", patches, `patches  = ["build/patches/boost/010-fix.patch"]`),
+				setPatches(`patches  = ["build/patches/boost/010-fix.patch"]`),
 				func(_ *testing.T, files map[string]string) { files["build/patches/boost/010-fix.patch"] = testPatch },
 			},
 			wantErr: "versions.lock: source.build patch build/patches/boost/010-fix.patch is for source boost, which no build in the lock has",
@@ -757,7 +923,16 @@ func TestParse_Build_Errors(t *testing.T) {
 			edits: []func(*testing.T, map[string]string){
 				edit("recipe.toml", `"ubuntu-26.04 libtorrent=1.2" =`, "debian-13 = \"no\"\n\"ubuntu-24.04\" = \"no\"\n\"ubuntu-26.04\" ="),
 			},
-			wantErr: "source.build.host.unsupported and the recipe's unsupported name every release brrito supports, which leaves the host build nowhere to run: drop host from builders",
+			wantErr: "source.build.host.unsupported and the recipe's unsupported leave out every release brrito supports for every variant value, which leaves the host build nowhere to run: drop host from builders",
+		},
+		{
+			// Two keys with values leave the last release out for both of
+			// the variant's values.
+			name: "host_unsupported_everywhere_by_values",
+			edits: []func(*testing.T, map[string]string){
+				edit("recipe.toml", `"ubuntu-26.04 libtorrent=1.2" =`, "debian-13 = \"no\"\n\"ubuntu-24.04\" = \"no\"\n\"ubuntu-26.04 libtorrent=2.1\" = \"no\"\n\"ubuntu-26.04 libtorrent=1.2\" ="),
+			},
+			wantErr: "which leaves the host build nowhere to run: drop host from builders",
 		},
 		{
 			name: "host_unsupported_with_the_recipe",
@@ -1024,7 +1199,7 @@ func TestParse_Build_LockKinds(t *testing.T) {
 	t.Run("no_build_and_build_by_default", func(t *testing.T) {
 		files := newBuildFS()
 		edit("recipe.toml", `default = "prebuilt"`, `default = "build"`)(t, files)
-		edit("recipe.toml", `patches  = ["build/patches/libtorrent/010-fix.patch", "build/patches/torrent/010-version.patch", "build/patches/torrent/020-racing.patch"]`, "")(t, files)
+		setPatches("")(t, files)
 		cutFrom("versions.lock", "[[version.build]]\nvariants = { libtorrent = \"2.1\" }", "[[version]]\nversion = \"5.3.0\"")(t, files)
 
 		_, err := Parse(toFS(files))

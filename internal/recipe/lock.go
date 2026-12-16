@@ -3,6 +3,7 @@ package recipe
 import (
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -76,6 +77,24 @@ type BuildSource struct {
 	// container builder compiles and the host builder takes from apt. Empty
 	// is every builder.
 	Builder string `toml:"builder"`
+}
+
+// Compression returns how the source's tarball is compressed, gz, xz or
+// bz2, from the suffix of the URL's path, which validation held to one of
+// them. A query or a fragment is not the path.
+func (s BuildSource) Compression() string {
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		return ""
+	}
+
+	for _, suffix := range sourceSuffixes {
+		if strings.HasSuffix(u.Path, suffix) {
+			return strings.TrimPrefix(path.Ext(suffix), ".")
+		}
+	}
+
+	return ""
 }
 
 // For reports whether a builder compiles the source.

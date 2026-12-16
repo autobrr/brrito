@@ -35,6 +35,8 @@ const (
 	buildShebang = "#!/bin/sh\n"
 	// buildScriptSuffix is what CI's shellcheck looks for in buildDir.
 	buildScriptSuffix = ".sh"
+	// buildPatchMax is how many characters a patch's name has at most.
+	buildPatchMax = 128
 	// buildPatchSuffix marks a patch in buildPatchDir.
 	buildPatchSuffix = ".patch"
 )
@@ -47,6 +49,10 @@ var (
 	// A unified diff has a file's two names and then a hunk. patch takes
 	// other kinds too, which brrito does not apply.
 	rxpUnifiedDiff = regexp.MustCompile(`(?m)^--- [^\n]*\n\+\+\+ [^\n]*\n@@ -`)
+	// The file name of the build's script or of a patch. It goes into
+	// commands and messages, so it never starts with a dash or a dot and has
+	// no space. git format-patch names a patch with capitals.
+	rxpBuildFile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 )
 
 // Build is the app compiled from source on the machine, from sources each
@@ -117,15 +123,40 @@ type BuildHostRelease struct {
 }
 
 // PackagesFor returns what the host build needs on a release, the ones every
-// release has first.
-func (h *BuildHost) PackagesFor(release string) []string {
-	return slices.Concat(h.Packages, h.Release[release].Packages)
+// release has first. A recipe with packages per release that does not name
+// the release has none to give, and the build would fail half way.
+func (h *BuildHost) PackagesFor(release string) ([]string, error) {
+	names, err := h.forRelease(release)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.Concat(h.Packages, names.Packages), nil
 }
 
 // RuntimeFor returns what the program of a host build needs to run on a
-// release, the ones every release has first.
-func (h *BuildHost) RuntimeFor(release string) []string {
-	return slices.Concat(h.Runtime, h.Release[release].Runtime)
+// release, the ones every release has first, and refuses a release as
+// PackagesFor does.
+func (h *BuildHost) RuntimeFor(release string) ([]string, error) {
+	names, err := h.forRelease(release)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.Concat(h.Runtime, names.Runtime), nil
+}
+
+func (h *BuildHost) forRelease(release string) (BuildHostRelease, error) {
+	if len(h.Release) == 0 {
+		return BuildHostRelease{}, nil
+	}
+
+	names, ok := h.Release[release]
+	if !ok {
+		return BuildHostRelease{}, errors.New("the host build's packages are listed for %s, and not for this machine's release %s", strings.Join(slices.Sorted(maps.Keys(h.Release)), ", "), release)
+	}
+
+	return names, nil
 }
 
 // UnsupportedFor returns why the host build does not run on a release for
@@ -229,11 +260,21 @@ func (r *Recipe) validateBuild() error {
 	return nil
 }
 
+// checkScriptPath holds the build's script to build/<name>.sh.
+func checkScriptPath(script string) error {
+	name, ok := strings.CutPrefix(script, buildDir+"/")
+	if !ok || !rxpBuildFile.MatchString(name) || len(name) > buildPatchMax || !strings.HasSuffix(name, buildScriptSuffix) || name == buildScriptSuffix {
+		return errors.New("source.build script '%s' must be a .sh file in %s/, such as %s/build.sh: letters, digits and . _ + -, starting with a letter or digit", script, buildDir, buildDir)
+	}
+
+	return nil
+}
+
 func (r *Recipe) validateBuildScript() error {
 	script := r.Source.Build.Script
 
-	if !isPlainPath(script) || !strings.HasPrefix(script, buildDir+"/") || strings.HasPrefix(script, buildPatchDir+"/") || !strings.HasSuffix(script, buildScriptSuffix) {
-		return errors.New("source.build script '%s' must be a .sh file in %s/ and not in %s/", script, buildDir, buildPatchDir)
+	if err := checkScriptPath(script); err != nil {
+		return err
 	}
 
 	if !strings.HasPrefix(r.Scripts[script], buildShebang) {
@@ -249,8 +290,8 @@ func (r *Recipe) validateBuildPatches() error {
 	patches := r.Source.Build.Patches
 
 	for n, patch := range patches {
-		if _, ok := patchSource(patch); !ok {
-			return errors.New("source.build patch '%s' must be a .patch file in %s/<source>/, where <source> is a name the lock gives a source", patch, buildPatchDir)
+		if err := checkPatchPath(patch); err != nil {
+			return err
 		}
 
 		if slices.Contains(patches[:n], patch) {
@@ -271,21 +312,27 @@ func (r *Recipe) validateBuildPatches() error {
 	return nil
 }
 
+// checkPatchPath holds a patch of the recipe's to
+// build/patches/<source>/<name>.patch.
+func checkPatchPath(patch string) error {
+	if _, ok := patchSource(patch); !ok {
+		return errors.New("source.build patch '%s' must be a .patch file in %s/<source>/, where <source> is a name the lock gives a source: letters, digits and . _ + -, starting with a letter or digit", patch, buildPatchDir)
+	}
+
+	return nil
+}
+
 // patchSource returns the source a patch of the recipe applies to, which its
 // directory names, and false for a path that is not
 // build/patches/<source>/<name>.patch.
 func patchSource(patch string) (string, bool) {
-	if !isPlainPath(patch) {
-		return "", false
-	}
-
 	rest, ok := strings.CutPrefix(patch, buildPatchDir+"/")
 	if !ok {
 		return "", false
 	}
 
 	source, name, ok := strings.Cut(rest, "/")
-	if !ok || !rxpSourceName.MatchString(source) || strings.Contains(name, "/") || !strings.HasSuffix(name, buildPatchSuffix) || strings.HasPrefix(name, ".") {
+	if !ok || !rxpSourceName.MatchString(source) || !rxpBuildFile.MatchString(name) || len(name) > buildPatchMax || !strings.HasSuffix(name, buildPatchSuffix) || name == buildPatchSuffix {
 		return "", false
 	}
 
@@ -370,6 +417,8 @@ func (r *Recipe) validateBuildHost() error {
 		return err
 	}
 
+	// The releases the host build runs on for one set of variant values at
+	// least. One left out for some values alone still needs its packages.
 	runs := slices.DeleteFunc(slices.Clone(Releases), func(release string) bool {
 		_, recipe := r.Unsupported[release]
 		_, build := host.Unsupported[release]
@@ -391,11 +440,9 @@ func (r *Recipe) validateBuildHost() error {
 		}
 	}
 
-	// Every release is checked with its own names, and a recipe with none
-	// once, with the names every release has.
-	for _, release := range checkedReleases(host, runs) {
+	for _, release := range runs {
 		if err := r.checkBuildHostPackages(release); err != nil {
-			if release == "" {
+			if len(host.Release) == 0 {
 				return err
 			}
 
@@ -406,25 +453,17 @@ func (r *Recipe) validateBuildHost() error {
 	return nil
 }
 
-// checkedReleases returns the releases the host build's packages are checked
-// for: each the build runs on when the recipe names packages per release,
-// and else one empty release, for the names every release has.
-func checkedReleases(host *BuildHost, runs []string) []string {
-	if len(host.Release) == 0 {
-		return []string{""}
-	}
-
-	return runs
-}
-
-// checkBuildHostPackages holds the host build's packages on a release to
-// names apt takes, each in one place: a package the build needs is marked
-// for autoremove when the build ends, so one the program or apt also needs
-// would go from under it.
+// checkBuildHostPackages holds the host build's packages on a release it
+// runs on to names apt takes, each in one place: a package the build needs
+// is marked for autoremove when the build ends, so one the program or apt
+// also needs would go from under it.
 func (r *Recipe) checkBuildHostPackages(release string) error {
 	host := r.Source.Build.Host
 
-	packages, runtime := host.PackagesFor(release), host.RuntimeFor(release)
+	// The release table names every release the build runs on, which the
+	// caller checked.
+	packages, _ := host.PackagesFor(release)
+	runtime, _ := host.RuntimeFor(release)
 
 	if err := checkPackages(packages); err != nil {
 		return errors.Wrap(err, "source.build.host packages")
@@ -444,12 +483,8 @@ func (r *Recipe) checkBuildHostPackages(release string) error {
 		return nil
 	}
 
-	apt := r.Apt.Packages
-	if len(r.Apt.Release) > 0 && release != "" {
-		apt = slices.Concat(apt, r.Apt.Release[release])
-	} else {
-		apt = slices.Concat(apt, slices.Concat(slices.Collect(maps.Values(r.Apt.Release))...))
-	}
+	// validateApt has held apt.release to every release.
+	apt := slices.Concat(r.Apt.Packages, r.Apt.Release[release])
 
 	for _, name := range slices.Concat(packages, runtime) {
 		if slices.Contains(apt, name) {
@@ -498,16 +533,43 @@ func (r *Recipe) validateBuildHostUnsupported() error {
 	}
 
 	runs := slices.ContainsFunc(Releases, func(release string) bool {
-		_, recipe := r.Unsupported[release]
-		_, build := host.Unsupported[release]
+		if _, recipe := r.Unsupported[release]; recipe {
+			return false
+		}
 
-		return !recipe && !build
+		return slices.ContainsFunc(r.variantSets(), func(variants map[string]string) bool {
+			_, unsupported := host.UnsupportedFor(release, variants)
+
+			return !unsupported
+		})
 	})
 	if !runs {
-		return errors.New("source.build.host.unsupported and the recipe's unsupported name every release brrito supports, which leaves the host build nowhere to run: drop host from builders")
+		return errors.New("source.build.host.unsupported and the recipe's unsupported leave out every release brrito supports for every variant value, which leaves the host build nowhere to run: drop host from builders")
 	}
 
 	return nil
+}
+
+// variantSets returns every set of variant values an instance of the recipe
+// can have, which is one empty set for a recipe without variants.
+func (r *Recipe) variantSets() []map[string]string {
+	sets := []map[string]string{{}}
+
+	for _, name := range slices.Sorted(maps.Keys(r.Variants)) {
+		var next []map[string]string
+
+		for _, set := range sets {
+			for _, value := range r.Variants[name].Values {
+				with := maps.Clone(set)
+				with[name] = value
+				next = append(next, with)
+			}
+		}
+
+		sets = next
+	}
+
+	return sets
 }
 
 // checkUnsupportedValues holds the variant values of an unsupported key to

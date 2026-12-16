@@ -23,8 +23,12 @@ builders = ["host"]
 packages = ["build-essential"]
 `
 
-// demoBuildLock is the demo lock with a build of its newest version.
-const demoBuildLock = demoLock + `
+// demoBuildLock is the demo lock with a version that has a build alone.
+const demoBuildLock = demoLock + demoBuildVersion
+
+// demoBuildVersion is a version of the demo app that the lock has as a build
+// alone, older than every download.
+const demoBuildVersion = `
 [[version]]
 version = "0.9.0"
 
@@ -49,10 +53,7 @@ func withBuild(t *testing.T, e *Engine, defaultKind string, alone bool) {
 
 	if alone {
 		recipeTOML = strings.Replace(demoRecipe, prebuilt, demoBuildSource, 1)
-		_, build, ok := strings.Cut(demoBuildLock, "[[version]]\nversion = \"0.9.0\"")
-		require.True(t, ok)
-
-		lock = "schema = 1\n[[version]]\nversion = \"0.9.0\"" + build
+		lock = "schema = 1\n" + demoBuildVersion
 	}
 
 	recipeTOML = strings.Replace(recipeTOML, `default = "prebuilt"`, `default = "`+defaultKind+`"`, 1)
@@ -141,8 +142,10 @@ func TestInstall_BuildForAnInstanceOfTheDownload(t *testing.T) {
 	req := demoRequest
 	req.Source = recipe.SourceBuild
 
+	// The instance runs from the download already, so the refusal gives no
+	// --source to install with.
 	_, err = e.Plan(t.Context(), req)
-	require.EqualError(t, err, "recipe demo has a build source, and this brrito builds nothing yet: install it with --source prebuilt")
+	require.EqualError(t, err, "recipe demo has a build source, and this brrito builds nothing yet: instance ze0s/demo runs from its prebuilt source")
 
 	// The instance stays on its download when the build becomes the
 	// default, as it would for an image.
@@ -155,4 +158,52 @@ func TestInstall_BuildForAnInstanceOfTheDownload(t *testing.T) {
 	instance, err := repo.FindByKey(demoKey)
 	require.NoError(t, err)
 	assert.Equal(t, recipe.SourcePrebuilt, instance.Source)
+}
+
+// boxBuildCatalog is the demo recipe with a download, an image and a build,
+// the build by default, and a Podman recipe that does not install on Debian
+// 12.
+func boxBuildCatalog(t *testing.T) *catalog.Catalog {
+	t.Helper()
+
+	const prebuilt = "[source.prebuilt]\nbins = [\"demo\"]\n"
+
+	recipeTOML := boxRecipe(t)
+	require.Contains(t, recipeTOML, prebuilt)
+
+	recipeTOML = strings.Replace(recipeTOML, prebuilt, prebuilt+demoBuildSource, 1)
+	recipeTOML = strings.Replace(recipeTOML, `default = "prebuilt"`, `default = "build"`, 1)
+
+	c, err := catalog.NewCatalog(fstest.MapFS{
+		"demo/recipe.toml":            {Data: []byte(recipeTOML)},
+		"demo/versions.lock":          {Data: []byte(boxLock + demoBuildVersion)},
+		"demo/build/build.sh":         {Data: []byte("#!/bin/sh\nmake install PREFIX=\"$BRRITO_OUT\"\n")},
+		"demo/templates/config.toml":  {Data: []byte("host = \"{{inputs.host}}\"\nport = {{inputs.port}}\n")},
+		"demo/templates/managed.conf": {Data: []byte("peer_port={{inputs.peer_port}}\n")},
+		"podman/recipe.toml":          {Data: []byte(podRecipe + "\n[unsupported]\ndebian-12 = \"it ships Podman 4.3\"\n")},
+	})
+	require.NoError(t, err)
+
+	return c
+}
+
+// The refusal names only the sources that install on the machine, and the
+// refusal of an image there does not offer the build.
+func TestInstall_Build_AdviceOnRelease(t *testing.T) {
+	e, f, _ := bareBoxEngine(t)
+	e.recipes = boxBuildCatalog(t)
+
+	require.NoError(t, f.WriteFile(osRelease, []byte(debian12), 0o644))
+
+	_, err := e.Plan(t.Context(), demoRequest)
+	require.EqualError(t, err, "recipe demo has a build source, and this brrito builds nothing yet: install it with --source prebuilt")
+
+	_, err = e.Plan(t.Context(), boxRequest)
+	require.EqualError(t, err, "recipe demo requires container-runtime, which nothing installed provides to ze0s/demo: recipe podman does not install on debian-12: it ships Podman 4.3: "+
+		"demo installs here from its prebuilt source, without --source image")
+
+	require.NoError(t, f.WriteFile(osRelease, []byte(ubuntu24), 0o644))
+
+	_, err = e.Plan(t.Context(), demoRequest)
+	require.EqualError(t, err, "recipe demo has a build source, and this brrito builds nothing yet: install it with --source prebuilt or --source image")
 }
