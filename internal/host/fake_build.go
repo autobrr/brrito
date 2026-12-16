@@ -13,7 +13,8 @@ import (
 // fake. It runs without the fake's lock, so it can write into the fake's
 // tree what the command would make, and it can wait for ctx to end, as a
 // long build does. It returns the command's output, which is appended to
-// the log, and its exit code.
+// the log, and its exit code. A negative code is a command that signal
+// -code ended, as the kernel's SIGKILL does when memory runs out.
 type FakeCommand func(ctx context.Context, command []string) (output string, exitCode int)
 
 // OnIsolated sets what the commands RunIsolated runs do. Without it they
@@ -61,6 +62,11 @@ func (f *Fake) RunIsolated(ctx context.Context, run IsolatedRun) error {
 	err := f.checkIsolated(run)
 	onIsolated := f.onIsolated
 
+	// A run whose ctx ended starts nothing, as on Local.
+	if err == nil {
+		err = ctx.Err()
+	}
+
 	if err == nil {
 		f.isolatedRuns = append(f.isolatedRuns, run)
 	}
@@ -70,16 +76,12 @@ func (f *Fake) RunIsolated(ctx context.Context, run IsolatedRun) error {
 		return errors.Wrap(err, "could not run in unit: %s", run.Unit)
 	}
 
-	if err := ctx.Err(); err != nil {
-		return errors.Wrap(err, "could not run in unit: %s", run.Unit)
-	}
-
 	output, code := play(ctx, onIsolated, run.Command)
 
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	f.chownTree(run.Dir)
+	f.handBack(run.Dir)
 
 	if err := f.appendLog(run.Log, output); err != nil {
 		return errors.Wrap(err, "could not run in unit: %s", run.Unit)
@@ -89,8 +91,13 @@ func (f *Fake) RunIsolated(ctx context.Context, run IsolatedRun) error {
 		return errors.Wrap(err, "could not run in unit: %s", run.Unit)
 	}
 
-	if code != 0 {
-		err := &ExitError{Command: Command{Name: run.Command[0], Args: run.Command[1:]}, Result: Result{ExitCode: code}}
+	command := Command{Name: run.Command[0], Args: run.Command[1:]}
+
+	switch {
+	case code < 0:
+		return errors.Wrap(ErrKilled, "command '%s' of unit %s ended by signal %d, its output is in %s", command, run.Unit, -code, run.Log)
+	case code != 0:
+		err := &ExitError{Command: command, Result: Result{ExitCode: code}}
 
 		return errors.Wrap(err, "command of unit %s failed, its output is in %s", run.Unit, run.Log)
 	}
@@ -110,6 +117,10 @@ func (f *Fake) RunContainer(ctx context.Context, run ContainerRun) error {
 	onContainer := f.onContainer
 
 	if err == nil {
+		err = ctx.Err()
+	}
+
+	if err == nil {
 		f.containerRuns = append(f.containerRuns, run)
 	}
 	f.m.Unlock()
@@ -118,14 +129,17 @@ func (f *Fake) RunContainer(ctx context.Context, run ContainerRun) error {
 		return errors.Wrap(err, "could not run in container: %s", run.Container)
 	}
 
-	if err := ctx.Err(); err != nil {
-		return errors.Wrap(err, "could not run in container: %s", run.Container)
-	}
-
 	output, code := play(ctx, onContainer, run.Command)
 
 	f.m.Lock()
 	defer f.m.Unlock()
+
+	f.handBack(run.Dir)
+
+	// Podman exits 128 and the signal for a command a signal ended.
+	if code < 0 {
+		code = 128 - code
+	}
 
 	if err := f.appendLog(run.Log, output); err != nil {
 		return errors.Wrap(err, "could not run in container: %s", run.Container)
@@ -222,9 +236,10 @@ func (f *Fake) checkContainer(run ContainerRun) error {
 	return nil
 }
 
-// chownTree gives dir and everything below it to root, as the unit's
-// ExecStopPost does. It follows no symlink.
-func (f *Fake) chownTree(dir string) {
+// handBack gives dir and everything below it to root, and takes away the
+// mode bits that let others write or set an id, as Local does after a run.
+// It follows no symlink.
+func (f *Fake) handBack(dir string) {
 	at, err := f.existing(dir, false)
 	if err != nil {
 		return
@@ -238,6 +253,8 @@ func (f *Fake) chownTree(dir string) {
 		if n.isSymlink() {
 			return
 		}
+
+		n.mode = n.mode.Type() | n.mode.Perm()&^0o022
 
 		for _, child := range n.children {
 			walk(child)

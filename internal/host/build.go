@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/autobrr/brrito/pkg/errors"
+
+	"golang.org/x/sys/unix"
 )
 
 // The two ways a build runs a recipe's script: as a transient unit of
@@ -47,7 +50,16 @@ const (
 	// the run's own context has ended.
 	cleanupTimeout = 2 * time.Minute
 
+	// defaultStateRetry is how long RunIsolated goes on asking systemd about
+	// its unit when systemd does not answer. A daemon-reexec, which an
+	// upgrade of systemd or of libc makes, closes systemd's socket for a
+	// moment, and a build of half an hour must not fail on it.
+	defaultStateRetry = 30 * time.Second
+
 	systemdRun = "systemd-run"
+
+	// fileCapabilities is the attribute that gives a program capabilities.
+	fileCapabilities = "security.capability"
 )
 
 // hiddenPaths are what the unit of RunIsolated sees as something else: its
@@ -60,21 +72,25 @@ var hiddenPaths = []string{"/tmp", "/var/tmp", "/home", "/root", "/run/user"}
 // splits a property's value at whitespace and reads quotes, a backslash, a
 // percent sign and a dollar sign in it, and the names go into those values.
 var (
-	buildPathPattern     = regexp.MustCompile(`^/[A-Za-z0-9._+@/-]*$`)
-	unitNamePattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*\.service$`)
-	containerNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	buildPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._+@/-]*$`)
+	// A run stops a unit or removes a container of its name first, so the
+	// name is one of brrito's and no unit or container of the admin's.
+	unitNamePattern      = regexp.MustCompile(`^brrito-[A-Za-z0-9_.-]*\.service$`)
+	containerNamePattern = regexp.MustCompile(`^brrito-[A-Za-z0-9_.-]*$`)
 	envNamePattern       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	pinnedImagePattern   = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
 )
 
 // IsolatedRun is a command run as a transient unit of systemd: as a user
 // systemd makes for the run alone, with no network but loopback, and with
-// every path read-only but Dir. Home directories are hidden from it, and
-// its /tmp is its own.
+// every path read-only but Dir. Home directories are hidden from it, its
+// /tmp is its own, and so is its /run, which holds the sockets of the
+// machine's services: systemd-resolved's alone would let it resolve names
+// through the network it does not have.
 type IsolatedRun struct {
-	// Unit names the transient unit, such as brrito-build.service. A unit of
-	// that name left by a run brrito did not see end, because brrito was
-	// killed, is stopped first.
+	// Unit names the transient unit, such as brrito-build.service. It starts
+	// with brrito-. A unit of that name left by a run brrito did not see
+	// end, because brrito was killed, is stopped first.
 	Unit string
 	// Command is the program, by its absolute path, and its arguments. The
 	// arguments reach the program as they are, as RunIsolated escapes what
@@ -86,20 +102,23 @@ type IsolatedRun struct {
 	Env []string
 	// Dir is the working directory and the one path the command can write.
 	// It and everything in it belong to the run's user while the command
-	// runs, and to root again once it ends, however it ends. Every directory
-	// above it must be searchable by other users, and it cannot be in /tmp,
-	// /var/tmp or a home, which the unit does not see.
+	// runs, and to root again once it ends, however it ends, with no mode
+	// bit that lets others write or that sets an id. Every directory above
+	// it must be searchable by other users, and it cannot be in /tmp,
+	// /var/tmp or a home, which the unit does not see. Nothing in it may
+	// have a hard link, which would hand the run a file outside it.
 	Dir string
 	// Log is the file the command's output and errors are appended to. It
-	// is created when missing.
+	// is created when missing, and cannot be in Dir: systemd opens it as
+	// root, and would follow a symlink the command put there.
 	Log string
 }
 
 // ContainerRun is a command run as root in a container of an image, with
 // Dir mounted at the same path.
 type ContainerRun struct {
-	// Container names the container. A container of that name left by a run
-	// brrito did not see end is removed first.
+	// Container names the container. It starts with brrito-. A container of
+	// that name left by a run brrito did not see end is removed first.
 	Container string
 	// Image is the image's reference with its digest. It must be in the
 	// machine's container storage already: a run never pulls.
@@ -111,7 +130,9 @@ type ContainerRun struct {
 	Env []string
 	// Dir is mounted read-write at the same path in the container, where it
 	// is the working directory. It is the only path of the machine the
-	// container sees. What the command writes there is owned by root.
+	// container sees. Once the command ends, it and everything in it belong
+	// to root with no mode bit that lets others write or that sets an id:
+	// root in the container can make a program setuid root on the machine.
 	Dir string
 	// Network puts the container on the host's network, as M3 runs an app's
 	// container, which needs no firewall tool. A build runs with no network
@@ -119,13 +140,18 @@ type ContainerRun struct {
 	// packages from the image's package manager, runs with it.
 	Network bool
 	// Log is the file the command's output and errors are appended to. It
-	// is created when missing.
+	// is created when missing, and cannot be in Dir.
 	Log string
 }
 
 // RunIsolated runs a command as a transient unit and waits for it to end.
 // A command that exits non-zero returns an *ExitError, one a signal ended
 // an error that matches ErrKilled. Its output is in the log either way.
+//
+// The unit's ExecStopPost hands the tree back to root, and so does brrito
+// once the unit is gone, which also takes away what the command left to
+// other users. The unit's is for a brrito that was killed, and brrito's for
+// an ExecStopPost that failed or ran out of time.
 //
 // When ctx ends, the unit is stopped: SIGTERM, then SIGKILL to whatever is
 // left of it 30 seconds later. A deadline on ctx is also the unit's
@@ -157,15 +183,20 @@ func (l *Local) RunIsolated(ctx context.Context, run IsolatedRun) (err error) {
 		return errors.Wrap(err, "could not run in unit: %s", run.Unit)
 	}
 
-	// Whatever happens from here, the unit ends and leaves nothing loaded.
-	// The stop is also what hands the work directory back to root after a
-	// command that succeeded.
+	// Whatever happens from here, the unit ends and leaves nothing loaded,
+	// and the tree is root's. A tree the unit may still write is not walked.
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 
 		if endErr := l.endUnit(cleanup, run.Unit); endErr != nil {
 			err = errors.Join(err, errors.Wrap(endErr, "could not stop unit: %s", run.Unit))
+
+			return
+		}
+
+		if handErr := l.handBack(run.Dir); handErr != nil {
+			err = errors.Join(err, handErr)
 		}
 	}()
 
@@ -192,18 +223,24 @@ func (l *Local) waitUnit(ctx context.Context, run IsolatedRun) error {
 	ticker := time.NewTicker(l.buildPoll)
 	defer ticker.Stop()
 
+	var unanswered time.Time
+
 	for {
 		state, err := l.transientState(ctx, run.Unit)
 
 		switch {
 		case ctx.Err() != nil:
 			return errors.Wrap(ctx.Err(), "could not run in unit: %s", run.Unit)
-		case err != nil:
+		case err != nil && unanswered.IsZero():
+			unanswered = time.Now()
+		case err != nil && time.Since(unanswered) > l.stateRetry:
 			return err
-		}
+		case err == nil:
+			unanswered = time.Time{}
 
-		if done, err := state.outcome(run); done {
-			return err
+			if done, err := state.outcome(run); done {
+				return err
+			}
 		}
 
 		select {
@@ -298,8 +335,26 @@ func (l *Local) transientState(ctx context.Context, unit string) (transientState
 }
 
 // endUnit stops a unit RunIsolated started and has systemd forget it. It
-// does nothing for a unit systemd does not hold.
+// does nothing for a unit systemd does not hold. It asks again while
+// systemd does not answer, as waitUnit does.
 func (l *Local) endUnit(ctx context.Context, unit string) error {
+	start := time.Now()
+
+	for {
+		err := l.endUnitOnce(ctx, unit)
+		if err == nil || time.Since(start) > l.stateRetry {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(l.buildPoll):
+		}
+	}
+}
+
+func (l *Local) endUnitOnce(ctx context.Context, unit string) error {
 	state, err := l.transientState(ctx, unit)
 	if err != nil || !state.loaded {
 		return err
@@ -355,6 +410,7 @@ func (run IsolatedRun) systemdRunArgs(ctx context.Context) ([]string, error) {
 		"--property=PrivateNetwork=yes",
 		"--property=ProtectSystem=strict",
 		"--property=ProtectHome=yes",
+		"--property=TemporaryFileSystem=/run:ro",
 		"--property=ReadWritePaths=" + run.Dir,
 		"--property=WorkingDirectory=" + run.Dir,
 		"--property=RuntimeDirectory=" + runtimeDir,
@@ -430,11 +486,7 @@ func (run IsolatedRun) check() error {
 		return err
 	}
 
-	if err := checkBuildPath(run.Dir); err != nil {
-		return err
-	}
-
-	return checkBuildPath(run.Log)
+	return checkDirAndLog(run.Dir, run.Log)
 }
 
 // check holds a run to what the call can pass to Podman as it is.
@@ -455,11 +507,23 @@ func (run ContainerRun) check() error {
 		return err
 	}
 
-	if err := checkBuildPath(run.Dir); err != nil {
+	return checkDirAndLog(run.Dir, run.Log)
+}
+
+func checkDirAndLog(dir, log string) error {
+	if err := checkBuildPath(dir); err != nil {
 		return err
 	}
 
-	return checkBuildPath(run.Log)
+	if err := checkBuildPath(log); err != nil {
+		return err
+	}
+
+	if log == dir || strings.HasPrefix(log, dir+"/") {
+		return errors.New("log is in the work directory, where the command could put a symlink in its place: %s", log)
+	}
+
+	return nil
 }
 
 func checkCommand(command []string) error {
@@ -615,12 +679,123 @@ func (l *Local) checkIsolated(run IsolatedRun) error {
 		return err
 	}
 
-	return checkLog(l, run.Log)
+	if err := checkLog(l, run.Log); err != nil {
+		return err
+	}
+
+	return checkHardLinks(run.Dir)
+}
+
+// checkHardLinks refuses a tree with a file that has another name. The
+// chown that hands the tree to the run's user changes the file, and so
+// whatever other name it has outside the tree. The kernel keeps the run
+// from making a hard link of its own to a file it does not own.
+func checkHardLinks(dir string) error {
+	//nolint:wrapcheck // Each error the walk returns is wrapped inside it.
+	return filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return errors.Wrap(cause(err), "could not read work directory: %s", name)
+		}
+
+		if entry.IsDir() {
+			return nil
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return errors.Wrap(cause(err), "could not read work directory: %s", name)
+		}
+
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
+			return errors.New("file in the work directory has another name, which the run would be given too: %s", name)
+		}
+
+		return nil
+	})
+}
+
+// handBack makes everything in dir root's, and takes from it the mode bits
+// that let other users write and that set an id, and file capabilities. A
+// build can leave all of them, on purpose or not, and the tree is in
+// /var/cache, where every user passes through, until the store takes what
+// it needs. os.Root keeps every change inside the tree, whatever a symlink
+// in it says.
+func (l *Local) handBack(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return errors.Wrap(cause(err), "could not hand work directory back to root: %s", dir)
+	}
+
+	defer func() { _ = root.Close() }()
+
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if err := root.Lchown(name, l.buildOwner, l.buildOwner); err != nil {
+			return cause(err)
+		}
+
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return errors.Wrap(cause(err), "could not stat: %s", name)
+		}
+
+		mode := info.Mode()
+		perm := mode.Perm() &^ 0o022
+
+		if perm != mode.Perm() || mode&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+			if err := root.Chmod(name, perm); err != nil {
+				return cause(err)
+			}
+		}
+
+		if mode.IsRegular() {
+			return dropCapabilities(root, name)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return errors.Wrap(cause(err), "could not hand work directory back to root: %s", dir)
+	}
+
+	return nil
+}
+
+// dropCapabilities takes file capabilities from a regular file. chown
+// drops them already, and this says so plainly.
+func dropCapabilities(root *os.Root, name string) error {
+	file, err := root.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return cause(err)
+	}
+
+	defer func() { _ = file.Close() }()
+
+	fd := int(file.Fd())
+
+	if _, err := unix.Fgetxattr(fd, fileCapabilities, nil); err != nil {
+		return nil //nolint:nilerr // No capabilities, or no attributes at all.
+	}
+
+	if err := unix.Fremovexattr(fd, fileCapabilities); err != nil {
+		return errors.Wrap(err, "could not remove capabilities: %s", name)
+	}
+
+	return nil
 }
 
 // RunContainer runs a command in a container of an image and waits for it
 // to end. A command that exits non-zero returns an *ExitError. Podman exits
-// 125 for an error of its own, which is in the log with the output.
+// 125 for an error of its own, which is in the log with the output, and
+// 128 and the signal for a command a signal ended, the kernel's when the
+// machine ran out of memory included.
 //
 // When ctx ends, the container is removed: SIGTERM, then SIGKILL ten
 // seconds later. A kill of podman run alone would leave it running. A
@@ -682,6 +857,16 @@ func (l *Local) RunContainer(ctx context.Context, run ContainerRun) error {
 
 	err = c.Run()
 
+	// The container is gone by now, also after a cancel, which removed it.
+	if handErr := l.handBack(run.Dir); handErr != nil {
+		return errors.Join(containerErr(ctx, run, err), handErr)
+	}
+
+	return containerErr(ctx, run, err)
+}
+
+// containerErr is what RunContainer makes of how podman run ended.
+func containerErr(ctx context.Context, run ContainerRun, err error) error {
 	switch {
 	case ctx.Err() != nil:
 		return errors.Wrap(ctx.Err(), "could not run in container: %s", run.Container)

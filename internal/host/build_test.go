@@ -39,6 +39,7 @@ type isolatedMachine interface {
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	Mkdir(name string, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
+	Chmod(name string, perm fs.FileMode) error
 	Chown(name string, uid, gid int) error
 	Symlink(target, name string) error
 }
@@ -132,7 +133,7 @@ func TestConformance_Isolated(t *testing.T) {
 		require.NoError(t, h.WriteFile(log, []byte("before\n"), 0o644))
 
 		build := script{
-			sh: `echo out; echo err >&2; echo two >> src/a; mkdir out; echo built > out/file; ln -s /etc/hostname out/link; echo "$GREETING"; printf '%s\n' "$@"`,
+			sh: `echo out; echo err >&2; echo two >> src/a; mkdir out; echo built > out/file; ln -s /etc/hostname out/link; chmod 0777 out; chmod 0666 out/file; echo "$GREETING"; printf '%s\n' "$@"`,
 			fake: func(context.Context, []string) (string, int) {
 				data, err := h.ReadFile(filepath.Join(dir, "src", "a"))
 				require.NoError(t, err)
@@ -140,6 +141,8 @@ func TestConformance_Isolated(t *testing.T) {
 				require.NoError(t, h.Mkdir(filepath.Join(dir, "out"), 0o755))
 				require.NoError(t, h.WriteFile(filepath.Join(dir, "out", "file"), []byte("built\n"), 0o644))
 				require.NoError(t, h.Symlink("/etc/hostname", filepath.Join(dir, "out", "link")))
+				require.NoError(t, h.Chmod(filepath.Join(dir, "out"), 0o777))
+				require.NoError(t, h.Chmod(filepath.Join(dir, "out", "file"), 0o666))
 
 				return "out\nerr\nhello world\n" + literal + "\n$HOME\n", 0
 			},
@@ -175,6 +178,15 @@ func TestConformance_Isolated(t *testing.T) {
 			assert.Equal(t, 0, info.UID, "owner of %s", name)
 			assert.Equal(t, 0, info.GID, "group of %s", name)
 		}
+
+		// What the command left for others to write is theirs no more.
+		info, err := h.Stat(filepath.Join(dir, "out"))
+		require.NoError(t, err)
+		assert.Equal(t, fs.ModeDir|0o755, info.Mode)
+
+		info, err = h.Stat(filepath.Join(dir, "out", "file"))
+		require.NoError(t, err)
+		assert.Equal(t, fs.FileMode(0o644), info.Mode)
 
 		// A second run of the same unit runs anew.
 		again := script{sh: "echo again", fake: func(context.Context, []string) (string, int) { return "again\n", 0 }}
@@ -328,7 +340,7 @@ func TestConformance_Isolated_Refused(t *testing.T) {
 			{name: "program_missing", run: func(run *IsolatedRun) { run.Command = []string{"/nonexistent/sh"} }, want: fs.ErrNotExist},
 			{name: "program_dir", run: func(run *IsolatedRun) { run.Command = []string{"/bin"} }, want: fs.ErrPermission},
 			{name: "log_dir_missing", run: func(run *IsolatedRun) { run.Log = filepath.Join(root, "missing", "build.log") }, want: fs.ErrNotExist},
-			{name: "log_dir", run: func(run *IsolatedRun) { run.Log = dir }, want: ErrNotFile},
+			{name: "log_dir", run: func(run *IsolatedRun) { run.Log = filepath.Join(root, "private") }, want: ErrNotFile},
 			{name: "dir_root", run: func(run *IsolatedRun) { run.Dir = "/" }},
 			{name: "dir_relative", run: func(run *IsolatedRun) { run.Dir = "work" }},
 			{name: "dir_unclean", run: func(run *IsolatedRun) { run.Dir = dir + "/" }},
@@ -337,6 +349,8 @@ func TestConformance_Isolated_Refused(t *testing.T) {
 			{name: "log_dollar", run: func(run *IsolatedRun) { run.Log = log + "$HOME" }},
 			{name: "unit_name", run: func(run *IsolatedRun) { run.Unit = "brrito build.service" }},
 			{name: "unit_type", run: func(run *IsolatedRun) { run.Unit = "brrito-build.socket" }},
+			{name: "unit_not_brrito", run: func(run *IsolatedRun) { run.Unit = "nginx.service" }},
+			{name: "log_in_dir", run: func(run *IsolatedRun) { run.Log = filepath.Join(dir, "build.log") }},
 			{name: "no_command", run: func(run *IsolatedRun) { run.Command = nil }},
 			{name: "program_relative", run: func(run *IsolatedRun) { run.Command = []string{"sh"} }},
 			{name: "env_no_value", run: func(run *IsolatedRun) { run.Env = []string{"HOME"} }},
@@ -386,9 +400,9 @@ func assertUnitGone(t *testing.T, l *Local, unit string) {
 	assert.False(t, state.loaded, "unit %s is still loaded: %+v", unit, state)
 }
 
-// TestLocal_RunIsolated_Sandbox holds the unit to what DECISIONS.md asks of
-// the host builder: a user of its own, no network, nothing writable but the
-// work directory.
+// TestLocal_RunIsolated_Sandbox holds the unit to what the host builder
+// promises: a user of its own, no network, nothing writable but the work
+// directory.
 func TestLocal_RunIsolated_Sandbox(t *testing.T) {
 	if os.Getenv(envIsolatedConformance) != "1" {
 		t.Skipf("set %s=1 to run transient units on this machine, as root", envIsolatedConformance)
@@ -410,6 +424,7 @@ done
 ls /root >/dev/null 2>&1 && echo /root >> read
 echo "$HOME" > home
 touch /tmp/private /var/tmp/private
+ls -A /run > run
 `
 
 	require.NoError(t, l.RunIsolated(t.Context(), IsolatedRun{
@@ -438,6 +453,12 @@ touch /tmp/private /var/tmp/private
 	assert.Empty(t, read("wrote"))
 	assert.Empty(t, read("read"))
 	assert.Empty(t, read("home"))
+
+	// /run is the unit's own, with no socket of the machine's services in
+	// it. systemd 249 and 252 leave a directory of their own there.
+	for entry := range strings.SplitSeq(read("run"), "\n") {
+		assert.Contains(t, []string{"brrito-conformance-build", "systemd"}, entry)
+	}
 
 	// The unit's /tmp and /var/tmp were its own.
 	assert.NoFileExists(t, "/tmp/private")
@@ -549,8 +570,10 @@ exit 0
 
 	l := NewLocal()
 	l.buildPoll = time.Millisecond
-	// The test's systemd is a script, which sees /tmp.
+	// The test's systemd is a script, which sees /tmp, and the test is not
+	// root to hand the tree to.
 	l.hiddenPaths = nil
+	l.buildOwner = os.Getuid()
 
 	root := searchableTempDir(t)
 	dir := filepath.Join(root, "work")
@@ -591,6 +614,7 @@ exit 0
 		show,
 		"systemd-run --unit=brrito-build.service --quiet --description=brrito: sh --property=Type=exec " +
 			"--property=DynamicUser=yes --property=PrivateNetwork=yes --property=ProtectSystem=strict --property=ProtectHome=yes " +
+			"--property=TemporaryFileSystem=/run:ro " +
 			"--property=ReadWritePaths=" + dir + " --property=WorkingDirectory=" + dir + " --property=RuntimeDirectory=brrito-build " +
 			"--property=ExecStartPre=+/bin/chown -R --reference=/run/brrito-build " + dir + " " +
 			"--property=ExecStopPost=+/bin/chown -R 0:0 " + dir + " --property=RemainAfterExit=yes --property=TimeoutStopSec=30 " +
@@ -665,6 +689,15 @@ exit 0
 	assert.Equal(t, 226, exitErr.Result.ExitCode)
 	require.ErrorContains(t, err, "journalctl --unit=brrito-build.service says why")
 
+	// A tree with a hard link is refused: the chown would give the run the
+	// file's other name too.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "outside"), nil, 0o600))
+	require.NoError(t, os.Link(filepath.Join(root, "outside"), filepath.Join(dir, "inside")))
+
+	err = l.RunIsolated(t.Context(), run)
+	require.ErrorContains(t, err, "has another name")
+	require.NoError(t, os.Remove(filepath.Join(dir, "inside")))
+
 	// Paths the unit does not see are refused.
 	l.hiddenPaths = hiddenPaths
 
@@ -691,6 +724,7 @@ exit 0
 	l := NewLocal()
 	l.buildPoll = 10 * time.Millisecond
 	l.hiddenPaths = nil
+	l.buildOwner = os.Getuid()
 
 	root := searchableTempDir(t)
 	dir := filepath.Join(root, "work")
@@ -746,6 +780,7 @@ type containerMachine interface {
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	Mkdir(name string, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
+	Chmod(name string, perm fs.FileMode) error
 }
 
 var (
@@ -800,10 +835,11 @@ func TestConformance_Podman_RunContainer(t *testing.T) {
 		require.NoError(t, h.WriteFile(log, []byte("before\n"), 0o644))
 
 		build := script{
-			sh: `echo out; echo err >&2; mkdir out; echo built > out/file; tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '; echo "$GREETING"; printf '%s\n' "$1"`,
+			sh: `echo out; echo err >&2; mkdir out; echo built > out/file; chmod 4777 out/file; tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '; echo "$GREETING"; printf '%s\n' "$1"`,
 			fake: func(context.Context, []string) (string, int) {
 				require.NoError(t, h.Mkdir(filepath.Join(dir, "out"), 0o755))
 				require.NoError(t, h.WriteFile(filepath.Join(dir, "out", "file"), []byte("built\n"), 0o644))
+				require.NoError(t, h.Chmod(filepath.Join(dir, "out", "file"), 0o777))
 
 				return "out\nerr\nlo\nhello world\n" + literal + "\n", 0
 			},
@@ -836,9 +872,12 @@ func TestConformance_Podman_RunContainer(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "built\n", string(data))
 
+		// Root in the container made a program setuid root on the machine.
+		// It is a plain file of root's once the run ends.
 		info, err := h.Stat(filepath.Join(dir, "out", "file"))
 		require.NoError(t, err)
 		assert.Equal(t, 0, info.UID)
+		assert.Equal(t, fs.FileMode(0o755), info.Mode)
 
 		failing := script{
 			sh:   "echo failing; exit 3",
@@ -927,10 +966,12 @@ func TestConformance_Podman_RunContainer_Refused(t *testing.T) {
 		}{
 			{name: "dir_missing", run: func(run *ContainerRun) { run.Dir = filepath.Join(root, "missing") }, want: fs.ErrNotExist},
 			{name: "log_dir_missing", run: func(run *ContainerRun) { run.Log = filepath.Join(root, "missing", "log") }, want: fs.ErrNotExist},
-			{name: "log_dir", run: func(run *ContainerRun) { run.Log = dir }, want: ErrNotFile},
+			{name: "log_dir", run: func(run *ContainerRun) { run.Log = root }, want: ErrNotFile},
 			{name: "no_image", run: func(run *ContainerRun) { run.Image = noImage }, want: ErrNoImage},
 			{name: "image_tag", run: func(run *ContainerRun) { run.Image = testRepository + ":v1.92.0" }},
 			{name: "name", run: func(run *ContainerRun) { run.Container = "-x" }},
+			{name: "name_not_brrito", run: func(run *ContainerRun) { run.Container = "autobrr" }},
+			{name: "log_in_dir", run: func(run *ContainerRun) { run.Log = filepath.Join(dir, "build.log") }},
 			{name: "dir_root", run: func(run *ContainerRun) { run.Dir = "/" }},
 			{name: "dir_colon", run: func(run *ContainerRun) { run.Dir = dir + ":/etc" }},
 			{name: "program_relative", run: func(run *ContainerRun) { run.Command = []string{"sh"} }},
@@ -974,6 +1015,7 @@ exit 0
 `
 	l := NewLocal()
 	l.podman = filepath.Join(bin, "podman")
+	l.buildOwner = os.Getuid()
 
 	//nolint:gosec // G306: a program has to be executable.
 	require.NoError(t, os.WriteFile(l.podman, []byte(podman), 0o700))
@@ -1063,6 +1105,7 @@ exit 0
 `
 	l := NewLocal()
 	l.podman = filepath.Join(bin, "podman")
+	l.buildOwner = os.Getuid()
 
 	//nolint:gosec // G306: a program has to be executable.
 	require.NoError(t, os.WriteFile(l.podman, []byte(podman), 0o700))
@@ -1102,5 +1145,85 @@ func TestFake_RunContainer(t *testing.T) {
 
 	f.DropImage(testImage)
 	require.ErrorIs(t, f.RunContainer(t.Context(), run), ErrNoImage)
+	assert.Len(t, f.ContainerRuns(), 1)
+}
+
+// A systemd that does not answer for a moment, as during a daemon-reexec,
+// costs a run nothing, and one that never answers again ends it.
+func TestLocal_RunIsolated_SystemdBusy(t *testing.T) {
+	bin := t.TempDir()
+	count := filepath.Join(bin, "count")
+
+	// show fails from its second call to its fifth, as systemd's socket
+	// refuses connections while it executes itself again.
+	systemctl := `#!/bin/sh
+[ "$1" = show ] || exit 0
+n=$(($(cat ` + count + ` 2>/dev/null || echo 0) + 1))
+echo $n > ` + count + `
+[ $n -ge 2 ] && [ $n -le ${FAILS:-5} ] && { echo 'Failed to connect to bus: Connection refused' >&2; exit 1; }
+[ $n -ge 2 ] && { printf 'LoadState=loaded\nActiveState=active\nSubState=exited\n'; exit 0; }
+echo LoadState=not-found
+`
+	//nolint:gosec // G306: a program has to be executable.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "systemctl"), []byte(systemctl), 0o755))
+	//nolint:gosec // G306: as above.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	l := NewLocal()
+	l.buildPoll = time.Millisecond
+	l.hiddenPaths = nil
+	l.buildOwner = os.Getuid()
+
+	root := searchableTempDir(t)
+	dir := filepath.Join(root, "work")
+
+	require.NoError(t, os.Mkdir(dir, 0o755))
+
+	run := IsolatedRun{Unit: "brrito-build.service", Command: []string{testShell}, Dir: dir, Log: filepath.Join(root, "log")}
+
+	require.NoError(t, l.RunIsolated(t.Context(), run))
+
+	// One that stays silent past the retry fails the run.
+	require.NoError(t, os.Remove(count))
+	t.Setenv("FAILS", "1000000")
+
+	l.stateRetry = 50 * time.Millisecond
+
+	err := l.RunIsolated(t.Context(), run)
+	require.ErrorContains(t, err, "Connection refused")
+}
+
+func TestFake_Run_Killed(t *testing.T) {
+	f := NewFake()
+	require.NoError(t, f.MkdirAll("/bin", 0o755))
+	require.NoError(t, f.WriteFile(testShell, nil, 0o755))
+	require.NoError(t, f.MkdirAll("/var/cache/brrito/work", 0o755))
+	f.PutPackage(fakePodmanPackage, false)
+	f.PutImage(testImage)
+
+	killed := func(context.Context, []string) (string, int) { return "", -9 }
+	f.OnIsolated(killed)
+	f.OnContainer(killed)
+
+	// A signal is ErrKilled from a unit, and 128 and the signal from Podman,
+	// as on Local.
+	err := f.RunIsolated(t.Context(), IsolatedRun{Unit: testBuildUnit, Command: []string{testShell}, Dir: "/var/cache/brrito/work", Log: "/var/cache/brrito/log"})
+	require.ErrorIs(t, err, ErrKilled)
+
+	err = f.RunContainer(t.Context(), ContainerRun{Container: testBuildContainer, Image: testImage, Command: []string{testShell}, Dir: "/var/cache/brrito/work", Log: "/var/cache/brrito/log"})
+
+	var exitErr *ExitError
+
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 137, exitErr.Result.ExitCode)
+
+	// A run whose ctx ended starts nothing and is not recorded.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, f.RunIsolated(ctx, IsolatedRun{Unit: testBuildUnit, Command: []string{testShell}, Dir: "/var/cache/brrito/work", Log: "/var/cache/brrito/log"}), context.Canceled)
+	require.ErrorIs(t, f.RunContainer(ctx, ContainerRun{Container: testBuildContainer, Image: testImage, Command: []string{testShell}, Dir: "/var/cache/brrito/work", Log: "/var/cache/brrito/log"}), context.Canceled)
+	assert.Len(t, f.IsolatedRuns(), 1)
 	assert.Len(t, f.ContainerRuns(), 1)
 }
