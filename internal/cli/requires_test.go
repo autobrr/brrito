@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -91,7 +92,9 @@ func TestInstallAndRemove_Requires(t *testing.T) {
 	_, err := run(t, a, "install", "site", "--owner=ze0s")
 	require.ErrorContains(t, err, "recipe site requires gateway")
 	assert.True(t, errors.IsInvalid(err))
-	assert.Empty(t, readDesired(t, f))
+
+	_, err = f.Stat(desiredPath)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 
 	mustRun(t, a, "install", "web")
 	mustRun(t, a, "install", "site", "--owner=ze0s")
@@ -129,6 +132,39 @@ func TestApply_Requires_ProviderDropped(t *testing.T) {
 	_, err = run(t, a, "apply")
 	require.EqualError(t, err, wantErr)
 	assert.Equal(t, []string{"web", "site"}, listed(t, a))
+}
+
+// A file given with --config that drops the gateway under an app that
+// requires it is refused before it becomes the machine's. Nothing of it is
+// applied, not even a new app, and the file on the machine stays as it was,
+// so the apply after goes by that one.
+func TestApply_Config_RemoveRefused(t *testing.T) {
+	a, f := newTestApp(t)
+
+	mustRun(t, a, "install", "web")
+	mustRun(t, a, "install", "site", "--owner=ze0s")
+
+	commented := "# mine\n" + readFile(t, f, desiredPath)
+	require.NoError(t, f.WriteFile(desiredPath, []byte(commented), 0o600))
+
+	writeDesired(t, f, "/root/brrito.toml", "schema = 1\n\n[[instance]]\nrecipe = \"site\"\nowner = \"ze0s\"\n\n[[instance]]\nrecipe = \"demo\"\nowner = \"ze0s\"\n")
+
+	const wantErr = "could not remove instance: web: ze0s/site requires gateway, which web alone provides: remove ze0s/site first"
+
+	_, err := run(t, a, "apply", "--config=/root/brrito.toml", "--dry-run")
+	require.EqualError(t, err, wantErr)
+
+	out, err := run(t, a, "apply", "--config=/root/brrito.toml")
+	require.EqualError(t, err, wantErr+"\napplied none of /root/brrito.toml, and /etc/brrito/brrito.toml stays as it was")
+	assert.Equal(t, exitInvalid, exitCode(err))
+	assert.Empty(t, out)
+
+	assert.Equal(t, commented, readFile(t, f, desiredPath))
+	assert.Equal(t, []string{"web", "site"}, listed(t, a))
+
+	out = mustRun(t, a, "apply")
+	assert.NotContains(t, out, "is installed")
+	assert.NotContains(t, out, "is removed")
 }
 
 // Another owner's entry ahead in the file provides nothing to this one, in

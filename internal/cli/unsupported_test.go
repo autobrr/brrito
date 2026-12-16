@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io/fs"
 	"testing"
 
 	"github.com/autobrr/brrito/internal/desired"
@@ -30,7 +31,8 @@ func TestInstall_Unsupported(t *testing.T) {
 		assert.Empty(t, out, "%v", args)
 	}
 
-	assert.Empty(t, readDesired(t, f))
+	_, err := f.Stat(desiredPath)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 	assert.Equal(t, "NAME  OWNER  RECIPE  VERSION  STATE\n", mustRun(t, a, "list"))
 	assert.Zero(t, f.Unit(testWebUnit).Starts, "nothing started the unit")
 
@@ -46,7 +48,7 @@ recipe = 'demo'
 owner  = 'ze0s'
 `)
 
-	_, err := run(t, a, "apply", "--dry-run")
+	_, err = run(t, a, "apply", "--dry-run")
 	require.ErrorContains(t, err, wantErr)
 	assert.Equal(t, exitInvalid, exitCode(err))
 

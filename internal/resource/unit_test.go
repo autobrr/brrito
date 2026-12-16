@@ -460,6 +460,43 @@ func TestUnit_Restore_RanWithoutFile(t *testing.T) {
 	assert.Equal(t, host.UnitActive, f.Unit(testUnit).Active)
 }
 
+// An undo stops the app before it puts back what the app runs on, so a unit
+// that ran without its file is stopped by the time it is restored. It starts
+// again, and runs on without the file as it did.
+func TestUnit_Restore_RanWithoutFile_Stopped(t *testing.T) {
+	tests := []struct {
+		name string
+		// apply writes the unit's file before the undo, as a failed upgrade
+		// does. Without it the apply failed before the unit's step, and
+		// systemd still holds the unit it had before the file was deleted.
+		apply bool
+	}{
+		{name: "file_written", apply: true},
+		{name: "file_not_written"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := running(t)
+			require.NoError(t, f.Remove(testUnitPath))
+
+			u := NewUnit(f, f, testUnit, []byte(testUnitV2))
+
+			snapshot, err := u.Snapshot(t.Context())
+			require.NoError(t, err)
+
+			if tt.apply {
+				require.NoError(t, u.Apply(t.Context()))
+			}
+
+			require.NoError(t, u.Stop(t.Context()))
+			require.NoError(t, u.Restore(t.Context(), snapshot))
+
+			assertMissing(t, f, testUnitPath)
+			assert.Equal(t, host.UnitActive, f.Unit(testUnit).Active)
+		})
+	}
+}
+
 func TestUnit_State(t *testing.T) {
 	f := running(t)
 	u := NewUnit(f, f, testUnit, []byte(testUnitV1))

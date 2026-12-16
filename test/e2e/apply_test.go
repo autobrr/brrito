@@ -183,23 +183,28 @@ recipe = "podman"
 
 	step(t, "podman_left_out", func(t *testing.T) {
 		// The container cannot outlive what runs it, so Podman stays, and
-		// both apps run on as they did. An apply takes its file as the
-		// machine's before it gets to the removes, so each apply after says
-		// the same until the file names Podman again or drops the app.
+		// both apps run on as they did. The file is refused before it
+		// becomes the machine's, so the apply after goes by the one there.
 		runs := sh(t, instance, "systemctl show brrito-autobrr.service brrito-autobrr2.service --property=InvocationID --value")
+		before := sh(t, instance, "cat "+desiredPath)
 
 		write("/root/without.toml", contained, native)
 
 		for _, args := range [][]string{
 			{"apply", "--config", "/root/without.toml", "--dry-run"},
 			{"apply", "--config", "/root/without.toml"},
-			{"apply"},
 		} {
 			res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
 			require.Error(t, err, "%v: %s", args, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, args)
 			assert.Contains(t, res.Stderr, owner+"/autobrr requires container-runtime, which podman alone provides", args)
 		}
+
+		assert.Equal(t, before, sh(t, instance, "cat "+desiredPath))
+
+		out := brrito(t, instance, "apply")
+		assert.Regexp(t, `(?m)^podman is up to date$`, out)
+		assert.NotContains(t, out, "is installed")
 
 		assert.Equal(t, runs, sh(t, instance, "systemctl show brrito-autobrr.service brrito-autobrr2.service --property=InvocationID --value"))
 		assert.Len(t, listed(t, instance), 2)

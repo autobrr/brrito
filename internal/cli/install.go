@@ -186,7 +186,7 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 	// as it was is not written, and keeps its comments.
 	write := made || !before.Equal(f)
 	if write {
-		if err := a.desired.Write(f); err != nil {
+		if err := a.writeAsked(ctx, e, req, f); err != nil {
 			return err
 		}
 	}
@@ -209,6 +209,19 @@ func (a *app) install(ctx context.Context, out *printer, req engine.Request, dry
 	routeHint(ctx, out, e, plan)
 
 	return nil
+}
+
+// writeAsked writes the file that holds the entry of an install, once the
+// engine has planned the request. What the engine refuses of it, such as a
+// version the recipe does not have, is refused before the write. A file put
+// back after the refusal would lose its comments, and a machine that had
+// none would keep the one made for the install.
+func (a *app) writeAsked(ctx context.Context, e engineService, req engine.Request, f *desired.File) error {
+	if _, err := e.Plan(ctx, req); err != nil {
+		return err
+	}
+
+	return a.desired.Write(f)
 }
 
 // routeHint says that the apps with a route need an apply to get one from

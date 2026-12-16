@@ -88,6 +88,40 @@ func TestInstall_Desired_Failed(t *testing.T) {
 	require.EqualError(t, err, "could not add instance to /etc/brrito/brrito.toml: instance ze0s/demo is demo, not torrent")
 }
 
+// An install the engine refuses is refused before the file is written: a
+// fresh machine gets no file, and a file someone wrote keeps its comments.
+func TestInstall_Desired_Refused(t *testing.T) {
+	a, f := newTestApp(t)
+
+	_, err := run(t, a, "install", "demo", "--owner=ze0s", "--version=9.9.9")
+	require.EqualError(t, err, "recipe demo has no version 9.9.9")
+
+	_, err = f.Stat(desiredPath)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	mustRun(t, a, "install", "demo", "--owner=ze0s")
+
+	commented := "# mine\n" + readFile(t, f, desiredPath)
+	require.NoError(t, f.WriteFile(desiredPath, []byte(commented), 0o600))
+
+	for _, args := range [][]string{
+		{"install", "demo", "--owner=ze0s", "--version=9.9.9"},
+		{"install", "demo", "--owner=ze0s", "--name=second", "--set=port=nope"},
+		{"install", "site", "--owner=ze0s"},
+	} {
+		_, err := run(t, a, args...)
+		require.Error(t, err, args)
+		assert.Equal(t, commented, readFile(t, f, desiredPath), args)
+	}
+
+	// An install that fails on the machine still puts the file back.
+	f.FailUnit("brrito-second.service")
+
+	_, err = run(t, a, "install", "demo", "--owner=ze0s", "--name=second")
+	require.ErrorIs(t, err, host.ErrUnitFailed)
+	assert.Equal(t, []desired.Instance{{Recipe: "demo", Owner: "ze0s"}}, readDesired(t, f))
+}
+
 // A hook that fails on an instance that was there keeps the rest of the
 // apply, and the file keeps what the install asked for.
 func TestInstall_Desired_HookFailed(t *testing.T) {
