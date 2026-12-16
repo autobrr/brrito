@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,9 +59,10 @@ func TestHostUsers(t *testing.T) {
 // each distro the e2e launches: the sandbox, the work directory handed over
 // and back, and a unit stopped when its context ends.
 //
-// A system container gets nesting, which lets systemd make the namespaces
-// and mounts of the sandbox. Without it, whether systemd can depends on the
-// release, which TestHostIsolatedUnnested holds to a refusal.
+// A system container gets nesting, which lets systemd 249 and 252 make the
+// sandbox. systemd 255 and newer still leave part of it out in one, and
+// there the run has to refuse, which is all this checks. A virtual machine
+// runs the whole suite on every release.
 func TestHostIsolated(t *testing.T) {
 	only(t, runtimeNative)
 
@@ -69,6 +71,16 @@ func TestHostIsolated(t *testing.T) {
 	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
 
 	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
+
+	probe := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 BRRITO_TEST_SYSTEMD_REFUSE=1 "+hostSuitePath+" -test.run '^TestLocal_RunIsolated_Sandbox$' -test.v")
+	ranOnMachine(t, probe, "TestLocal_RunIsolated_Sandbox")
+
+	if strings.Contains(probe, "and the run refused") {
+		require.NotEqual(t, "1", os.Getenv(envVM), "systemd did not isolate the unit in a virtual machine: %s", probe)
+		t.Logf("systemd leaves part of the sandbox out in this container, and the run refused: %s", probe)
+
+		return
+	}
 
 	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+hostSuitePath+" -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover|NotIsolated))' -test.v")
 	t.Log(output)

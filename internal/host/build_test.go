@@ -441,7 +441,9 @@ ls -A /run > run
 		Log:     log,
 	})
 	if errors.Is(err, ErrNotIsolated) && os.Getenv(envNotIsolatedAllowed) == "1" {
-		t.Logf("systemd could not isolate the unit here, and the run refused: %v", err)
+		said, readErr := os.ReadFile(log)
+		require.NoError(t, readErr)
+		t.Logf("systemd could not isolate the unit here, and the run refused: %v: %s", err, said)
 		assert.NoFileExists(t, filepath.Join(dir, "uid"))
 		assertUnitGone(t, l, testBuildUnit)
 
