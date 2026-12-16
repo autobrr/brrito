@@ -71,7 +71,9 @@ Full documentation lives in [docs/](docs/README.md):
 - [Usage and commands](docs/usage.md): `brrito init`, multiple instances, variants, custom builds, rollback, JSON output
 - [Upgrades and versions](docs/upgrades.md): version pinning, `brrito upgrade`, database backups, Sonarr v4/v5
 - [Secrets](docs/secrets.md): generated passwords and keys, supplying your own, first-visit sign-up
-- [Proxies and TLS](docs/proxies.md): nginx, Caddy, routes, basic auth, Let's Encrypt, switching proxies
+- [Proxies and TLS](docs/proxies.md): routes, basic auth, switching proxies
+  - [nginx](docs/nginx.md): Let's Encrypt, renewal, config files, removal
+  - [Caddy](docs/caddy.md): system user, automatic HTTPS, Caddyfile
 - [Containers and Podman](docs/containers.md): Podman setup, `--source image`, mounts, networking, caveats
 - [Configuration (`brrito.toml`)](docs/config.md): declarative config file, `brrito apply`, permissions
 - [Exit status](docs/exit-status.md): exit codes for scripts
