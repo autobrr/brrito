@@ -23,7 +23,7 @@ jobs:
   # as the compile check. vet is covered by golangci-lint (govet).
   test:
     name: test
-    runs-on: monkci-ubuntu-24.04-2
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +48,7 @@ jobs:
 
   golangci-lint:
     name: golangci-lint
-    runs-on: monkci-ubuntu-24.04-2
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +67,7 @@ jobs:
   # gitleaks/gitleaks-action needs a paid license on org repos.
   secret-scan:
     name: secret scan
-    runs-on: monkci-ubuntu-24.04-2
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +91,7 @@ jobs:
   # under. shellcheck is pinned by version and SHA-256, as gitleaks is.
   shellcheck:
     name: shellcheck
-    runs-on: monkci-ubuntu-24.04-2
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +113,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    runs-on: monkci-ubuntu-24.04-2
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       GOVULNCHECK_VERSION: v1.9.0
@@ -133,7 +133,7 @@ jobs:
   # publishing anything, then has install.sh install from it.
   build:
     name: build
-    runs-on: monkci-ubuntu-24.04-2
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,9 +169,8 @@ jobs:
   # their own: together they take more than the half hour a job has.
   e2e:
     name: e2e (${{ matrix.machine.name }}, ${{ matrix.runtime }})
-    # A VM needs /dev/kvm on the runner. Monk CI's runners have none, and
-    # Blacksmith's support nested virtualization.
-    runs-on: ${{ matrix.machine.vm && 'blacksmith-2vcpu-ubuntu-2404' || 'monkci-ubuntu-24.04-2' }}
+    # GitHub's Linux runners have /dev/kvm, which the VM job needs.
+    runs-on: ubuntu-24.04
     # Above the 30 minutes `make e2e` gives the tests of one runtime, so a
     # test that hangs ends with go's stack dump and not with the job cut off.
     timeout-minutes: 35
@@ -203,18 +202,8 @@ jobs:
       - name: load vhost_vsock
         if: matrix.machine.vm
         # Incus asks modprobe for vhost_vsock before it creates a VM, once,
-        # when its daemon starts. The Blacksmith runner has the module built
-        # into a kernel that comes without /lib/modules, so modprobe calls it
-        # missing. A modules.builtin that lists it makes modprobe say what is
-        # true. On a runner with a stock kernel the first modprobe succeeds.
-        run: |
-          if ! sudo modprobe vhost_vsock && [ -e /dev/vhost-vsock ]; then
-            dir="/lib/modules/$(uname -r)"
-            sudo mkdir -p "$dir"
-            echo kernel/drivers/vhost/vhost_vsock.ko | sudo tee -a "$dir/modules.builtin"
-            sudo depmod
-          fi
-          sudo modprobe vhost_vsock
+        # when its daemon starts.
+        run: sudo modprobe vhost_vsock
       - name: install incus
         env:
           # Incus looks for QEMU once, when its daemon starts, so a VM job
