@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +23,12 @@ import (
 // brrito-conformance-build.service. The e2e runs it in every distro it
 // launches.
 const envIsolatedConformance = "BRRITO_TEST_SYSTEMD"
+
+// envNotIsolatedAllowed lets TestLocal_RunIsolated_Sandbox pass on a
+// machine where systemd cannot isolate a unit, as long as the run refuses.
+// The e2e sets it in a system container that may not nest, where that is
+// up to the release.
+const envNotIsolatedAllowed = "BRRITO_TEST_SYSTEMD_REFUSE"
 
 const (
 	testBuildUnit      = "brrito-conformance-build.service"
@@ -427,12 +434,21 @@ touch /tmp/private /var/tmp/private
 ls -A /run > run
 `
 
-	require.NoError(t, l.RunIsolated(t.Context(), IsolatedRun{
+	err := l.RunIsolated(t.Context(), IsolatedRun{
 		Unit:    testBuildUnit,
 		Command: []string{testShell, "-c", sandbox},
 		Dir:     dir,
 		Log:     log,
-	}))
+	})
+	if errors.Is(err, ErrNotIsolated) && os.Getenv(envNotIsolatedAllowed) == "1" {
+		t.Logf("systemd could not isolate the unit here, and the run refused: %v", err)
+		assert.NoFileExists(t, filepath.Join(dir, "uid"))
+		assertUnitGone(t, l, testBuildUnit)
+
+		return
+	}
+
+	require.NoError(t, err)
 
 	read := func(name string) string {
 		t.Helper()
@@ -469,6 +485,58 @@ ls -A /run > run
 	assert.Empty(t, string(data))
 
 	assertUnitGone(t, l, testBuildUnit)
+}
+
+// A unit that systemd leaves without part of its sandbox, as it does in a
+// system container that may not make a network namespace or mount over
+// /run, runs nothing. The check of the sandbox keeps its own PATH, which a
+// run's PATH with no readlink in it would otherwise pass.
+func TestLocal_RunIsolated_NotIsolated(t *testing.T) {
+	if os.Getenv(envIsolatedConformance) != "1" {
+		t.Skipf("set %s=1 to run transient units on this machine, as root", envIsolatedConformance)
+	}
+
+	run := func(t *testing.T, l *Local) (string, string, error) {
+		t.Helper()
+
+		root := unitDir(t)
+		dir := filepath.Join(root, "work")
+		log := filepath.Join(root, "build.log")
+
+		require.NoError(t, os.Mkdir(dir, 0o755))
+
+		return dir, log, l.RunIsolated(t.Context(), IsolatedRun{
+			Unit:    testBuildUnit,
+			Command: []string{testShell, "-c", ": > ran"},
+			Env:     []string{"PATH=/opt/brrito-none"},
+			Dir:     dir,
+			Log:     log,
+		})
+	}
+
+	t.Run("whole", func(t *testing.T) {
+		dir, _, err := run(t, NewLocal())
+		require.NoError(t, err)
+		assert.FileExists(t, filepath.Join(dir, "ran"))
+	})
+
+	for _, left := range []string{"PrivateNetwork=yes", "TemporaryFileSystem=/run:ro"} {
+		t.Run(strings.Split(left, "=")[0], func(t *testing.T) {
+			l := NewLocal()
+			l.sandbox = slices.DeleteFunc(slices.Clone(sandbox), func(property string) bool { return property == left })
+
+			dir, log, err := run(t, l)
+			require.ErrorIs(t, err, ErrNotIsolated)
+			assert.NotContains(t, err.Error(), "journalctl")
+			assert.NoFileExists(t, filepath.Join(dir, "ran"))
+
+			data, err := os.ReadFile(log)
+			require.NoError(t, err)
+			assert.Contains(t, string(data), "is not hidden")
+
+			assertUnitGone(t, l, testBuildUnit)
+		})
+	}
 }
 
 // A unit left by a brrito that was killed is stopped by the next run of the
@@ -574,6 +642,7 @@ exit 0
 	// root to hand the tree to.
 	l.hiddenPaths = nil
 	l.buildOwner = os.Getuid()
+	l.machineProcess = "/proc/self"
 
 	root := searchableTempDir(t)
 	dir := filepath.Join(root, "work")
@@ -605,7 +674,12 @@ exit 0
 		return strings.Split(strings.TrimSpace(string(data)), "\n")
 	}
 
-	const show = "systemctl show --property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus brrito-build.service"
+	const show = "systemctl show --property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecStartPre brrito-build.service"
+
+	network, err := os.Readlink("/proc/self/ns/net")
+	require.NoError(t, err)
+	mounts, err := os.Readlink("/proc/self/ns/mnt")
+	require.NoError(t, err)
 
 	ends("LoadState=loaded\nActiveState=active\nSubState=exited\nResult=success\nExecMainCode=1\nExecMainStatus=0\n")
 	require.NoError(t, l.RunIsolated(t.Context(), run))
@@ -616,6 +690,7 @@ exit 0
 			"--property=DynamicUser=yes --property=PrivateNetwork=yes --property=ProtectSystem=strict --property=ProtectHome=yes " +
 			"--property=TemporaryFileSystem=/run:ro " +
 			"--property=ReadWritePaths=" + dir + " --property=WorkingDirectory=" + dir + " --property=RuntimeDirectory=brrito-build " +
+			"--property=ExecStartPre=/bin/sh -c '" + isolationScript + "' brrito-isolation " + network + " " + mounts + " brrito-build " +
 			"--property=ExecStartPre=+/bin/chown -R --reference=/run/brrito-build " + dir + " " +
 			"--property=ExecStopPost=+/bin/chown -R 0:0 " + dir + " --property=RemainAfterExit=yes --property=TimeoutStopSec=30 " +
 			"--property=StandardInput=null --property=StandardOutput=append:" + log + " " +
@@ -639,7 +714,7 @@ exit 0
 	// A command that exited non-zero.
 	ends("LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainCode=1\nExecMainStatus=2\n")
 
-	err := l.RunIsolated(t.Context(), run)
+	err = l.RunIsolated(t.Context(), run)
 
 	var exitErr *ExitError
 
@@ -660,6 +735,37 @@ exit 0
 
 	err = l.RunIsolated(t.Context(), run)
 	require.ErrorContains(t, err, "unit brrito-build.service failed with result exit-code before its command ran")
+
+	// One whose check found no sandbox, which systemd lists before the
+	// chown.
+	ends("LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainCode=0\nExecMainStatus=0\n" +
+		"ExecStartPre={ path=/bin/sh ; argv[]=/bin/sh -c [ ... ] brrito-isolation net:[1] mnt:[2] brrito-build ; ignore_errors=no ; " +
+		"start_time=[n/a] ; stop_time=[n/a] ; pid=7 ; code=exited ; status=3 }\n" +
+		"ExecStartPre={ path=/bin/chown ; argv[]=/bin/chown -R ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n")
+
+	err = l.RunIsolated(t.Context(), run)
+	require.ErrorIs(t, err, ErrNotIsolated)
+	require.ErrorContains(t, err, "unit brrito-build.service was not given its sandbox, so its command did not run, "+log+" says which part it lacks")
+
+	// One whose check could not run, which systemd says with its own code,
+	// is not that either.
+	ends("LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainCode=0\nExecMainStatus=0\n" +
+		"ExecStartPre={ path=/bin/sh ; argv[]=/bin/sh -c [ ... ] brrito-isolation net:[1] mnt:[2] brrito-build ; ignore_errors=no ; " +
+		"start_time=[n/a] ; stop_time=[n/a] ; pid=7 ; code=exited ; status=226 }\n")
+
+	err = l.RunIsolated(t.Context(), run)
+	require.NotErrorIs(t, err, ErrNotIsolated)
+	require.ErrorContains(t, err, "before its command ran")
+
+	// One whose check passed and whose chown failed is not that.
+	ends("LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainCode=0\nExecMainStatus=0\n" +
+		"ExecStartPre={ path=/bin/sh ; argv[]=/bin/sh -c [ ... ] brrito-isolation net:[1] mnt:[2] brrito-build ; ignore_errors=no ; " +
+		"start_time=[n/a] ; stop_time=[n/a] ; pid=7 ; code=exited ; status=0 }\n" +
+		"ExecStartPre={ path=/bin/chown ; argv[]=/bin/chown -R ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=8 ; code=exited ; status=1 }\n")
+
+	err = l.RunIsolated(t.Context(), run)
+	require.NotErrorIs(t, err, ErrNotIsolated)
+	require.ErrorContains(t, err, "before its command ran")
 
 	// One someone else stopped.
 	ends("LoadState=not-found\nActiveState=inactive\n")
@@ -725,6 +831,7 @@ exit 0
 	l.buildPoll = 10 * time.Millisecond
 	l.hiddenPaths = nil
 	l.buildOwner = os.Getuid()
+	l.machineProcess = "/proc/self"
 
 	root := searchableTempDir(t)
 	dir := filepath.Join(root, "work")
@@ -1174,6 +1281,7 @@ echo LoadState=not-found
 	l.buildPoll = time.Millisecond
 	l.hiddenPaths = nil
 	l.buildOwner = os.Getuid()
+	l.machineProcess = "/proc/self"
 
 	root := searchableTempDir(t)
 	dir := filepath.Join(root, "work")

@@ -32,6 +32,13 @@ var ErrNoImage = errors.Sentinel("image is not in container storage")
 // the machine ran out of memory.
 var ErrKilled = errors.Sentinel("killed by a signal")
 
+// ErrNotIsolated reports a machine where systemd did not give a unit the
+// sandbox it was asked for. In a system container that may not make a
+// network namespace or mount over /run, systemd leaves out PrivateNetwork
+// or TemporaryFileSystem and starts the unit anyway. RunIsolated then runs
+// nothing.
+var ErrNotIsolated = errors.Sentinel("systemd did not isolate the unit")
+
 const (
 	// buildPoll is how often RunIsolated asks systemd whether the unit ended.
 	// A build takes minutes, and an end seen a second late costs nothing.
@@ -60,7 +67,42 @@ const (
 
 	// fileCapabilities is the attribute that gives a program capabilities.
 	fileCapabilities = "security.capability"
+
+	// isolationCheck is the name the unit's check of its own sandbox runs
+	// under, by which brrito finds it in systemctl show.
+	isolationCheck = "brrito-isolation"
+
+	// defaultMachineProcess is the process whose namespaces are the
+	// machine's: systemd's, which a unit leaves unless it is isolated.
+	defaultMachineProcess = "/proc/1"
 )
+
+// sandbox is what isolates a unit of RunIsolated, beyond the user of its own
+// that DynamicUser gives it and the one path it may write.
+var sandbox = []string{
+	"PrivateNetwork=yes",
+	"ProtectSystem=strict",
+	"ProtectHome=yes",
+	"TemporaryFileSystem=/run:ro",
+}
+
+// isolationScript runs in the unit before anything else, as the unit's user
+// and in its sandbox, and fails the unit when the sandbox is not there:
+// systemd 249 to 259 may each leave out a part of it in a system container
+// without failing, and say so only in the journal. $1 and $2 are the
+// machine's network and mount namespaces, $3 the unit's RuntimeDirectory,
+// which is on the machine's /run, where TemporaryFileSystem puts a /run of
+// the unit's own. It sets its own PATH, as the run's Env reaches it too,
+// and a value it could not read fails it rather than differing. It exits
+// isolationRefused for a sandbox that is not there, and anything else when
+// it could not tell. It goes to systemd-run in single quotes, so it holds
+// no single quote and no backslash, and its $ are doubled for systemd.
+const isolationScript = `PATH=/usr/bin:/bin; ` +
+	`n=$$(readlink /proc/self/ns/net) && m=$$(readlink /proc/self/ns/mnt) && ` +
+	`r=$$(stat -c %d /run) && d=$$(stat -c %d /run/$$3) && [ -n "$$n" ] && [ -n "$$m" ] && [ -n "$$r" ] && [ -n "$$d" ] || exit 1; ` +
+	`[ "$$n" != "$$1" ] || { echo "brrito: the network of the machine is not hidden" >&2; exit 3; }; ` +
+	`[ "$$m" != "$$2" ] || { echo "brrito: the mounts of the machine are not hidden" >&2; exit 3; }; ` +
+	`[ "$$r" != "$$d" ] || { echo "brrito: /run of the machine is not hidden" >&2; exit 3; }`
 
 // hiddenPaths are what the unit of RunIsolated sees as something else: its
 // own empty /tmp and /var/tmp, from the PrivateTmp that DynamicUser implies,
@@ -79,6 +121,11 @@ var (
 	containerNamePattern = regexp.MustCompile(`^brrito-[A-Za-z0-9_.-]*$`)
 	envNamePattern       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	pinnedImagePattern   = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+
+	// isolationFailed is the end of the check's line in systemctl show when
+	// it found the sandbox missing. Its own exit code tells that from a
+	// check that could not run, which systemd ends with one of 200 and up.
+	isolationFailed = regexp.MustCompile(`; code=exited ; status=3 }$`)
 )
 
 // IsolatedRun is a command run as a transient unit of systemd: as a user
@@ -86,7 +133,9 @@ var (
 // every path read-only but Dir. Home directories are hidden from it, its
 // /tmp is its own, and so is its /run, which holds the sockets of the
 // machine's services: systemd-resolved's alone would let it resolve names
-// through the network it does not have.
+// through the network it does not have. The unit checks its sandbox before
+// the command runs, and a machine where systemd leaves part of it out runs
+// nothing.
 type IsolatedRun struct {
 	// Unit names the transient unit, such as brrito-build.service. It starts
 	// with brrito-. A unit of that name left by a run brrito did not see
@@ -146,7 +195,9 @@ type ContainerRun struct {
 
 // RunIsolated runs a command as a transient unit and waits for it to end.
 // A command that exits non-zero returns an *ExitError, one a signal ended
-// an error that matches ErrKilled. Its output is in the log either way.
+// an error that matches ErrKilled. Its output is in the log either way. A
+// unit systemd did not isolate returns an error that matches
+// ErrNotIsolated, before the command runs.
 //
 // The unit's ExecStopPost hands the tree back to root, and so does brrito
 // once the unit is gone, which also takes away what the command left to
@@ -178,7 +229,7 @@ func (l *Local) RunIsolated(ctx context.Context, run IsolatedRun) (err error) {
 		return errors.Wrap(err, "could not stop earlier unit: %s", run.Unit)
 	}
 
-	args, err := run.systemdRunArgs(ctx)
+	args, err := l.systemdRunArgs(ctx, run)
 	if err != nil {
 		return errors.Wrap(err, "could not run in unit: %s", run.Unit)
 	}
@@ -209,6 +260,10 @@ func (l *Local) RunIsolated(ctx context.Context, run IsolatedRun) (err error) {
 		// and why in the journal. systemd-run says neither with --quiet.
 		if state, stateErr := l.transientState(ctx, run.Unit); stateErr == nil && state.active == UnitFailed {
 			_, err = state.outcome(run)
+			// The check of the sandbox says in the log what it found.
+			if state.notIsolated {
+				return err
+			}
 		}
 
 		return errors.Wrap(err, "could not start unit %s, journalctl --unit=%s says why", run.Unit, run.Unit)
@@ -262,6 +317,8 @@ type transientState struct {
 	// that never ran. status is the exit status or the signal.
 	code   int
 	status int
+	// notIsolated is the unit's check of its sandbox failing.
+	notIsolated bool
 }
 
 // What ExecMainCode holds, from waitid.
@@ -290,6 +347,11 @@ func (s transientState) outcome(run IsolatedRun) (bool, error) {
 			return true, errors.Wrap(ErrKilled, "command '%s' of unit %s ended by signal %d with result %s, its output is in %s",
 				command, run.Unit, s.status, s.result, run.Log)
 		default:
+			if s.notIsolated {
+				return true, errors.Wrap(ErrNotIsolated, "unit %s was not given its sandbox, so its command did not run, %s says which part it lacks",
+					run.Unit, run.Log)
+			}
+
 			return true, errors.New("unit %s failed with result %s before its command ran", run.Unit, s.result)
 		}
 	// Nothing of brrito's stops the unit before the command ends, and a unit
@@ -304,7 +366,7 @@ func (s transientState) outcome(run IsolatedRun) (bool, error) {
 func (l *Local) transientState(ctx context.Context, unit string) (transientState, error) {
 	res, err := l.Run(ctx, Command{
 		Name: "systemctl",
-		Args: []string{"show", "--property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus", unit},
+		Args: []string{"show", "--property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecStartPre", unit},
 	})
 	if err != nil {
 		return transientState{}, errors.Wrap(err, "could not read state of unit: %s", unit)
@@ -328,6 +390,13 @@ func (l *Local) transientState(ctx context.Context, unit string) (transientState
 			state.code, _ = strconv.Atoi(value)
 		case "ExecMainStatus":
 			state.status, _ = strconv.Atoi(value)
+		case "ExecStartPre":
+			// One line for each command, such as { path=/bin/sh ;
+			// argv[]=/bin/sh -c ... brrito-isolation ... ; code=exited ;
+			// status=3 }.
+			if strings.Contains(value, " "+isolationCheck+" ") {
+				state.notIsolated = isolationFailed.MatchString(value)
+			}
 		}
 	}
 
@@ -397,8 +466,21 @@ func (l *Local) endUnitOnce(ctx context.Context, unit string) error {
 // RemainAfterExit keeps a unit whose command succeeded until RunIsolated
 // has seen it, and stops it. A unit whose command failed stays failed until
 // a reset. Neither is collected before brrito reads how it ended.
-func (run IsolatedRun) systemdRunArgs(ctx context.Context) ([]string, error) {
+//
+// The first ExecStartPre is the check of the sandbox, which runs in it, so
+// the tree is handed over only to a unit that is isolated.
+func (l *Local) systemdRunArgs(ctx context.Context, run IsolatedRun) ([]string, error) {
 	runtimeDir := strings.TrimSuffix(run.Unit, serviceSuffix)
+
+	network, err := os.Readlink(filepath.Join(l.machineProcess, "ns", "net"))
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read the machine's network namespace")
+	}
+
+	mounts, err := os.Readlink(filepath.Join(l.machineProcess, "ns", "mnt"))
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read the machine's mount namespace")
+	}
 
 	args := []string{
 		"--unit=" + run.Unit,
@@ -407,21 +489,25 @@ func (run IsolatedRun) systemdRunArgs(ctx context.Context) ([]string, error) {
 		// exec makes the start fail when the program cannot be run.
 		"--property=Type=exec",
 		"--property=DynamicUser=yes",
-		"--property=PrivateNetwork=yes",
-		"--property=ProtectSystem=strict",
-		"--property=ProtectHome=yes",
-		"--property=TemporaryFileSystem=/run:ro",
-		"--property=ReadWritePaths=" + run.Dir,
-		"--property=WorkingDirectory=" + run.Dir,
-		"--property=RuntimeDirectory=" + runtimeDir,
-		"--property=ExecStartPre=+/bin/chown -R --reference=/run/" + runtimeDir + " " + run.Dir,
-		"--property=ExecStopPost=+/bin/chown -R 0:0 " + run.Dir,
+	}
+
+	for _, property := range l.sandbox {
+		args = append(args, "--property="+property)
+	}
+
+	args = append(args,
+		"--property=ReadWritePaths="+run.Dir,
+		"--property=WorkingDirectory="+run.Dir,
+		"--property=RuntimeDirectory="+runtimeDir,
+		"--property=ExecStartPre=/bin/sh -c '"+isolationScript+"' "+isolationCheck+" "+network+" "+mounts+" "+runtimeDir,
+		"--property=ExecStartPre=+/bin/chown -R --reference=/run/"+runtimeDir+" "+run.Dir,
+		"--property=ExecStopPost=+/bin/chown -R 0:0 "+run.Dir,
 		"--property=RemainAfterExit=yes",
-		"--property=TimeoutStopSec=" + strconv.Itoa(int(isolatedStopTimeout.Seconds())),
+		"--property=TimeoutStopSec="+strconv.Itoa(int(isolatedStopTimeout.Seconds())),
 		// Errors go where the output goes, as StandardError inherits it.
 		"--property=StandardInput=null",
-		"--property=StandardOutput=append:" + run.Log,
-	}
+		"--property=StandardOutput=append:"+run.Log,
+	)
 
 	if deadline, ok := ctx.Deadline(); ok {
 		seconds, err := secondsUntil(deadline)

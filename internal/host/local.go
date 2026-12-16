@@ -47,6 +47,11 @@ type Local struct {
 	stateRetry  time.Duration
 	hiddenPaths []string
 	buildOwner  int
+	// sandbox is the properties that isolate a unit of RunIsolated, which
+	// tests take one from to see the unit refuse, and machineProcess the
+	// process in /proc whose namespaces the unit's must differ from.
+	sandbox        []string
+	machineProcess string
 }
 
 func NewLocal() *Local {
@@ -60,6 +65,8 @@ func NewLocal() *Local {
 		buildPoll:      defaultBuildPoll,
 		stateRetry:     defaultStateRetry,
 		hiddenPaths:    hiddenPaths,
+		sandbox:        sandbox,
+		machineProcess: defaultMachineProcess,
 	}
 }
 

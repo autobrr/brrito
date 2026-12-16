@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/autobrr/brrito/internal/incus"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,14 +57,20 @@ func TestHostUsers(t *testing.T) {
 // fake to what systemd does with a transient unit of a user of its own, on
 // each distro the e2e launches: the sandbox, the work directory handed over
 // and back, and a unit stopped when its context ends.
+//
+// A system container gets nesting, which lets systemd make the namespaces
+// and mounts of the sandbox. Without it, whether systemd can depends on the
+// release, which TestHostIsolatedUnnested holds to a refusal.
 func TestHostIsolated(t *testing.T) {
-	instance := launch(t)
+	only(t, runtimeNative)
+
+	instance := launchWith(t, incus.LaunchOptions{Nesting: true})
 
 	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
 
 	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
 
-	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+hostSuitePath+" -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover))' -test.v")
+	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+hostSuitePath+" -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover|NotIsolated))' -test.v")
 	t.Log(output)
 	ranOnMachine(t, output,
 		"TestConformance_Isolated/local",
@@ -72,7 +80,24 @@ func TestHostIsolated(t *testing.T) {
 		"TestConformance_Isolated_Refused/local",
 		"TestLocal_RunIsolated_Sandbox",
 		"TestLocal_RunIsolated_Leftover",
+		"TestLocal_RunIsolated_NotIsolated",
 	)
+}
+
+// TestHostIsolatedUnnested runs a build's unit in a system container with
+// no nesting, as a seedbox in an LXC container may be. systemd there leaves
+// out PrivateNetwork on some releases and TemporaryFileSystem on others,
+// and starts the unit anyway, so the run has to be isolated or refused.
+func TestHostIsolatedUnnested(t *testing.T) {
+	instance := launch(t)
+
+	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
+
+	require.NoError(t, instance.PushFile(t.Context(), suite, hostSuitePath, 0o755))
+
+	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 BRRITO_TEST_SYSTEMD_REFUSE=1 "+hostSuitePath+" -test.run '^TestLocal_RunIsolated_Sandbox$' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output, "TestLocal_RunIsolated_Sandbox")
 }
 
 // buildSuite compiles the tests of a package into a static binary, which
