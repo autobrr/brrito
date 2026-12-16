@@ -280,6 +280,10 @@ func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key, asked string) (*
 		return nil, "", err
 	}
 
+	if source == recipe.SourceBuild {
+		return nil, "", refuseBuild(r)
+	}
+
 	return recorded, source, nil
 }
 
@@ -352,7 +356,8 @@ func (e *Engine) sourceOf(r *recipe.Recipe, key state.Key, recorded *state.Insta
 	return running, nil
 }
 
-// checkSource refuses a kind of source the recipe does not declare.
+// checkSource refuses a kind of source the recipe does not declare, and a
+// build, which this brrito cannot run.
 func checkSource(r *recipe.Recipe, asked string) error {
 	kinds := r.Source.Kinds()
 
@@ -360,7 +365,24 @@ func checkSource(r *recipe.Recipe, asked string) error {
 		return errors.Invalid("recipe %s has no source '%s': it has %s", r.Name, asked, strings.Join(kinds, " and "))
 	}
 
+	// Refused here, ahead of the advice to move an instance to it by a
+	// remove and an install, which would then be refused.
+	if asked == recipe.SourceBuild {
+		return refuseBuild(r)
+	}
+
 	return nil
+}
+
+// refuseBuild refuses an instance from a build, which a recipe can declare
+// and this brrito cannot run yet, and names the kinds that do install.
+func refuseBuild(r *recipe.Recipe) error {
+	others := slices.DeleteFunc(r.Source.Kinds(), func(kind string) bool { return kind == recipe.SourceBuild })
+	if len(others) == 0 {
+		return errors.Invalid("recipe %s has a build source, and this brrito builds nothing yet", r.Name)
+	}
+
+	return errors.Invalid("recipe %s has a build source, and this brrito builds nothing yet: install it with --source %s", r.Name, strings.Join(others, " or --source "))
 }
 
 // resolveMachine resolves a request for an app that is installed once for the

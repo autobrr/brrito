@@ -162,9 +162,12 @@ type Recipe struct {
 	// Templates holds the content of every template a file refers to, by the
 	// path the recipe gives.
 	Templates map[string]string `toml:"-"`
-	// Scripts holds the content of every hook's script, by the path the
-	// recipe gives.
+	// Scripts holds the content of every hook's script and of the build's,
+	// by the path the recipe gives.
 	Scripts map[string]string `toml:"-"`
+	// Patches holds the content of every patch of the build's, by the path
+	// the recipe gives.
+	Patches map[string]string `toml:"-"`
 }
 
 type InputType string
@@ -244,12 +247,13 @@ func (s Secret) Generate() string {
 }
 
 // Source lists the ways to obtain the app and names the one an install takes
-// when the user names none. A recipe can offer a download and an image side
-// by side. A package is an app's one source.
+// when the user names none. A recipe can offer a download, an image and a
+// build side by side. A package is an app's one source.
 type Source struct {
 	Default  string    `toml:"default"`
 	Prebuilt *Prebuilt `toml:"prebuilt"`
 	Image    *Image    `toml:"image"`
+	Build    *Build    `toml:"build"`
 	Package  *Package  `toml:"package"`
 }
 
@@ -257,6 +261,7 @@ type Source struct {
 const (
 	SourcePrebuilt = "prebuilt"
 	SourceImage    = "image"
+	SourceBuild    = "build"
 	SourcePackage  = "package"
 )
 
@@ -273,6 +278,10 @@ func (s Source) Kinds() []string {
 		kinds = append(kinds, SourceImage)
 	}
 
+	if s.Build != nil {
+		kinds = append(kinds, SourceBuild)
+	}
+
 	if s.Package != nil {
 		kinds = append(kinds, SourcePackage)
 	}
@@ -283,7 +292,7 @@ func (s Source) Kinds() []string {
 // Sources returns every kind of source brrito knows, whichever of them a
 // recipe has.
 func Sources() []string {
-	return []string{SourcePrebuilt, SourceImage, SourcePackage}
+	return []string{SourcePrebuilt, SourceImage, SourceBuild, SourcePackage}
 }
 
 // Formats a prebuilt download comes in.
@@ -1067,7 +1076,7 @@ func (r *Recipe) validateSecrets() error {
 func (r *Recipe) validateSource() error {
 	kinds := r.Source.Kinds()
 	if len(kinds) == 0 {
-		return errors.New("source has no kind: declare [source.prebuilt], [source.image] or [source.package]")
+		return errors.New("source has no kind: declare [source.prebuilt], [source.image], [source.build] or [source.package]")
 	}
 
 	// A package sets the app up for the whole machine, under its own unit
@@ -1089,6 +1098,12 @@ func (r *Recipe) validateSource() error {
 
 	if r.Source.Image != nil {
 		if err := r.validateImage(); err != nil {
+			return err
+		}
+	}
+
+	if r.Source.Build != nil {
+		if err := r.validateBuild(); err != nil {
 			return err
 		}
 	}
@@ -1116,25 +1131,37 @@ func (r *Recipe) validatePrebuilt() error {
 		return errors.New("source.prebuilt format '%s' is not tar.gz or binary", r.Source.Prebuilt.Format)
 	}
 
-	names := make(map[string]string, len(r.Source.Prebuilt.Bins))
+	return checkBins("source.prebuilt", "the download", r.Source.Prebuilt.Bins)
+}
 
-	for _, bin := range r.Source.Prebuilt.Bins {
-		// path.Clean turns an empty bin into a dot, so the dot is the one
-		// name the comparison does not catch.
-		if bin == "." || path.IsAbs(bin) || path.Clean(bin) != bin || strings.HasPrefix(bin, "..") {
-			return errors.New("source.prebuilt bin '%s' must be a plain path relative to the download", bin)
+// checkBins holds the bins of a source to plain paths relative to the root
+// they are found in, each with a file name of its own.
+func checkBins(table, root string, bins []string) error {
+	names := make(map[string]string, len(bins))
+
+	for _, bin := range bins {
+		if !isPlainPath(bin) {
+			return errors.New("%s bin '%s' must be a plain path relative to %s", table, bin, root)
 		}
 
 		// Every bin is linked into {{bin}} under its file name.
 		name := path.Base(bin)
 		if other, ok := names[name]; ok {
-			return errors.New("source.prebuilt bins '%s' and '%s' have the same file name", other, bin)
+			return errors.New("%s bins '%s' and '%s' have the same file name", table, other, bin)
 		}
 
 		names[name] = bin
 	}
 
 	return nil
+}
+
+// isPlainPath reports whether p is a relative path written the one way
+// path.Clean writes it, which reaches nothing above where it starts.
+// path.Clean turns an empty path into a dot, so the dot is the one name the
+// comparison does not catch.
+func isPlainPath(p string) bool {
+	return p != "." && !path.IsAbs(p) && path.Clean(p) == p && !strings.HasPrefix(p, "..")
 }
 
 // hostVariables are the engine's variables that hold a path on the machine
@@ -1192,20 +1219,26 @@ func (r *Recipe) validateImage() error {
 }
 
 func validateRepository(repository string) error {
+	return checkRepository("source.image image", repository, "ghcr.io/autobrr/autobrr, with no tag and no digest")
+}
+
+// checkRepository holds a repository to the distribution grammar, as a
+// container runtime names it. field and example go into the message.
+func checkRepository(field, repository, example string) error {
 	registry, name, _ := strings.Cut(repository, "/")
 
 	if !rxpRepository.MatchString(repository) || len(repository) > maxRepository {
-		return errors.New("source.image image '%s' must be a registry's full name and a path in lower case, such as ghcr.io/autobrr/autobrr, with no tag and no digest", repository)
+		return errors.New("%s '%s' must be a registry's full name and a path in lower case, such as %s", field, repository, example)
 	}
 
 	if _, port, ok := strings.Cut(registry, ":"); ok {
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return errors.New("source.image image '%s' names port %s, which is not a port between 1 and 65535", repository, port)
+			return errors.New("%s '%s' names port %s, which is not a port between 1 and 65535", field, repository, port)
 		}
 	}
 
 	if registry == dockerHub && !strings.Contains(name, "/") {
-		return errors.New("source.image image '%s' is %s/library/%s on Docker Hub: write it out", repository, dockerHub, name)
+		return errors.New("%s '%s' is %s/library/%s on Docker Hub: write it out", field, repository, dockerHub, name)
 	}
 
 	return nil

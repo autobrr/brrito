@@ -49,6 +49,10 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, err
 	}
 
+	if err := r.loadBuild(fsys); err != nil {
+		return nil, err
+	}
+
 	if err := r.validate(); err != nil {
 		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
 	}
@@ -130,6 +134,39 @@ func (r *Recipe) loadScripts(fsys fs.FS) error {
 		}
 
 		r.Scripts[script] = string(content)
+	}
+
+	return nil
+}
+
+// loadBuild reads the build's script and its patches, which fs.FS keeps
+// inside the recipe as it does a template.
+func (r *Recipe) loadBuild(fsys fs.FS) error {
+	r.Patches = map[string]string{}
+
+	build := r.Source.Build
+	if build == nil {
+		return nil
+	}
+
+	if build.Script == "" {
+		return errors.New("invalid recipe %s: source.build has no script", r.Name)
+	}
+
+	content, err := fs.ReadFile(fsys, path.Clean(build.Script))
+	if err != nil {
+		return errors.Wrap(err, "invalid recipe %s: could not read script of source.build", r.Name)
+	}
+
+	r.Scripts[build.Script] = string(content)
+
+	for _, patch := range build.Patches {
+		content, err := fs.ReadFile(fsys, path.Clean(patch))
+		if err != nil {
+			return errors.Wrap(err, "invalid recipe %s: could not read patch of source.build", r.Name)
+		}
+
+		r.Patches[patch] = string(content)
 	}
 
 	return nil
