@@ -119,6 +119,8 @@ func searchableTempDir(t *testing.T) string {
 }
 
 func TestConformance_Isolated(t *testing.T) {
+	const literal = `a$$b ${HOME} $ \ \\ \n %n %% ; "q" 's'`
+
 	conformIsolated(t, func(t *testing.T, h isolatedMachine, root string, play func(s script) []string) {
 		dir := filepath.Join(root, "work")
 		log := filepath.Join(root, "build.log")
@@ -130,7 +132,7 @@ func TestConformance_Isolated(t *testing.T) {
 		require.NoError(t, h.WriteFile(log, []byte("before\n"), 0o644))
 
 		build := script{
-			sh: `echo out; echo err >&2; echo two >> src/a; mkdir out; echo built > out/file; ln -s /etc/hostname out/link; echo "$GREETING"`,
+			sh: `echo out; echo err >&2; echo two >> src/a; mkdir out; echo built > out/file; ln -s /etc/hostname out/link; echo "$GREETING"; printf '%s\n' "$@"`,
 			fake: func(context.Context, []string) (string, int) {
 				data, err := h.ReadFile(filepath.Join(dir, "src", "a"))
 				require.NoError(t, err)
@@ -139,13 +141,15 @@ func TestConformance_Isolated(t *testing.T) {
 				require.NoError(t, h.WriteFile(filepath.Join(dir, "out", "file"), []byte("built\n"), 0o644))
 				require.NoError(t, h.Symlink("/etc/hostname", filepath.Join(dir, "out", "link")))
 
-				return "out\nerr\nhello world\n", 0
+				return "out\nerr\nhello world\n" + literal + "\n$HOME\n", 0
 			},
 		}
 
 		run := IsolatedRun{
-			Unit:    testBuildUnit,
-			Command: play(build),
+			Unit: testBuildUnit,
+			// The arguments reach the script as they are, what systemd reads
+			// in a unit's command line included.
+			Command: append(play(build), "sh", literal, "$HOME"),
 			Env:     []string{"GREETING=hello world"},
 			Dir:     dir,
 			Log:     log,
@@ -155,7 +159,7 @@ func TestConformance_Isolated(t *testing.T) {
 		// The output is appended to what the log held.
 		data, err := h.ReadFile(log)
 		require.NoError(t, err)
-		assert.Equal(t, "before\nout\nerr\nhello world\n", string(data))
+		assert.Equal(t, "before\nout\nerr\nhello world\n"+literal+"\n$HOME\n", string(data))
 
 		data, err = h.ReadFile(filepath.Join(dir, "src", "a"))
 		require.NoError(t, err)
@@ -179,7 +183,7 @@ func TestConformance_Isolated(t *testing.T) {
 
 		data, err = h.ReadFile(log)
 		require.NoError(t, err)
-		assert.Equal(t, "before\nout\nerr\nhello world\nagain\n", string(data))
+		assert.Equal(t, "before\nout\nerr\nhello world\n"+literal+"\n$HOME\nagain\n", string(data))
 	})
 }
 
@@ -342,6 +346,7 @@ func TestConformance_Isolated_Refused(t *testing.T) {
 			{name: "dir_in_tmp", run: func(run *IsolatedRun) { run.Dir = "/var/tmp/work" }},
 			{name: "dir_in_home", run: func(run *IsolatedRun) { run.Dir = "/home/ze0s/work" }},
 			{name: "program_in_root", run: func(run *IsolatedRun) { run.Command = []string{"/root/build.sh"} }},
+			{name: "program_dollar", run: func(run *IsolatedRun) { run.Command = []string{"/bin/s$h"} }},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -465,7 +470,8 @@ func TestLocal_RunIsolated_Leftover(t *testing.T) {
 	// RunIsolated made has 30 seconds.
 	const leftoverStop = 5 * time.Second
 
-	leftover := `trap '' TERM; echo $$ > pid; sleep 300 & wait; sleep 300`
+	// It goes to systemd-run as it is, where $$$$ is the shell's $$.
+	leftover := `trap '' TERM; echo $$$$ > pid; sleep 300 & wait; sleep 300`
 
 	_, err := l.Run(t.Context(), Command{Name: systemdRun, Args: []string{
 		"--unit=" + testBuildUnit, "--quiet", "--property=DynamicUser=yes", "--property=WorkingDirectory=" + dir,
@@ -589,7 +595,7 @@ exit 0
 			"--property=ExecStartPre=+/bin/chown -R --reference=/run/brrito-build " + dir + " " +
 			"--property=ExecStopPost=+/bin/chown -R 0:0 " + dir + " --property=RemainAfterExit=yes --property=TimeoutStopSec=30 " +
 			"--property=StandardInput=null --property=StandardOutput=append:" + log + " " +
-			"--setenv=HOME=" + dir + " --setenv=MAKEFLAGS=-j4 V=1 -- " + testShell + " -c make -j4 % $HOME",
+			"--setenv=HOME=" + dir + " --setenv=MAKEFLAGS=-j4 V=1 -- " + testShell + " -c make -j4 % $$HOME",
 		show,
 		// The stop that hands the tree back to root.
 		show,
@@ -784,6 +790,8 @@ func conformContainer(t *testing.T, fn func(t *testing.T, h containerMachine, ro
 }
 
 func TestConformance_Podman_RunContainer(t *testing.T) {
+	const literal = `a$$b ${HOME} $ \ \\ \n %n ; "q" 's'`
+
 	conformContainer(t, func(t *testing.T, h containerMachine, root string, play func(s script) []string) {
 		dir := filepath.Join(root, "work")
 		log := filepath.Join(root, "build.log")
@@ -792,19 +800,19 @@ func TestConformance_Podman_RunContainer(t *testing.T) {
 		require.NoError(t, h.WriteFile(log, []byte("before\n"), 0o644))
 
 		build := script{
-			sh: `echo out; echo err >&2; mkdir out; echo built > out/file; tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '; echo "$GREETING"`,
+			sh: `echo out; echo err >&2; mkdir out; echo built > out/file; tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '; echo "$GREETING"; printf '%s\n' "$1"`,
 			fake: func(context.Context, []string) (string, int) {
 				require.NoError(t, h.Mkdir(filepath.Join(dir, "out"), 0o755))
 				require.NoError(t, h.WriteFile(filepath.Join(dir, "out", "file"), []byte("built\n"), 0o644))
 
-				return "out\nerr\nlo\nhello world\n", 0
+				return "out\nerr\nlo\nhello world\n" + literal + "\n", 0
 			},
 		}
 
 		run := ContainerRun{
 			Container: testBuildContainer,
 			Image:     testImage,
-			Command:   play(build),
+			Command:   append(play(build), "sh", literal),
 			Env:       []string{"GREETING=hello world"},
 			Dir:       dir,
 			Log:       log,
@@ -822,7 +830,7 @@ func TestConformance_Podman_RunContainer(t *testing.T) {
 		// The output is appended, and the network is loopback alone.
 		data, err := h.ReadFile(log)
 		require.NoError(t, err)
-		assert.Equal(t, "before\nout\nerr\nlo\nhello world\n", string(data))
+		assert.Equal(t, "before\nout\nerr\nlo\nhello world\n"+literal+"\n", string(data))
 
 		data, err = h.ReadFile(filepath.Join(dir, "out", "file"))
 		require.NoError(t, err)
@@ -847,7 +855,7 @@ func TestConformance_Podman_RunContainer(t *testing.T) {
 
 		data, err = h.ReadFile(log)
 		require.NoError(t, err)
-		assert.Equal(t, "before\nout\nerr\nlo\nhello world\nfailing\n", string(data))
+		assert.Equal(t, "before\nout\nerr\nlo\nhello world\n"+literal+"\nfailing\n", string(data))
 	})
 }
 

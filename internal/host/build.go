@@ -76,9 +76,9 @@ type IsolatedRun struct {
 	// that name left by a run brrito did not see end, because brrito was
 	// killed, is stopped first.
 	Unit string
-	// Command is the program, by its absolute path, and its arguments. They
-	// reach the program as they are: systemd expands neither specifiers nor
-	// variables in them.
+	// Command is the program, by its absolute path, and its arguments. The
+	// arguments reach the program as they are, as RunIsolated escapes what
+	// systemd would read in them.
 	Command []string
 	// Env holds variables as KEY=value, added to the few systemd gives a
 	// service, such as PATH and USER. brrito's own environment does not
@@ -376,11 +376,27 @@ func (run IsolatedRun) systemdRunArgs(ctx context.Context) ([]string, error) {
 		args = append(args, "--property=RuntimeMaxSec="+strconv.Itoa(seconds))
 	}
 
+	// systemd reads no specifiers and no variables in a value of --setenv.
 	for _, env := range run.Env {
 		args = append(args, "--setenv="+env)
 	}
 
-	return append(append(args, "--"), run.Command...), nil
+	args = append(args, "--", run.Command[0])
+
+	for _, arg := range run.Command[1:] {
+		args = append(args, escapeExecArg(arg))
+	}
+
+	return args, nil
+}
+
+// escapeExecArg keeps systemd from reading an argument of a transient
+// unit's command. Every systemd brrito supports, 249 to 259, turns $$ into
+// $, and expands ${NAME} and a word that is $NAME, in the arguments
+// systemd-run hands it. It leaves backslashes, quotes and specifiers there
+// as they are.
+func escapeExecArg(arg string) string {
+	return strings.ReplaceAll(arg, "$", "$$")
 }
 
 // secondsUntil rounds the time to a deadline up to whole seconds, so that
@@ -401,6 +417,12 @@ func (run IsolatedRun) check() error {
 	}
 
 	if err := checkCommand(run.Command); err != nil {
+		return err
+	}
+
+	// systemd-run looks the program up itself, by the name it is given, so
+	// the program's path is not escaped and must need no escape.
+	if err := checkBuildPath(run.Command[0]); err != nil {
 		return err
 	}
 
