@@ -63,6 +63,8 @@ type Fake struct {
 	onContainer   FakeCommand
 	isolatedRuns  []IsolatedRun
 	containerRuns []ContainerRun
+	// ended lists what EndIsolated and EndContainer were asked to end.
+	ended []string
 
 	// packages is dpkg's database with apt's marks, mirror what the
 	// distro's mirrors offer and lists what apt fetched of it last, each with

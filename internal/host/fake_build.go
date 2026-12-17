@@ -158,6 +158,57 @@ func (f *Fake) RunContainer(ctx context.Context, run ContainerRun) error {
 	return nil
 }
 
+// EndIsolated does nothing but note the call: a run of the fake's ends
+// with the call that made it, and leaves no unit.
+func (f *Fake) EndIsolated(ctx context.Context, unit string) error {
+	if !unitNamePattern.MatchString(unit) {
+		return errors.New("could not stop unit: unit name is not one a run can take: '%s'", unit)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not stop unit: %s", unit)
+	}
+
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.ended = append(f.ended, unit)
+
+	return nil
+}
+
+// EndContainer notes the call as EndIsolated does, on a fake that has
+// Podman.
+func (f *Fake) EndContainer(ctx context.Context, name string) error {
+	if !containerNamePattern.MatchString(name) {
+		return errors.New("could not remove container: container name is not one a run can take: '%s'", name)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not remove container: %s", name)
+	}
+
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if !f.hasPodman() {
+		return errors.Wrap(ErrNoPodman, "could not remove container: %s", name)
+	}
+
+	f.ended = append(f.ended, name)
+
+	return nil
+}
+
+// Ended returns the units and containers EndIsolated and EndContainer were
+// asked to end, in order.
+func (f *Fake) Ended() []string {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return slices.Clone(f.ended)
+}
+
 func play(ctx context.Context, fn FakeCommand, command []string) (string, int) {
 	if fn == nil {
 		return "", 0
