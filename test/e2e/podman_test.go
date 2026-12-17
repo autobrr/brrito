@@ -306,8 +306,9 @@ const (
 // TestHostPodman runs the host's Podman conformance suite as root on a
 // machine brrito installed Podman on, and then the tests of the image and of
 // a container's unit. The engine's tests pull images and run containers on a
-// fake Podman and a fake Quadlet, and this holds the fake to what Podman and
-// systemd do on each release that has both. Last it runs a container whose
+// fake Podman and a fake Quadlet, and build in a fake builder's container,
+// and this holds the fake to what Podman and systemd do on each release that
+// has both. Last it runs a container whose
 // arguments and environment the engine quoted, which no fake can vouch for.
 func TestHostPodman(t *testing.T) {
 	// The machine comes first: a run that leaves the test out, or a release
@@ -327,6 +328,9 @@ func TestHostPodman(t *testing.T) {
 		"TestConformance_Podman_Quadlet/local",
 		"TestConformance_Podman_QuadletCheck/local",
 		"TestConformance_Podman_StartLimit/local",
+		"TestConformance_Podman_RunContainer/local",
+		"TestConformance_Podman_RunContainer_Canceled/local",
+		"TestConformance_Podman_RunContainer_Refused/local",
 	)
 
 	require.NoError(t, instance.PushFile(t.Context(), resources, resourceSuitePath, 0o755))

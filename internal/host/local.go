@@ -39,6 +39,19 @@ type Local struct {
 	// podman and quadlet are the programs of the distro's Podman package.
 	podman  string
 	quadlet string
+	// buildPoll is how often RunIsolated asks systemd about its unit,
+	// stateRetry how long it goes on when systemd does not answer, and
+	// hiddenPaths what the unit does not see. buildOwner is who a build's
+	// tree is handed back to, root but in tests that are not.
+	buildPoll   time.Duration
+	stateRetry  time.Duration
+	hiddenPaths []string
+	buildOwner  int
+	// sandbox is the properties that isolate a unit of RunIsolated, which
+	// tests take one from to see the unit refuse, and machineProcess the
+	// process in /proc whose namespaces the unit's must differ from.
+	sandbox        []string
+	machineProcess string
 }
 
 func NewLocal() *Local {
@@ -49,6 +62,11 @@ func NewLocal() *Local {
 		groupWaitDelay: defaultGroupWaitDelay,
 		podman:         defaultPodman,
 		quadlet:        defaultQuadlet,
+		buildPoll:      defaultBuildPoll,
+		stateRetry:     defaultStateRetry,
+		hiddenPaths:    hiddenPaths,
+		sandbox:        sandbox,
+		machineProcess: defaultMachineProcess,
 	}
 }
 

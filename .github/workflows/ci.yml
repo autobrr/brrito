@@ -45,6 +45,15 @@ jobs:
           for test in OtherUser UserDeadline UserLeftovers DiesWithBrrito; do
             grep --quiet -- "--- PASS: TestLocal_Run_$test " root.out
           done
+      # A build's transient unit, on the runner's own systemd, which has
+      # D-Bus and systemd-resolved as a server does.
+      - name: go test of transient units as root
+        run: |
+          sudo env BRRITO_TEST_SYSTEMD=1 ./host.test -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover|NotIsolated))' -test.v -test.count=1 | tee units.out
+          if grep --quiet -e "--- SKIP" -e "--- FAIL" units.out; then exit 1; fi
+          for test in Sandbox Leftover NotIsolated; do
+            grep --quiet -- "--- PASS: TestLocal_RunIsolated_$test " units.out
+          done
 
   golangci-lint:
     name: golangci-lint

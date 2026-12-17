@@ -57,6 +57,12 @@ type Fake struct {
 	onHTTP   func(url string) (int, error)
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
+	// onIsolated and onContainer play the commands of RunIsolated and
+	// RunContainer, and the runs list what each was given.
+	onIsolated    FakeCommand
+	onContainer   FakeCommand
+	isolatedRuns  []IsolatedRun
+	containerRuns []ContainerRun
 
 	// packages is dpkg's database with apt's marks, mirror what the
 	// distro's mirrors offer and lists what apt fetched of it last, each with
