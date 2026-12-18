@@ -8,11 +8,16 @@ PKG         := ./...
 E2E_IMAGES  ?= images:debian/13 images:ubuntu/24.04
 # Set to 1 to launch virtual machines in place of system containers.
 E2E_VM      ?=
-# Set to native or container to run the e2e tests of that runtime alone. CI
-# runs each in a job of its own, with half an hour for it. A run of both gets
-# an hour.
+# Set to native, container or build to run the e2e tests of that runtime
+# alone. CI runs each in a job of its own, with half an hour for it, and an
+# hour for the tests that compile an app. A run of all three gets two hours.
+# E2E_TIMEOUT sets another limit, as the container builder needs.
 E2E_RUNTIME ?=
-E2E_TIMEOUT := $(if $(E2E_RUNTIME),30m,60m)
+E2E_TIMEOUT ?= $(if $(E2E_RUNTIME),$(if $(filter build,$(E2E_RUNTIME)),60m,30m),120m)
+# The builder a test that compiles an app uses, host or container. The host
+# builder needs a machine whose systemd shuts a unit in, which is a virtual
+# machine: E2E_VM=1. The container builder takes about twice as long.
+E2E_BUILDER ?=
 
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
@@ -50,7 +55,7 @@ vet:
 e2e: build
 	@for image in $(E2E_IMAGES); do \
 		echo "==> e2e on $$image"; \
-		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' BRRITO_E2E_RUNTIME='$(E2E_RUNTIME)' \
+		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' BRRITO_E2E_RUNTIME='$(E2E_RUNTIME)' BRRITO_E2E_BUILDER='$(E2E_BUILDER)' \
 			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v ./test/e2e/... || exit 1; \
 	done
 

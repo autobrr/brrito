@@ -77,6 +77,17 @@ func TestClient_Launch(t *testing.T) {
 			wantCalls: [][]string{{"launch", "images:debian/13", "box", "--vm"}},
 		},
 		{
+			name:      "sized_vm",
+			args:      args{opts: LaunchOptions{Image: "images:debian/13", Name: "box", VM: true, CPUs: 4, Memory: "12GiB"}},
+			wantCalls: [][]string{{"launch", "images:debian/13", "box", "--vm", "--config", "limits.cpu=4", "--config", "limits.memory=12GiB"}},
+		},
+		{
+			// A container has its host's CPUs and memory.
+			name:      "sized_container",
+			args:      args{opts: LaunchOptions{Image: "images:debian/13", Name: "box", Nesting: true, CPUs: 4, Memory: "12GiB"}},
+			wantCalls: [][]string{{"launch", "images:debian/13", "box", "--config", "security.nesting=true"}},
+		},
+		{
 			name:      "launch_fails",
 			args:      args{opts: LaunchOptions{Image: "images:nope", Name: "box"}},
 			results:   []Result{{ExitCode: 1, Stderr: "Error: Image not found\n"}},

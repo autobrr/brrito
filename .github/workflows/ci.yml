@@ -184,13 +184,22 @@ jobs:
   # the VM jobs keep that path working for tests that need a kernel of their own.
   # The tests of the native runtime and of the container runtime run in jobs of
   # their own: together they take more than the half hour a job has.
+  #
+  # The tests that compile an app are a third runtime, build, with an hour.
+  # They run the host builder, whose script systemd shuts in a unit with no
+  # network. systemd in a system container leaves part of that out on most
+  # releases, and brrito then refuses to build, so these jobs are virtual
+  # machines: Debian 13 and Ubuntu 26.04, the releases whose Qt is new enough
+  # for qBittorrent. The container builder takes twice as long, and runs in
+  # the e2e-build workflow once a week.
   e2e:
     name: e2e (${{ matrix.machine.name }}, ${{ matrix.runtime }})
     # GitHub's Linux runners have /dev/kvm, which the VM job needs.
     runs-on: ubuntu-24.04
-    # Above the 30 minutes `make e2e` gives the tests of one runtime, so a
-    # test that hangs ends with go's stack dump and not with the job cut off.
-    timeout-minutes: 35
+    # Above the time `make e2e` gives the tests of one runtime, 30 minutes
+    # or 60 for build, so a test that hangs ends with go's stack dump and not
+    # with the job cut off.
+    timeout-minutes: ${{ matrix.runtime == 'build' && 65 || 35 }}
     strategy:
       fail-fast: false
       matrix:
@@ -209,6 +218,17 @@ jobs:
           - name: debian-13-vm
             image: images:debian/13
             vm: "1"
+        include:
+          - runtime: build
+            machine:
+              name: debian-13-vm
+              image: images:debian/13
+              vm: "1"
+          - runtime: build
+            machine:
+              name: ubuntu-26.04-vm
+              image: images:ubuntu/26.04
+              vm: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

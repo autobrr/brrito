@@ -8,7 +8,8 @@
 //	BRRITO_E2E_BINARY  path to the brrito binary under test, required
 //	BRRITO_E2E_IMAGE   Incus image to launch, images:debian/13 when unset
 //	BRRITO_E2E_VM      1 launches a virtual machine in place of a system container
-//	BRRITO_E2E_RUNTIME native or container runs the tests of that runtime alone
+//	BRRITO_E2E_RUNTIME native, container or build runs the tests of that runtime alone
+//	BRRITO_E2E_BUILDER host or container is the builder a test that compiles uses
 //	BRRITO_E2E_KEEP    1 keeps the instance of a failed test for inspection
 package e2e
 
@@ -35,9 +36,11 @@ const (
 	envKeep    = "BRRITO_E2E_KEEP"
 
 	// The runtimes a run can be held to. A test is of the container runtime
-	// when its machine runs containers.
+	// when its machine runs containers, and of the build runtime when it
+	// compiles an app, which takes longer than every other test together.
 	runtimeNative    = "native"
 	runtimeContainer = "container"
+	runtimeBuild     = "build"
 
 	defaultImage = "images:debian/13"
 
@@ -87,14 +90,14 @@ func launchPeer(t *testing.T) *incus.Instance {
 	return launchWith(t, incus.LaunchOptions{})
 }
 
-// only skips the test when the run is held to the other runtime. The tests
-// of both do not fit in the time one CI job has, so CI runs each in a job of
-// its own.
+// only skips the test when the run is held to another runtime. The tests of
+// all three do not fit in the time one CI job has, so CI runs each in a job
+// of its own.
 func only(t *testing.T, runtime string) {
 	t.Helper()
 
 	held := os.Getenv(envRuntime)
-	require.Contains(t, []string{"", runtimeNative, runtimeContainer}, held, "%s names no runtime", envRuntime)
+	require.Contains(t, []string{"", runtimeNative, runtimeContainer, runtimeBuild}, held, "%s names no runtime", envRuntime)
 
 	if held != "" && held != runtime {
 		t.Skipf("%s=%s leaves out a test of the %s runtime", envRuntime, held, runtime)

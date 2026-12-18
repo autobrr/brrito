@@ -26,6 +26,7 @@ recipe = "nginx"
 
 - Apps with no owner (such as nginx, Caddy or Podman) omit `owner`.
 - The file holds no secrets.
+- An instance compiled on the machine has `source = "build"`. Its patches are files in `/etc/brrito/patches/<instance>/` and are not part of `brrito.toml`. See [Building from source](builds.md#brritotoml).
 - `version` is the constraint `brrito upgrade` respects; `brrito upgrade` does not modify `brrito.toml`. Files written by an earlier brrito that had no `upgrade` command pin the full version of every app until `brrito install <app> --version latest` lifts it.
 - `brrito init`, `brrito install` and `brrito remove` write `/etc/brrito/brrito.toml`. The first time brrito writes the file from already-installed apps, it only includes inputs and variants that differ from the recipe's defaults.
 - When brrito updates `brrito.toml`, it rewrites the entire file; comments in the file are not preserved.

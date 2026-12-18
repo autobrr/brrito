@@ -34,6 +34,7 @@ Behavior:
 - Use `sudo brrito install <app> --version latest` to lift a version limit set previously.
 - Instances installed from `--url` (see [Usage and commands](usage.md#custom-builds---url)) are left alone.
 - nginx is left alone because `apt` upgrades it with the rest of the system.
+- An instance built with `--source build` is compiled again at the newer version, with its patches. If a patch no longer applies, that instance stays on the version it runs. See [Building from source](builds.md#upgrades).
 
 ## Database backups and rollback
 
