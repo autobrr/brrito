@@ -65,6 +65,10 @@ type Plan struct {
 	// Health is the URL that answers once the app is up, empty when the
 	// recipe names none.
 	Health string
+	// HealthLogin says a 401 there is the answer that counts, and no 2xx:
+	// the app has every path behind a login of its own, and a check has
+	// none to give.
+	HealthLogin bool
 	// HealthTimeout is how long the app gets to answer after its unit
 	// started. It is zero when the recipe leaves it to the engine.
 	HealthTimeout time.Duration
@@ -164,6 +168,7 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	if i.recipe.Health != nil {
 		plan.HealthTimeout = i.recipe.Health.Timeout.Or(0)
+		plan.HealthLogin = i.recipe.Health.Login
 	}
 
 	if plan.Steps, err = e.steps(ctx, i, desired); err != nil {

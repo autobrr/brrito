@@ -68,3 +68,4 @@ jobs:
         run: |
           grep --quiet -- "--- PASS: TestQbittorrentBuild/upgrade " e2e.out
           grep --quiet -- "--- PASS: TestRtorrentBuild/upgrade " e2e.out
+          grep --quiet -- "--- PASS: TestTransmissionBuild/upgrade " e2e.out

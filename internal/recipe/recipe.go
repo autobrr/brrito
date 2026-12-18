@@ -453,7 +453,7 @@ type File struct {
 	// Template is the path of the file's template inside the recipe.
 	Template string `toml:"template"`
 	// Format is the syntax the app reads the file in, which decides how a
-	// value is escaped. Parse takes it from a .toml or .xml path when the
+	// value is escaped. Parse takes it from a .toml, .xml or .json path when the
 	// recipe names none.
 	Format FileFormat `toml:"format"`
 	Mode   FileMode   `toml:"mode"`
@@ -497,7 +497,8 @@ const CapabilityContainerRuntime = "container-runtime"
 
 // SetBasicAuth is the setting every app with a route takes beside its
 // inputs, as --set basic_auth=false: whether its route sits behind the login
-// of the proxy. It is on unless set to false.
+// of the proxy. It is on unless set to false. An app whose route says it
+// asks for a login of its own has no such setting.
 const SetBasicAuth = "basic_auth"
 
 // SetDataRoot is the setting every instance that runs in a container takes
@@ -552,6 +553,12 @@ type Route struct {
 	// instance of it cannot set basic_auth=false, and the route has no
 	// path that skips the login.
 	RequireAuth bool `toml:"require_auth"`
+	// OwnLogin says the app asks for an HTTP Basic login of its own on
+	// every path, as Transmission does. A browser sends one such login to
+	// a site, so the proxy's cannot be in front of the app's: the route
+	// has none of the proxy's, the instance no basic_auth setting, and
+	// the proxy hands the login it gets on to the app.
+	OwnLogin bool `toml:"own_login"`
 	// PHP makes the route one that serves a directory of the app's, in
 	// place of one that hands every request to the app.
 	PHP *RoutePHP `toml:"php"`
@@ -642,6 +649,11 @@ type Health struct {
 	// app that migrates its database before it listens needs more than the
 	// engine's default on a large one.
 	Timeout Duration `toml:"timeout"`
+	// Login says the app has every path behind an HTTP login of its own, as
+	// Transmission has. A check has no login to give, so such an app answers
+	// it with 401 once it is ready, and that is the one answer that counts:
+	// a 2xx is an app whose login is off.
+	Login bool `toml:"login"`
 }
 
 // Hooks are scripts the engine runs against the app, for what the app takes
@@ -1716,7 +1728,7 @@ func (r *Recipe) validateFileTemplate(file File) error {
 	}
 
 	switch file.Format {
-	case FileFormatTOML, FileFormatXML, FileFormatQtINI:
+	case FileFormatTOML, FileFormatXML, FileFormatQtINI, FileFormatJSON:
 	case FileFormatText:
 		// brrito knows no escape for the file's syntax, so nothing of an
 		// instance goes into it.
@@ -1724,9 +1736,9 @@ func (r *Recipe) validateFileTemplate(file File) error {
 			return errors.New("file '%s' has format text, which takes no value, and its template uses {{%s}}", file.Path, names[0])
 		}
 	case "":
-		return errors.New("file '%s' needs a format, since brrito takes one only from .toml and .xml: toml, xml, qt-ini or text", file.Path)
+		return errors.New("file '%s' needs a format, since brrito takes one only from .toml, .xml and .json: toml, xml, qt-ini, json or text", file.Path)
 	default:
-		return errors.New("file '%s' has format '%s': must be toml, xml, qt-ini or text", file.Path, file.Format)
+		return errors.New("file '%s' has format '%s': must be toml, xml, qt-ini, json or text", file.Path, file.Format)
 	}
 
 	if err := file.Format.checkPlacements(content, r.plain); err != nil {
@@ -1928,8 +1940,8 @@ func (r *Recipe) validateRoute() error {
 		return err
 	}
 
-	if r.Route.RequireAuth && len(r.Route.SkipAuth) > 0 {
-		return errors.New("route require_auth does not go with skip_auth: the app has no login of its own to guard a path with")
+	if err := r.Route.validateLogin(); err != nil {
+		return err
 	}
 
 	// A seeded file is written once, and the base URL changes when a proxy
@@ -1985,8 +1997,30 @@ func (r *Recipe) validateRoutePort() error {
 // proxy takes out of a path.
 var rxpSkipAuth = regexp.MustCompile(`^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$`)
 
+// validateLogin checks that the route says one thing of whose login is in
+// front of it. own_login says the app's is, and require_auth that the
+// proxy's is. A PHP route hands the app no login at all.
+func (r *Route) validateLogin() error {
+	switch {
+	case r.RequireAuth && len(r.SkipAuth) > 0:
+		return errors.New("route require_auth does not go with skip_auth: the app has no login of its own to guard a path with")
+	case r.OwnLogin && r.RequireAuth:
+		return errors.New("route has own_login and require_auth: the app asks for its own login, so the proxy's is not in front of it")
+	case r.OwnLogin && r.PHP != nil:
+		return errors.New("route has own_login and php: the proxy hands PHP no login for the app to ask for")
+	}
+
+	return nil
+}
+
 // validateSkipAuth checks the paths the login is not in front of.
 func (r *Route) validateSkipAuth() error {
+	// With the app's own login the route has none of the proxy's to leave
+	// out anywhere.
+	if r.OwnLogin && len(r.SkipAuth) > 0 {
+		return errors.New("route has own_login, and so no login of the proxy for skip_auth to leave out")
+	}
+
 	for n, skip := range r.SkipAuth {
 		if !rxpSkipAuth.MatchString(skip) {
 			return errors.New("route skip_auth '%s' must be a path such as /api, of letters, digits and . _ -, with no slash at its end", skip)
@@ -2155,6 +2189,16 @@ func (r *Recipe) validateProxyTLS() error {
 	return nil
 }
 
+// validateTimeout checks the wait a recipe gives its app. An install holds
+// the lock for the whole wait, so a slip such as "300h" is refused.
+func (h *Health) validateTimeout() error {
+	if timeout := h.Timeout; timeout.set() && (timeout.d < minHealthTimeout || timeout.d > maxHealthTimeout) {
+		return errors.New("health timeout '%s' must be between 10s and 1h", timeout.text)
+	}
+
+	return nil
+}
+
 func (r *Recipe) validateHealth() error {
 	if r.Health == nil {
 		return nil
@@ -2164,13 +2208,17 @@ func (r *Recipe) validateHealth() error {
 		return errors.New("health needs a service to check")
 	}
 
-	// An install holds the lock for the whole wait, so a slip such as "300h"
-	// is refused.
-	if timeout := r.Health.Timeout; timeout.set() && (timeout.d < minHealthTimeout || timeout.d > maxHealthTimeout) {
-		return errors.New("health timeout '%s' must be between 10s and 1h", timeout.text)
+	if err := r.Health.validateTimeout(); err != nil {
+		return err
 	}
 
 	if r.Health.Socket != "" {
+		// A login is what an app answers HTTP with, and a socket is asked
+		// for a connection alone.
+		if r.Health.Login {
+			return errors.New("health has a socket, and so no login: a 401 is an answer over http")
+		}
+
 		return r.validateHealthSocket()
 	}
 

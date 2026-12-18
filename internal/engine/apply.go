@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"io/fs"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -554,7 +555,7 @@ func (e *Engine) run(ctx context.Context, plan *Plan, j *journal) error {
 	}
 
 	if plan.Health != "" {
-		watch := &healthWatch{key: key, unit: plan.unit, url: plan.Health}
+		watch := &healthWatch{key: key, unit: plan.unit, url: plan.Health, login: plan.HealthLogin}
 
 		if err := e.waitHealthy(ctx, watch, plan.HealthTimeout); err != nil {
 			return err
@@ -967,6 +968,8 @@ type healthWatch struct {
 	key  state.Key
 	unit string
 	url  string
+	// login says the app answers a check, which gives no login, with 401.
+	login bool
 	// run is the run of the unit the last check found active.
 	run string
 	// last is the run the last check found, active or not, and starts
@@ -1019,7 +1022,7 @@ func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, str
 	before := watch.run
 	watch.run = unit.InvocationID
 
-	got := e.ask(ctx, watch.url)
+	got := e.ask(ctx, watch.url, watch.login)
 	if got.up {
 		switch {
 		// A systemd that named no runs would get the one check brrito made
@@ -1058,10 +1061,11 @@ type answer struct {
 
 // ask asks an app once at its health URL.
 //
-// An app with a port is asked over HTTP and is up when it answers 2xx. One
-// with a socket is up when it takes a connection there: the engine speaks
-// no protocol but HTTP, and a program that listens is all a socket tells.
-func (e *Engine) ask(ctx context.Context, url string) answer {
+// An app with a port is asked over HTTP and is up when it answers 2xx, or
+// 401 when login says it has every path behind a login of its own. One with
+// a socket is up when it takes a connection there: the engine speaks no
+// protocol but HTTP, and a program that listens is all a socket tells.
+func (e *Engine) ask(ctx context.Context, url string, login bool) answer {
 	if socket, ok := strings.CutPrefix(url, socketScheme); ok {
 		if err := e.host.DialSocket(ctx, socket); err != nil {
 			return answer{text: err.Error()}
@@ -1075,7 +1079,31 @@ func (e *Engine) ask(ctx context.Context, url string) answer {
 		return answer{text: err.Error()}
 	}
 
-	return answer{reached: true, up: status >= 200 && status < 300, text: "answered " + strconv.Itoa(status)}
+	return answer{reached: true, up: answered(status, login), text: healthAnswer(status, login)}
+}
+
+// answered reports whether a status is that of an app that is up: any 2xx,
+// or a 401 from an app that has every path behind a login of its own. Such
+// an app's route has no login but that one, so one that answers a check
+// with anything else, a 2xx too, is not up as brrito set it up.
+func answered(status int, login bool) bool {
+	if login {
+		return status == http.StatusUnauthorized
+	}
+
+	return status >= 200 && status < 300
+}
+
+// healthAnswer says what status an app answered a check with. An app that
+// has to ask for its login and answers without it gets that said: its login
+// is all that is in front of its route.
+func healthAnswer(status int, login bool) string {
+	answer := "answered " + strconv.Itoa(status)
+	if login && status >= 200 && status < 300 {
+		answer += " without the login it has to ask for"
+	}
+
+	return answer
 }
 
 // rollback puts back what a failed apply changed, and then the instance's

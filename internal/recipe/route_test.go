@@ -52,6 +52,13 @@ func TestParse_Route(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/api", "/feed/v3.1"}, got.Route.SkipAuth)
 
+	// An app with an HTTP login of its own has none of the proxy's, and a
+	// check of it counts the 401 it answers.
+	got, err = Parse(toFS(routed(t, "[route]\n", "[route]\nown_login = true\n", "[health]\n", "[health]\nlogin = true\n")))
+	require.NoError(t, err)
+	assert.True(t, got.Route.OwnLogin)
+	assert.True(t, got.Health.Login)
+
 	got, err = Parse(toFS(routed(t)))
 	require.NoError(t, err)
 
@@ -366,6 +373,12 @@ func TestParse_Route_SkipAuth_Errors(t *testing.T) {
 
 	_, err := Parse(toFS(routed(t, "[route]\n", "[route]\nskip_auth = [\"/api\", \"/feed\", \"/api\"]\n")))
 	require.ErrorContains(t, err, "route skip_auth lists '/api' twice")
+
+	_, err = Parse(toFS(routed(t, "[route]\n", "[route]\nown_login = true\nskip_auth = [\"/api\"]\n")))
+	require.ErrorContains(t, err, "route has own_login, and so no login of the proxy for skip_auth to leave out")
+
+	_, err = Parse(toFS(routed(t, "[route]\n", "[route]\nown_login = true\nrequire_auth = true\n")))
+	require.ErrorContains(t, err, "route has own_login and require_auth")
 }
 
 func TestParse_Proxy(t *testing.T) {

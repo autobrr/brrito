@@ -1,0 +1,157 @@
+schema      = 1
+name        = "transmission"
+description = "BitTorrent client with a web UI and an RPC"
+homepage    = "https://transmissionbt.com"
+
+[inputs.rpc_port]
+type        = "port"
+description = "Port the web UI and the RPC listen on, on 127.0.0.1"
+default     = 9091
+
+[inputs.peer_port]
+type        = "port"
+description = "Port Transmission takes incoming peer connections on, on every address"
+
+# The login of the web UI and the RPC, whose user is the owner. The config
+# gets the password itself, which Transmission swaps for a salted hash when
+# it first saves the file, and brrito secret prints it. A password changed
+# in the config is the app's, and brrito secret goes on printing the one
+# brrito made.
+#
+# Transmission reads a value that starts with { and is 41 characters or
+# longer as a hash it made, and no login then matches it. So a password
+# given to brrito must not be such a value. brrito generates 26 letters and
+# digits.
+[secrets.rpc_password]
+description = "Password of the web UI and the RPC. Not one that starts with { and is 41 characters or longer"
+
+# Transmission announces to trackers and fetches blocklists over TLS. The
+# static build comes with no CA certificates of its own, and the host
+# build's curl only recommends the package.
+[apt]
+packages = ["ca-certificates"]
+
+# No release of the builds repo has Transmission yet, so the build is the
+# one source that installs on every release: in a container where Podman is
+# installed, and on the host where it is not. The download of that same
+# container build comes with a lock that pins it, and becomes the default.
+[source]
+default = "build"
+
+# brrito's own build of Transmission's source release, which upstream
+# publishes no Linux program of. The script has the two ways it compiles.
+#
+# The container build's curl, OpenSSL and what curl links are Alpine's
+# packages, with the static library of each. python3 is for the list of
+# public suffixes that Transmission's own libpsl is built with.
+#
+# The host build takes curl and OpenSSL from the release. Their packages
+# changed names with the 64-bit time_t, so each release lists its own.
+[source.build]
+script   = "build/build.sh"
+bins     = ["bin/transmission-daemon", "bin/transmission-remote"]
+builders = ["container", "host"]
+
+[source.build.container]
+image    = "docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+packages = ["build-base", "cmake", "samurai", "pkgconf", "linux-headers", "python3", "curl-dev", "curl-static", "c-ares-dev", "nghttp2-dev", "nghttp2-static", "brotli-dev", "brotli-static", "zstd-dev", "zstd-static", "libidn2-dev", "libidn2-static", "libpsl-dev", "libpsl-static", "libunistring-dev", "libunistring-static", "openssl-dev", "openssl-libs-static", "zlib-dev", "zlib-static"]
+
+[source.build.host]
+packages = ["build-essential", "cmake", "ninja-build", "pkg-config", "python3", "libcurl4-openssl-dev", "libssl-dev"]
+
+[source.build.host.release.debian-12]
+runtime = ["libcurl4", "libssl3"]
+
+[source.build.host.release.debian-13]
+runtime = ["libcurl4t64", "libssl3t64"]
+
+[source.build.host.release."ubuntu-22.04"]
+runtime = ["libcurl4", "libssl3"]
+
+[source.build.host.release."ubuntu-24.04"]
+runtime = ["libcurl4t64", "libssl3t64"]
+
+[source.build.host.release."ubuntu-26.04"]
+runtime = ["libcurl4t64", "libssl3t64"]
+
+# The settings, the torrents, their resume data and the statistics live in
+# here, and the settings hold the login.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# Where a torrent's data goes unless it is told another place. It is inside
+# the config directory, as qBittorrent's is.
+[[dir]]
+path = "{{config_dir}}/downloads"
+
+# Transmission keeps every setting in this file and writes it back when it
+# exits, so brrito writes it once and leaves it to the app. Transmission
+# writes it back as 0644, with the hash of the password in it, and the
+# directory's 0700 is what keeps it private.
+#
+# The seed turns port forwarding off. A seedbox has an address of its own,
+# and with no gateway that speaks UPnP or NAT-PMP Transmission writes two
+# lines to the journal every eight seconds for as long as it runs.
+#
+# Stop the instance before a change by hand: a running Transmission writes
+# its own settings over the file when it stops.
+[[file]]
+path     = "{{config_dir}}/settings.json"
+template = "templates/settings.json"
+mode     = "seed"
+perm     = "0600"
+
+# A newer Transmission can write settings the one before does not read, as
+# 4.1 did with the names of its keys. brrito copies the file before it
+# changes the version and puts it back when the change fails.
+[data]
+files = ["{{config_dir}}/settings.json"]
+
+# What is on the command line wins over settings.json at every start, and
+# Transmission saves it there. So only what is brrito's to say is here, and
+# everything else is the file's.
+#
+# The RPC stays on 127.0.0.1, and reaches other machines through the proxy.
+# The two ports are inputs, so a change reaches an installed instance.
+#
+# --auth has the RPC ask for its login whatever the file says. The route
+# has no other login in front of it, and the RPC can run a script as the
+# owner, so the login is not the file's to turn off. The user and the
+# password stay the file's.
+[service]
+exec = "{{bin}}/transmission-daemon --foreground --config-dir {{config_dir}} --rpc-bind-address 127.0.0.1 --port {{inputs.rpc_port}} --peerport {{inputs.peer_port}} --auth"
+
+# The program is told where its web UI is, since it looks beside nothing
+# and the build's prefix is no place on the machine. The web UI is in the
+# store with the program.
+[service.env]
+TRANSMISSION_WEB_HOME = "{{files}}/share/transmission/public_html"
+
+# Transmission asks for its login on every path, the web UI's too, and a
+# check has none to give. It answers 401 once it is up, and a 2xx would be
+# a Transmission with its login off.
+#
+# It logs each check as a failed login. Its count of those does nothing
+# while anti-brute-force-enabled is off, as it is unless the user turns it
+# on.
+[health]
+http  = "/"
+port  = "{{inputs.rpc_port}}"
+login = true
+
+# Transmission answers under one path, its rpc_url, with the web UI at
+# web/ and the RPC at rpc below it. The seeded settings make that path the
+# instance's name, which is where a proxy serves it, so a proxy that comes
+# or goes changes nothing for the app, and a request goes on as it came.
+#
+# Its login is HTTP Basic, the same header the proxy's login is in, and a
+# browser sends one. So the proxy asks for none on this route and hands the
+# header on: Transmission's login is the one in front, with or without a
+# proxy, for other users of the machine too.
+#
+# With a login, Transmission answers to any Host a browser names, where
+# without one it refuses all but localhost and addresses.
+[route]
+port      = "{{inputs.rpc_port}}"
+own_login = true

@@ -20,15 +20,17 @@ Once a proxy is installed, every app with a route is served under `/<instance>/`
 - **qBittorrent**: new installs are configured for reverse proxying. An instance installed before routes were supported needs two changes in its web UI under **Options > Web UI**, otherwise it returns `401` to browsers reaching the proxy over a tunnel or non-80 port, and five failed logins through the route ban all clients for an hour:
   - Disable **Enable Host header validation**.
   - Enable **Enable reverse proxy support** and set `127.0.0.1` as the trusted proxy.
+- **Transmission**: answers under `/<instance>/` on its own port too, so a proxy changes nothing for it and does not restart it. Its route has no basic auth of the proxy's. See [Transmission](transmission.md#behind-nginx-or-caddy).
 
 ## HTTP basic auth
 
-A single HTTP basic auth login sits in front of every route:
+A single HTTP basic auth login sits in front of every route but Transmission's:
 
 - The username defaults to `brrito`; override it with `--set user=<name>`.
 - brrito generates the password at install time and stores it as a bcrypt hash. Print it with `sudo brrito secret nginx` or `sudo brrito secret caddy`.
 - Each app keeps its own login behind basic auth.
 - Pass `--set basic_auth=false` on an app install to disable basic auth on that app's route. [ruTorrent](rutorrent.md) has no login of its own and refuses this.
+- Transmission's own login is HTTP basic auth, and a request carries one such login. Its route passes Transmission's login through and has none of the proxy's, and Transmission asks for its login on every path.
 
 ### API and feed exemptions
 

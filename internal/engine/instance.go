@@ -160,7 +160,8 @@ type instance struct {
 	// when the recipe has no route or the machine no proxy.
 	proxy *recipe.Recipe
 	// basicAuth says whether the proxy's login is in front of the route, as
-	// "true" or "false". It is empty for a recipe with no route.
+	// "true" or "false". It is empty for a recipe with no route, and for
+	// one whose app asks for a login of its own.
 	basicAuth string
 }
 

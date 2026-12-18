@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"encoding/json/v2"
 	"encoding/xml"
 	"testing"
 
@@ -43,6 +44,7 @@ func TestCheckValue(t *testing.T) {
 func TestFormatOf(t *testing.T) {
 	assert.Equal(t, FileFormatTOML, formatOf("{{config_dir}}/config.toml"))
 	assert.Equal(t, FileFormatXML, formatOf("{{config_dir}}/config.xml"))
+	assert.Equal(t, FileFormatJSON, formatOf("{{config_dir}}/settings.json"))
 	assert.Equal(t, FileFormat(""), formatOf("{{config_dir}}/qBittorrent.conf"))
 	assert.Equal(t, FileFormat(""), formatOf("{{config_dir}}/settings"))
 }
@@ -70,6 +72,40 @@ func TestRenderFile_TOML(t *testing.T) {
 	assert.Equal(t, tricky, got.Free)
 	assert.Equal(t, 7474, got.Port)
 	assert.Equal(t, "x"+tricky+"y", got.Table["key"])
+}
+
+// A value read back by a JSON parser is the value that went in, whatever
+// stands before it: an escaped quote or backslash in a string ends nothing.
+func TestRenderFile_JSON(t *testing.T) {
+	text := `{
+    "before": "a \" b \\",
+    "free": "{{inputs.free}}",
+    "port": {{inputs.port}},
+    "nested": {"key": ["x{{inputs.free}}y", "\u00e9{{inputs.free}}"]},
+    "{{inputs.name}}": true
+}
+`
+
+	out, err := RenderFile(text, FileFormatJSON, map[string]string{
+		"inputs.free": tricky,
+		"inputs.port": "9091",
+		"inputs.name": "rpc-url",
+	})
+	require.NoError(t, err)
+
+	var got struct {
+		Free   string `json:"free"`
+		Port   int    `json:"port"`
+		Nested struct {
+			Key []string `json:"key"`
+		} `json:"nested"`
+		Named bool `json:"rpc-url"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, tricky, got.Free)
+	assert.Equal(t, 9091, got.Port)
+	assert.Equal(t, []string{"x" + tricky + "y", "\u00e9" + tricky}, got.Nested.Key)
+	assert.True(t, got.Named)
 }
 
 // A value in a basic string that spans lines reads back the same, with what
@@ -262,6 +298,8 @@ func TestRenderFile_AfterABackslash(t *testing.T) {
 		{name: "toml", format: FileFormatTOML, text: `key = "C:\{{inputs.free}}"`},
 		{name: "toml_unicode", format: FileFormatTOML, text: `key = "\u00{{inputs.free}}"`},
 		{name: "toml_line_end", format: FileFormatTOML, text: "key = \"\"\"a\\\n  {{inputs.free}}\"\"\""},
+		{name: "json", format: FileFormatJSON, text: `{"key": "C:\{{inputs.free}}"}`},
+		{name: "json_unicode", format: FileFormatJSON, text: `{"key": "\u00{{inputs.free}}"}`},
 		{name: "qt_ini", format: FileFormatQtINI, text: `Key="C:\{{inputs.free}}"`},
 		{name: "qt_ini_outside_quotes", format: FileFormatQtINI, text: `Key=C:\{{inputs.free}}`},
 		{name: "qt_ini_hex", format: FileFormatQtINI, text: `Key="\x4{{inputs.free}}"`},
@@ -287,6 +325,9 @@ func TestRenderFile_OutsideQuotes(t *testing.T) {
 		{name: "toml_bare", format: FileFormatTOML, text: "key = {{inputs.free}}\n"},
 		{name: "toml_literal_string", format: FileFormatTOML, text: "key = '{{inputs.free}}'\n"},
 		{name: "toml_after_a_closed_string", format: FileFormatTOML, text: "key = \"a\\\"\" {{inputs.free}}\n"},
+		{name: "json_bare", format: FileFormatJSON, text: "{\"key\": {{inputs.free}}}\n"},
+		{name: "json_after_a_closed_string", format: FileFormatJSON, text: "{\"a\\\"\": {{inputs.free}}}\n"},
+		{name: "json_after_an_escaped_backslash", format: FileFormatJSON, text: "{\"a\\\\\": {{inputs.free}}}\n"},
 		{name: "qt_ini_bare", format: FileFormatQtINI, text: "Key={{inputs.free}}\n"},
 		{name: "qt_ini_key", format: FileFormatQtINI, text: "{{inputs.free}}=1\n"},
 		{name: "qt_ini_section", format: FileFormatQtINI, text: "[{{inputs.free}}]\n"},
@@ -392,6 +433,16 @@ func TestCheckPlacements(t *testing.T) {
 		{name: "qt_ini_after_a_hex_escape_and_text", format: FileFormatQtINI, text: "Key=\"\\x41 {{inputs.free}}\"\n"},
 		{name: "qt_ini_after_an_escaped_backslash", format: FileFormatQtINI, text: "Key=\"C:\\\\{{inputs.free}}\"\n"},
 		{name: "qt_ini_backslash_in_a_comment", format: FileFormatQtINI, text: "; C:\\{{inputs.free}}\n"},
+		{name: "json_quoted", format: FileFormatJSON, text: "{\n  \"key\": \"{{inputs.free}}\"\n}\n"},
+		{name: "json_plain_bare", format: FileFormatJSON, text: "{\"port\": {{inputs.port}}}\n"},
+		{name: "json_bare", format: FileFormatJSON, text: "{\n  \"key\": {{inputs.free}}\n}\n", wantErr: "line 2: {{inputs.free}} can hold any text, so it has to stand between double quotes"},
+		// JSON has no comment and no second kind of quote.
+		{name: "json_single_quotes", format: FileFormatJSON, text: "{\"key\": '{{inputs.free}}'}\n", wantErr: "line 1: {{inputs.free}}"},
+		{name: "json_hash", format: FileFormatJSON, text: "# {{inputs.free}}\n", wantErr: "line 1: {{inputs.free}}"},
+		{name: "json_after_an_escaped_quote", format: FileFormatJSON, text: "{\"key\": \"a\\\" {{inputs.free}}\"}\n"},
+		{name: "json_after_a_backslash", format: FileFormatJSON, text: "{\"key\": \"a\\{{inputs.port}}\"}\n", wantErr: "line 1: {{inputs.port}} stands right after a backslash"},
+		{name: "json_in_a_unicode_escape", format: FileFormatJSON, text: "{\"key\": \"\\u00{{inputs.port}}\"}\n", wantErr: "line 1: {{inputs.port}} stands right after a backslash"},
+		{name: "json_after_a_unicode_escape", format: FileFormatJSON, text: "{\"key\": \"\\u00e9{{inputs.free}}\"}\n"},
 		{name: "xml_anywhere", format: FileFormatXML, text: "<a b=\"{{inputs.free}}\">{{inputs.free}}</a>\n<!-- c -->{{inputs.free}}\n"},
 		{name: "xml_comment", format: FileFormatXML, text: "<a>\n<!-- {{inputs.port}} -->\n</a>\n", wantErr: "line 2: {{inputs.port}} stands in a comment, a CDATA section or a processing instruction, where it can't be escaped"},
 		{name: "xml_cdata", format: FileFormatXML, text: "<a><![CDATA[{{inputs.free}}]]></a>\n", wantErr: "line 1: {{inputs.free}} stands in a comment"},
