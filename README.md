@@ -78,6 +78,7 @@ Full documentation lives in [docs/](docs/README.md):
 - [Building from source](docs/builds.md): `--source build`, builders, your own patches
 - [Configuration (`brrito.toml`)](docs/config.md): declarative config file, `brrito apply`, permissions
 - [Exit status](docs/exit-status.md): exit codes for scripts
+- [Building an artifact (`brrito build`)](docs/build-command.md): compile a recipe's build with no instance, for testing a build or publishing it
 
 ## Building
 

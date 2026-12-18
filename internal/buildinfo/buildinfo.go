@@ -3,6 +3,7 @@ package buildinfo
 import (
 	"encoding/json/v2"
 	"fmt"
+	"runtime/debug"
 
 	"github.com/autobrr/brrito/pkg/errors"
 )
@@ -37,4 +38,28 @@ func JSON() ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// Revision returns the commit brrito was compiled from, and whether that
+// checkout had changes the commit does not hold. It is what the Go toolchain
+// stamped into the program, the whole hash, and Commit when it stamped
+// none, as with -buildvcs=false or outside a checkout.
+func Revision() (commit string, modified bool) {
+	info, ok := debug.ReadBuildInfo()
+	if ok {
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				commit = setting.Value
+			case "vcs.modified":
+				modified = setting.Value == "true"
+			}
+		}
+	}
+
+	if commit == "" {
+		return Commit, false
+	}
+
+	return commit, modified
 }

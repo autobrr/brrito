@@ -14,3 +14,4 @@ Interim documentation for brrito until a dedicated documentation site exists.
 - [Freeing disk space (`brrito gc`)](gc.md): what gc removes, keeps and leaves alone, and images pulled before gc existed.
 - [Configuration (`brrito.toml`)](config.md): `/etc/brrito/brrito.toml`, `brrito apply`, unattended setup and file security checks.
 - [Exit status](exit-status.md): exit codes `0`, `1` and `2` for scripting.
+- [Building an artifact (`brrito build`)](build-command.md): compiling a recipe's build with no instance, the archive, checksum and manifest it writes, and `--arch`.

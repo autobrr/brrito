@@ -569,7 +569,7 @@ func (e *Engine) compile(i *instance) func(ctx context.Context) (map[string]stri
 
 		res, err := e.builder.Build(ctx, spec)
 		if err != nil {
-			return nil, e.buildError(i, err)
+			return nil, e.buildError(i.recipe, err)
 		}
 
 		if compiles {
@@ -651,13 +651,13 @@ func (e *Engine) follow(instance *state.Instance, dir string, outputs map[string
 // buildError adds the way out to a build the machine refused to isolate.
 // Every other failure says what it is: a patch that does not apply names
 // itself and its hunks, and a script that failed names its log.
-func (e *Engine) buildError(i *instance, err error) error {
+func (e *Engine) buildError(r *recipe.Recipe, err error) error {
 	if !errors.Is(err, host.ErrNotIsolated) {
 		return err
 	}
 
 	advice := "turn on nesting for the container this machine is, where its systemd then isolates a unit"
-	if slices.Contains(i.recipe.Source.Build.Builders, recipe.BuilderContainer) {
+	if slices.Contains(r.Source.Build.Builders, recipe.BuilderContainer) {
 		advice = "build in a container with --set " + recipe.SetBuilder + "=" + recipe.BuilderContainer + ", or " + advice
 	}
 
