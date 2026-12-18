@@ -154,18 +154,19 @@ func unitOf(instance *state.Instance) (string, bool) {
 func (e *Engine) health(ctx context.Context, status *Status) (*Health, error) {
 	instance := &status.Instance
 
-	url, _, err := e.answers(ctx, instance)
+	check, err := e.answers(ctx, instance)
 	if err != nil {
 		return nil, err
 	}
 
+	url := check.url
 	if url == "" {
 		return nil, nil //nolint:nilnil // Nothing says where the app answers.
 	}
 
 	health := &Health{URL: url}
 
-	got := e.ask(ctx, url)
+	got := e.ask(ctx, url, check.login)
 
 	switch {
 	case !got.up:

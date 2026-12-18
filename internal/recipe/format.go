@@ -28,6 +28,8 @@ const (
 	// how one is escaped there, and the file is written as the template
 	// has it.
 	FileFormatText FileFormat = "text"
+	// FileFormatJSON is JSON, which Transmission keeps its settings in.
+	FileFormatJSON FileFormat = "json"
 )
 
 func (f FileFormat) String() string {
@@ -40,6 +42,7 @@ func (f FileFormat) String() string {
 var formatByExtension = map[string]FileFormat{
 	".toml": FileFormatTOML,
 	".xml":  FileFormatXML,
+	".json": FileFormatJSON,
 }
 
 // formatOf returns the format brrito takes from the extension of a file's
@@ -115,6 +118,13 @@ func (f FileFormat) position(before string) (position, bool) {
 		at := s.position()
 
 		return at, at == positionQuoted && s.empty
+	case FileFormatJSON:
+		var s jsonScan
+		for i := 0; i < len(before); i++ {
+			i += s.step(before[i:])
+		}
+
+		return s.position(), false
 	case FileFormatXML, FileFormatText:
 	}
 
@@ -235,6 +245,70 @@ func tomlCloseLen(rest, quote string) int {
 	}
 
 	return len(rest) - len(strings.TrimLeft(rest, quote[:1]))
+}
+
+// jsonScan follows a JSON parser through a file. JSON has one kind of
+// string and no comment, so a value is inside a string, where it is escaped,
+// or outside one, where only a plain value such as a number can go.
+type jsonScan struct {
+	quoted bool
+	escape bool
+}
+
+// step reads the byte at the start of rest, and returns how many bytes after
+// it it read too.
+func (s *jsonScan) step(rest string) int {
+	c := rest[0]
+
+	switch {
+	case !s.quoted:
+		s.quoted = c == '"'
+	case c == '\\':
+		n := jsonEscapeLen(rest[1:])
+		if n < 0 {
+			s.escape = true
+
+			return len(rest) - 1
+		}
+
+		return n
+	case c == '"':
+		s.quoted = false
+	}
+
+	return 0
+}
+
+func (s *jsonScan) position() position {
+	switch {
+	case s.escape:
+		return positionEscape
+	case s.quoted:
+		return positionQuoted
+	}
+
+	return positionBare
+}
+
+// jsonEscapeLen returns how many bytes an escape in a JSON string takes
+// after its backslash, and -1 when it runs to the end of rest unfinished: a
+// \u takes four hex digits, and every other escape one character.
+func jsonEscapeLen(rest string) int {
+	const size = 4
+
+	switch {
+	case rest == "":
+		return -1
+	case rest[0] != 'u':
+		return 1
+	}
+
+	n := 1 + min(size, len(rest)-1-len(strings.TrimLeft(rest[1:], hexDigits)))
+	if n < 1+size && n == len(rest) {
+		return -1
+	}
+
+	return n
 }
 
 // qtINIScan follows QSettings through a file, the way readIniLine splits it
@@ -378,6 +452,9 @@ var (
 	// qtINIEscaper escapes for a quoted QSettings value, the way QSettings
 	// writes one.
 	qtINIEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	// jsonEscaper escapes for a JSON string, which CheckValue leaves the
+	// same two characters to escape in.
+	jsonEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 )
 
 // escape returns value as text that reads back as value where it stands in
@@ -414,8 +491,12 @@ func (f FileFormat) escape(value, before string) (string, error) {
 	case positionQuoted:
 	}
 
-	if f == FileFormatTOML {
+	switch f {
+	case FileFormatTOML:
 		return tomlEscaper.Replace(value), nil
+	case FileFormatJSON:
+		return jsonEscaper.Replace(value), nil
+	case FileFormatXML, FileFormatQtINI, FileFormatText:
 	}
 
 	escaped := qtINIEscaper.Replace(value)
@@ -467,7 +548,7 @@ func RenderFile(text string, format FileFormat, values map[string]string) (strin
 }
 
 // checkPlacements holds a template to where its values can be escaped. In
-// TOML and QSettings a value that can hold any text has to stand inside
+// TOML, JSON and QSettings a value that can hold any text has to stand inside
 // double quotes, or in a comment, since outside them no escape exists, and
 // no value can follow a backslash whose escape is not over. In XML a value
 // can't stand in a comment, a CDATA section or a processing instruction,

@@ -51,7 +51,7 @@ func (e *Engine) Restart(ctx context.Context, key state.Key) error {
 	// Where the app answers is worked out first. An instance that no longer
 	// resolves, such as one whose owner is gone, is then refused before its
 	// app is stopped.
-	url, timeout, err := e.answers(ctx, instance)
+	check, err := e.answers(ctx, instance)
 	if err != nil {
 		return err
 	}
@@ -68,11 +68,11 @@ func (e *Engine) Restart(ctx context.Context, key state.Key) error {
 		return err
 	}
 
-	if url == "" {
+	if check.url == "" {
 		return nil
 	}
 
-	return e.waitHealthy(ctx, &healthWatch{key: key, unit: unit, url: url}, timeout)
+	return e.waitHealthy(ctx, &healthWatch{key: key, unit: unit, url: check.url, login: check.login}, check.timeout)
 }
 
 // restartUnit restarts a unit however often it was started before.
@@ -98,12 +98,19 @@ func (e *Engine) restartUnit(ctx context.Context, key state.Key, unit string) er
 	return nil
 }
 
-// answers returns the health URL of an instance and how long its recipe
-// gives the app to answer there. An instance whose recipe is gone or names
-// no health check has no URL, which is not an error.
-func (e *Engine) answers(ctx context.Context, instance *state.Instance) (string, time.Duration, error) {
+// healthCheck is where an instance answers once it is up, how long its
+// recipe gives it to, and whether a 401 there counts as an answer.
+type healthCheck struct {
+	url     string
+	timeout time.Duration
+	login   bool
+}
+
+// answers returns the health check of an instance. An instance whose recipe
+// is gone or names no health check has no URL, which is not an error.
+func (e *Engine) answers(ctx context.Context, instance *state.Instance) (healthCheck, error) {
 	if _, err := e.recipes.FindByName(instance.Recipe); err != nil {
-		return "", 0, nil //nolint:nilerr // Without the recipe nothing says where the app answers.
+		return healthCheck{}, nil //nolint:nilerr // Without the recipe nothing says where the app answers.
 	}
 
 	// The request is state's, as Repair's is. Where an app answers does not
@@ -111,13 +118,13 @@ func (e *Engine) answers(ctx context.Context, instance *state.Instance) (string,
 	// among its patches does not keep it from a restart.
 	i, err := e.resolve(ctx, Request{Recipe: instance.Recipe, Owner: instance.Owner, Name: instance.Name, asRuns: true})
 	if err != nil {
-		return "", 0, errors.MarkFailed(err)
+		return healthCheck{}, errors.MarkFailed(err)
 	}
 
 	url, err := i.health()
 	if err != nil || url == "" {
-		return "", 0, err
+		return healthCheck{}, err
 	}
 
-	return url, i.recipe.Health.Timeout.Or(0), nil
+	return healthCheck{url: url, timeout: i.recipe.Health.Timeout.Or(0), login: i.recipe.Health.Login}, nil
 }

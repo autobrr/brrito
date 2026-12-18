@@ -792,6 +792,51 @@ func TestInstall_Routed_SkipAuth(t *testing.T) {
 	assert.NotContains(t, route, "location /app/api/")
 }
 
+// An app with an HTTP login of its own gets no login of the proxy, whatever
+// basic_auth says, and the login a browser sends reaches the app.
+func TestInstall_Routed_OwnLogin(t *testing.T) {
+	e, f, repo := newGateEngine(t, true)
+
+	text := strings.Replace(appRecipe(t), "[route]\n", "[route]\nown_login = true\n", 1)
+	require.Contains(t, text, "own_login")
+
+	c, err := catalog.NewCatalog(fstest.MapFS{
+		"gate/recipe.toml":           {Data: []byte(gateRecipe)},
+		"app/recipe.toml":            {Data: []byte(text)},
+		"app/versions.lock":          {Data: []byte(demoLock)},
+		"app/templates/config.toml":  {Data: []byte("port = {{inputs.port}}\n")},
+		"app/templates/managed.conf": {Data: []byte("peer_port={{inputs.port}}\n")},
+	})
+	require.NoError(t, err)
+
+	e.recipes = c
+
+	mustInstall(t, e, gateRequest)
+	mustInstall(t, e, appRequest)
+
+	route := read(t, f, appRoute)
+	assert.Contains(t, route, "location /app/ {\n    proxy_pass ")
+	assert.NotContains(t, route, "auth_basic")
+	assert.NotContains(t, route, "Authorization")
+
+	instance, err := repo.FindByKey(appKey)
+	require.NoError(t, err)
+	assert.NotContains(t, instance.Inputs, "basic_auth")
+
+	// The route has no login of the proxy to turn on or off.
+	for _, value := range []string{"true", "false"} {
+		req := appRequest
+		req.Set = map[string]string{"basic_auth": value}
+
+		_, err = e.Plan(t.Context(), req)
+		require.EqualError(t, err, "app asks for a login of its own, so its route has none of the proxy's, and basic_auth is no setting of it")
+	}
+
+	plan, err := e.Install(t.Context(), appRequest)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes(), summary(plan))
+}
+
 // A dry run of a file that lists the proxy ahead of an app shows the app
 // with its route, though the proxy is not on the machine yet.
 func TestPlan_Routed_Provided(t *testing.T) {

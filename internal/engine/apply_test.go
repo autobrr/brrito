@@ -505,6 +505,52 @@ func TestInstall_HealthWait(t *testing.T) {
 		})
 	})
 
+	// An app with every path behind a login of its own answers a check,
+	// which has none to give, with 401. Any other app that does is not up.
+	t.Run("asks_for_a_login", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e, f, repo := newEngine(t)
+			e.healthInterval = defaultHealthInterval
+			f.OnHTTP(func(string) (int, error) { return 401, nil })
+
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: http://127.0.0.1:7474/healthz answered 401")
+			assertNotInstalled(t, f, repo)
+
+			recipeTOML := strings.Replace(demoRecipe, `http = "/healthz"`, "http = \"/healthz\"\nlogin = true", 1)
+			require.NotEqual(t, demoRecipe, recipeTOML)
+
+			e.recipes = demoCatalog(t, recipeTOML)
+
+			plan, err := e.Install(t.Context(), demoRequest)
+			require.NoError(t, err)
+			assert.True(t, plan.HealthLogin)
+
+			status, err := e.Status(t.Context(), demoKey)
+			require.NoError(t, err)
+			assert.Equal(t, &Health{URL: "http://127.0.0.1:7474/healthz", OK: true}, status.Health)
+
+			require.NoError(t, e.Restart(t.Context(), demoKey))
+
+			// No other status counts for it.
+			f.OnHTTP(func(string) (int, error) { return 403, nil })
+
+			err = e.Restart(t.Context(), demoKey)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: http://127.0.0.1:7474/healthz answered 403")
+
+			// With the login turned off in the app nothing is in front of
+			// its route, and it is not up as brrito set it up.
+			f.OnHTTP(func(string) (int, error) { return 200, nil })
+
+			err = e.Restart(t.Context(), demoKey)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1m0s: http://127.0.0.1:7474/healthz answered 200 without the login it has to ask for")
+
+			status, err = e.Status(t.Context(), demoKey)
+			require.NoError(t, err)
+			assert.Equal(t, &Health{URL: "http://127.0.0.1:7474/healthz", Detail: "answered 200 without the login it has to ask for"}, status.Health)
+		})
+	})
+
 	t.Run("recipe_sets_the_wait", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e, f, repo := newEngine(t)

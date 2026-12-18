@@ -362,8 +362,24 @@ func (i *instance) server() (string, error) {
 // The login is on unless the instance turns it off with basic_auth=false,
 // which state keeps with its inputs. A recipe with a route has no input of
 // that name.
+//
+// An app that asks for an HTTP login of its own has none of the proxy's in
+// front of it, and so no such setting: a browser sends one login to a site.
 func (e *Engine) resolveRoute(i *instance, req Request) (map[string]string, error) {
 	if i.recipe.Route == nil {
+		return req.Set, nil
+	}
+
+	if i.recipe.Route.OwnLogin {
+		if _, ok := req.Set[recipe.SetBasicAuth]; ok {
+			return nil, errors.Invalid("%s asks for a login of its own, so its route has none of the proxy's, and %s is no setting of it", i.recipe.Name, recipe.SetBasicAuth)
+		}
+
+		var err error
+		if i.proxy, err = e.proxyFor(i.key, req); err != nil {
+			return nil, err
+		}
+
 		return req.Set, nil
 	}
 
@@ -414,7 +430,10 @@ func (i *instance) setRoute() {
 
 	i.values[recipe.VarBaseURL] = i.baseURL()
 	i.values[recipe.VarRoutePath] = i.routePath()
-	i.inputs[recipe.SetBasicAuth] = i.basicAuth
+
+	if !i.recipe.Route.OwnLogin {
+		i.inputs[recipe.SetBasicAuth] = i.basicAuth
+	}
 
 	if i.recipe.Route.PHP == nil {
 		return

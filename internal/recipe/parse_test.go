@@ -535,12 +535,12 @@ func TestParse_Errors(t *testing.T) {
 				t.Helper()
 				replace("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path = "{{config_dir}}/app.conf"`)(t, files)
 			},
-			wantErr: "file '{{config_dir}}/app.conf' needs a format, since brrito takes one only from .toml and .xml: toml, xml, qt-ini or text",
+			wantErr: "file '{{config_dir}}/app.conf' needs a format, since brrito takes one only from .toml, .xml and .json: toml, xml, qt-ini, json or text",
 		},
 		{
 			name:    "file_with_an_unknown_format",
 			edit:    replace("recipe.toml", `mode     = "seed"`, "format = \"yaml\"\nmode = \"seed\""),
-			wantErr: "file '{{config_dir}}/config.toml' has format 'yaml': must be toml, xml, qt-ini or text",
+			wantErr: "file '{{config_dir}}/config.toml' has format 'yaml': must be toml, xml, qt-ini, json or text",
 		},
 		{
 			// brrito has no escape for a syntax it does not know.
@@ -668,6 +668,11 @@ func TestParse_Errors(t *testing.T) {
 			name:    "health_socket_beside_http",
 			edit:    replace("recipe.toml", `http = "/api/healthz/liveness"`, `socket = "{{config_dir}}/rpc.socket"`),
 			wantErr: "health has a socket, and so no http and no port",
+		},
+		{
+			name:    "health_socket_beside_login",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/rpc.socket\"\nlogin = true\n"),
+			wantErr: "health has a socket, and so no login: a 401 is an answer over http",
 		},
 		{
 			name:    "health_socket_outside_the_config_directory",
