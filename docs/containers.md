@@ -61,7 +61,9 @@ The data root is mounted at the same path inside the container as on the host in
 
 ### Pruning images
 
-brrito pulls images and never deletes them. Run `podman image prune -a` to delete images not used by any container. This also deletes images of stopped apps; Podman pulls them again when those apps next start.
+`sudo brrito gc` removes the images brrito pulled that no instance uses. It leaves your own images, and images an older brrito pulled before it kept a list. See [Freeing disk space](gc.md#images-pulled-before-this-command-existed).
+
+`podman image prune -a` deletes every image not used by any container. This also deletes images of stopped apps; Podman pulls them again when those apps next start.
 
 ### Switching between native and container
 

@@ -508,6 +508,40 @@ func TestRepo_List(t *testing.T) {
 // List takes no lock. What a remove takes away while it reads is skipped, and
 // what cannot be read is an error: an instance that is left out reads as one
 // that is not there.
+// Dirs lists every directory an instance can have, with or without state:
+// an apply writes its journal there before it stores the instance.
+func TestRepo_Dirs(t *testing.T) {
+	f := host.NewFake()
+	r := NewRepo(f, testDir)
+
+	keys, err := r.Dirs()
+	require.NoError(t, err)
+	assert.Empty(t, keys)
+
+	require.NoError(t, r.Store(&Instance{Owner: "ze0s", Name: "autobrr", Recipe: "autobrr"}))
+	require.NoError(t, r.Store(&Instance{Name: "nginx", Recipe: "nginx"}))
+
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/half-installed", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/half-installed/journal.json", nil, 0o600))
+
+	// A file is no directory of an instance, and a name no key has is none.
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/README", nil, 0o600))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/notes", nil, 0o600))
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/autobrr.bak", 0o755))
+
+	keys, err = r.Dirs()
+	require.NoError(t, err)
+	assert.Equal(t, []Key{
+		{Name: "nginx"},
+		{Owner: "ze0s", Name: "autobrr"},
+		{Owner: "ze0s", Name: "half-installed"},
+	}, keys)
+
+	listed, err := r.List()
+	require.NoError(t, err)
+	assert.Equal(t, []Key{{Name: "nginx"}, {Owner: "ze0s", Name: "autobrr"}}, listed)
+}
+
 func TestRepo_List_Faults(t *testing.T) {
 	const (
 		instances = "/var/lib/brrito/instances"

@@ -20,6 +20,7 @@ sudo brrito upgrade                        # move every app to the newest versio
 sudo brrito apply                          # make the machine match brrito.toml
 sudo brrito renew                          # renew the certificates that are due
 sudo brrito secret qbittorrent             # print generated secrets for an app
+sudo brrito gc                             # remove what no installed app uses
 ```
 
 ## Interactive setup (`brrito init`)

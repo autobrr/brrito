@@ -67,6 +67,8 @@ type machine interface {
 
 	ImageExists(ctx context.Context, reference string) (bool, error)
 	PullImage(ctx context.Context, reference string) error
+	ImageSize(ctx context.Context, reference string) (int64, error)
+	RemoveImage(ctx context.Context, reference string) (bool, error)
 	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
 	QuadletErrors(ctx context.Context) ([]string, error)
 	Packages(ctx context.Context, names []string) ([]host.Package, error)
@@ -85,6 +87,7 @@ type stateRepo interface {
 	SecretsPath(key state.Key) string
 	FindByKey(key state.Key) (*state.Instance, error)
 	List() ([]state.Key, error)
+	Dirs() ([]state.Key, error)
 
 	Lock() (func() error, error)
 	Store(instance *state.Instance) error
@@ -94,6 +97,7 @@ type stateRepo interface {
 type artifactStore interface {
 	Dir(a store.Artifact) string
 	Add(ctx context.Context, a store.Artifact) (string, error)
+	Sweep(ctx context.Context, keep func(dir string) bool, dryRun bool) (store.Sweep, error)
 }
 
 // managed is what the engine asks of a resource, whatever its kind.
@@ -132,6 +136,10 @@ type Engine struct {
 	// directory of the user's patches per instance.
 	builder    compiler
 	patchesDir string
+	// pulls fetches an instance's image, and ledger is the record of what
+	// brrito pulled, for an engine that keeps one.
+	pulls  pulls
+	ledger imageLedger
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {
@@ -140,6 +148,7 @@ func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifa
 		recipes: catalog,
 		state:   repo,
 		store:   artifacts,
+		pulls:   h,
 		arch:    runtime.GOARCH,
 
 		patchesDir:     DefaultPatchesDir,

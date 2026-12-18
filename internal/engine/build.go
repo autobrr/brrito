@@ -27,6 +27,7 @@ type compiler interface {
 	Dir(spec *build.Spec) string
 	LogPath(spec *build.Spec) string
 	Build(ctx context.Context, spec *build.Spec) (build.Result, error)
+	Sweep(ctx context.Context, kept func(app, id string) bool, dryRun bool) (store.Sweep, error)
 }
 
 // SetBuilder gives the engine what compiles an app from source, and the

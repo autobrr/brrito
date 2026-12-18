@@ -27,13 +27,12 @@ func (e *Engine) Remove(ctx context.Context, key state.Key, purge bool) (err err
 		}
 	}()
 
-	unlock, err := e.state.Lock()
+	unlock, err := e.lock("could not start remove")
 	if err != nil {
-		return errors.Wrap(err, "could not start remove")
+		return err
 	}
 
-	// The kernel drops the lock with the process, so a failed unlock costs nothing.
-	defer func() { _ = unlock() }()
+	defer unlock()
 
 	instance, others, err := e.removal(key)
 	if err != nil {

@@ -224,6 +224,86 @@ func (r *Repo) Delete(key Key) error {
 // directory with a name no key has. One of those would otherwise stop every
 // command that starts from the list.
 func (r *Repo) List() ([]Key, error) {
+	dirs, err := r.Dirs()
+	if err != nil {
+		return nil, err
+	}
+
+	var keys []Key
+
+	for _, key := range dirs {
+		ok, err := r.isInstance(key)
+		if err != nil {
+			return nil, err
+		}
+
+		if ok {
+			keys = append(keys, key)
+		}
+	}
+
+	return keys, nil
+}
+
+// dirsOf returns the keys of the instance directories of one owner's
+// directory.
+func (r *Repo) dirsOf(root, dir string) ([]Key, error) {
+	names, err := r.files.ReadDir(filepath.Join(root, dir))
+	if err != nil {
+		if notThere(err) {
+			return nil, nil
+		}
+
+		return nil, errors.Wrap(err, "could not list instances of owner: %s", dir)
+	}
+
+	owner := dir
+	if dir == machineDir {
+		owner = ""
+	}
+
+	var keys []Key
+
+	for _, name := range names {
+		key := Key{Owner: owner, Name: name}
+		if key.Validate() != nil {
+			continue
+		}
+
+		ok, err := r.isDir(filepath.Join(root, dir, name))
+		if err != nil {
+			return nil, errors.Wrap(err, "could not list instance: %s", key)
+		}
+
+		if ok {
+			keys = append(keys, key)
+		}
+	}
+
+	return keys, nil
+}
+
+// isDir reports whether a directory is at a path. A file where an
+// instance's directory would be holds nothing of an instance.
+func (r *Repo) isDir(path string) (bool, error) {
+	info, err := r.files.Stat(path)
+	if err != nil {
+		if notThere(err) {
+			return false, nil
+		}
+
+		return false, err //nolint:wrapcheck // The caller names the instance.
+	}
+
+	return info.IsDir(), nil
+}
+
+// Dirs returns the key of every instance directory, sorted as List sorts,
+// whether it holds a state file or not. A directory with a name no key has
+// is none. An apply writes its journal into the directory before it records
+// the instance, so one that was killed there left a directory List passes
+// over.
+func (r *Repo) Dirs() ([]Key, error) {
 	root := filepath.Join(r.dir, instancesDir)
 
 	owners, err := r.files.ReadDir(root)
@@ -238,32 +318,12 @@ func (r *Repo) List() ([]Key, error) {
 	var keys []Key
 
 	for _, dir := range owners {
-		names, err := r.files.ReadDir(filepath.Join(root, dir))
+		found, err := r.dirsOf(root, dir)
 		if err != nil {
-			if notThere(err) {
-				continue
-			}
-
-			return nil, errors.Wrap(err, "could not list instances of owner: %s", dir)
+			return nil, err
 		}
 
-		owner := dir
-		if dir == machineDir {
-			owner = ""
-		}
-
-		for _, name := range names {
-			key := Key{Owner: owner, Name: name}
-
-			ok, err := r.isInstance(key)
-			if err != nil {
-				return nil, err
-			}
-
-			if ok {
-				keys = append(keys, key)
-			}
-		}
+		keys = append(keys, found...)
 	}
 
 	// The directories come in the order of their names, where the one of
@@ -278,10 +338,6 @@ func (r *Repo) List() ([]Key, error) {
 // isInstance reports whether a directory below instances is one of an
 // instance: its names make a key and it holds a state file.
 func (r *Repo) isInstance(key Key) (bool, error) {
-	if key.Validate() != nil {
-		return false, nil
-	}
-
 	// A directory without a state file is an instance that was never
 	// stored, or one whose removal did not finish.
 	if _, err := r.files.Stat(filepath.Join(r.InstanceDir(key), stateFile)); err != nil {

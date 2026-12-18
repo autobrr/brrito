@@ -71,6 +71,7 @@ type files interface {
 	MkdirAll(name string, perm fs.FileMode) error
 	Symlink(target, name string) error
 	Rename(oldname, newname string) error
+	Remove(name string) error
 	RemoveAll(name string) error
 	Sync(name string) error
 }
@@ -390,7 +391,7 @@ func (s *Store) save(r io.Reader, name, verb, source string) error {
 		return errors.Wrap(err, "could not %s: %s", verb, source)
 	}
 
-	partial := name + ".partial"
+	partial := name + partialSuffix
 
 	if err := s.files.RemoveAll(partial); err != nil {
 		return errors.Wrap(err, "could not %s: %s", verb, source)

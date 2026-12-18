@@ -65,7 +65,13 @@ type files interface {
 	Open(name string) (io.ReadCloser, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	MkdirAll(name string, perm fs.FileMode) error
+	Remove(name string) error
 	RemoveAll(name string) error
+
+	// What a sweep walks a tree with, without following a symlink in it.
+	Lstat(name string) (host.FileInfo, error)
+	Readlink(name string) (string, error)
+	ReadDir(name string) ([]string, error)
 }
 
 type runner interface {
@@ -107,6 +113,9 @@ type artifacts interface {
 type Builder struct {
 	host  machine
 	store artifacts
+	// images pulls the builder image, which is the host unless SetImages
+	// names what records each pull.
+	images images
 	// workDir is where a build unpacks and compiles,
 	// /var/lib/brrito/cache/build on a real machine. Every directory above
 	// it lets other users through, and it is in no /tmp and no home: the
@@ -124,10 +133,17 @@ func NewBuilder(h machine, artifacts artifacts, workDir, logDir string) *Builder
 	return &Builder{
 		host:    h,
 		store:   artifacts,
+		images:  h,
 		workDir: workDir,
 		logDir:  logDir,
 		Jobs:    runtime.NumCPU(),
 	}
+}
+
+// SetImages has the builder pull its builder image through images, which
+// records the pull for brrito gc.
+func (b *Builder) SetImages(images images) {
+	b.images = images
 }
 
 // Result is a build in the store. A build that failed has a result too,
@@ -157,7 +173,7 @@ type Result struct {
 // not: a directory per app, and a file named as the build's directory in
 // the store is.
 func (b *Builder) LogPath(spec *Spec) string {
-	return filepath.Join(b.logDir, spec.App, spec.ID()+".log")
+	return filepath.Join(b.logDir, spec.App, spec.ID()+logSuffix)
 }
 
 // Dir is the directory the build has in the store, whether it is there yet
@@ -519,7 +535,7 @@ func (r *run) compileInContainer(ctx context.Context) error {
 	spec := r.spec
 	tree := r.tree()
 
-	has, err := r.b.host.ImageExists(ctx, spec.Image)
+	has, err := r.b.images.ImageExists(ctx, spec.Image)
 	if err != nil {
 		return errors.Wrap(err, "could not look for builder image")
 	}
@@ -527,7 +543,7 @@ func (r *run) compileInContainer(ctx context.Context) error {
 	if !has {
 		r.note("pulling %s", spec.Image)
 
-		if err := r.b.host.PullImage(ctx, spec.Image); err != nil {
+		if err := r.b.images.PullImage(ctx, spec.Image); err != nil {
 			return errors.Wrap(err, "could not pull builder image")
 		}
 

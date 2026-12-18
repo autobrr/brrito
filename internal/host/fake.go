@@ -50,6 +50,12 @@ type Fake struct {
 	images   map[string]struct{}
 	pulls    []string
 	pullErr  error
+	// tagged are the images with a second name, heldImages the ones a container
+	// was made of, and removals the references that were removed.
+	tagged     map[string]struct{}
+	heldImages map[string]struct{}
+	imageSizes map[string]int64
+	removals   []string
 	// runs counts the runs of every unit, and names each new one.
 	runs     int
 	ports    map[int]struct{}
@@ -121,12 +127,16 @@ func NewFake() *Fake {
 		// An address set aside for documentation, RFC 5737.
 		address: "192.0.2.10",
 
-		shipped:   make(map[string]shippedUnit),
-		generated: make(map[string][]byte),
-		registry:  make(map[string]struct{}),
-		images:    make(map[string]struct{}),
-		packages:  make(map[string]*fakePackage),
-		mirror:    make(map[string][]string),
+		shipped:    make(map[string]shippedUnit),
+		generated:  make(map[string][]byte),
+		registry:   make(map[string]struct{}),
+		images:     make(map[string]struct{}),
+		tagged:     make(map[string]struct{}),
+		heldImages: make(map[string]struct{}),
+
+		imageSizes: make(map[string]int64),
+		packages:   make(map[string]*fakePackage),
+		mirror:     make(map[string][]string),
 	}
 }
 

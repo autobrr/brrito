@@ -37,6 +37,8 @@ const (
 type podmanMachine interface {
 	ImageExists(ctx context.Context, reference string) (bool, error)
 	PullImage(ctx context.Context, reference string) error
+	ImageSize(ctx context.Context, reference string) (int64, error)
+	RemoveImage(ctx context.Context, reference string) (bool, error)
 	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
 	QuadletErrors(ctx context.Context) ([]string, error)
 
@@ -130,6 +132,70 @@ func TestConformance_Podman_Image(t *testing.T) {
 
 		// A pull of what is there is no error.
 		require.NoError(t, h.PullImage(ctx, testImage))
+	})
+}
+
+// A remove is never by force: it takes an image no container was made of,
+// and leaves one a unit's container runs.
+func TestConformance_Podman_RemoveImage(t *testing.T) {
+	conformPodman(t, func(t *testing.T, h podmanMachine) {
+		const (
+			unit = "brrito-conformance-held.service"
+			file = quadletDir + "/brrito-conformance-held.container"
+		)
+
+		ctx := t.Context()
+
+		t.Cleanup(func() {
+			// The test's context is done by now.
+			ctx := context.WithoutCancel(ctx)
+
+			_ = h.StopUnit(ctx, unit)
+			_ = h.ResetFailedUnit(ctx, unit)
+			_ = h.Remove(file)
+			_ = h.ReloadUnits(ctx)
+		})
+
+		// What the storage does not hold has no size, and its remove is no
+		// error and removes nothing.
+		_, err := h.ImageSize(ctx, testImage)
+		require.Error(t, err)
+
+		gone, err := h.RemoveImage(ctx, testImage)
+		require.NoError(t, err)
+		assert.False(t, gone)
+
+		require.NoError(t, h.PullImage(ctx, testImage))
+
+		size, err := h.ImageSize(ctx, testImage)
+		require.NoError(t, err)
+		assert.Positive(t, size)
+
+		// The container of a unit that runs holds the image.
+		require.NoError(t, h.MkdirAll(quadletDir, 0o755))
+		require.NoError(t, h.WriteFile(file, quadlet("brrito-conformance-held", testImage, false), 0o644))
+		require.NoError(t, h.ReloadUnits(ctx))
+		require.NoError(t, h.StartUnit(ctx, unit))
+
+		gone, err = h.RemoveImage(ctx, testImage)
+		require.ErrorIs(t, err, ErrImageInUse)
+		assert.False(t, gone)
+
+		exists, err := h.ImageExists(ctx, testImage)
+		require.NoError(t, err)
+		assert.True(t, exists)
+
+		// Quadlet's container goes with its unit, and the image is free.
+		require.NoError(t, h.StopUnit(ctx, unit))
+
+		// By the repository and the digest, as the ledger names an image.
+		gone, err = h.RemoveImage(ctx, testRepository+"@"+testDigest)
+		require.NoError(t, err)
+		assert.True(t, gone)
+
+		exists, err = h.ImageExists(ctx, testImage)
+		require.NoError(t, err)
+		assert.False(t, exists)
 	})
 }
 
@@ -537,11 +603,68 @@ func TestFake_Pulls(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, f.PullImage(ctx, testImage), context.Canceled)
 
+	_, err = f.ImageSize(ctx, testImage)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = f.RemoveImage(ctx, testImage)
+	require.ErrorIs(t, err, context.Canceled)
+
 	_, err = f.QuadletCheck(ctx, "brrito-autobrr.container", nil)
 	require.ErrorIs(t, err, context.Canceled)
 
 	_, err = f.QuadletErrors(ctx)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// What a test sets up for a remove: a container someone made of the image,
+// a second name for it, and a size.
+func TestFake_RemoveImage(t *testing.T) {
+	const (
+		byDigest = testRepository + "@" + testDigest
+		other    = "localhost:5000/team/app@" + testDigest
+	)
+
+	f := NewFake()
+	f.PutPackage(fakePodmanPackage, false)
+	f.PutImage(testImage)
+	f.PutImage(other)
+
+	size, err := f.ImageSize(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.Equal(t, int64(fakeImageSize), size)
+
+	f.SetImageSize(byDigest, 42)
+
+	size, err = f.ImageSize(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.Equal(t, int64(42), size)
+
+	// A container someone made holds the image, whether it runs or not.
+	f.HoldImage(testImage)
+
+	_, err = f.RemoveImage(t.Context(), byDigest)
+	require.ErrorIs(t, err, ErrImageInUse)
+	assert.Equal(t, []string{byDigest, other}, f.Images())
+	assert.Empty(t, f.Removals())
+
+	// An image with a second name loses the one it is removed by, and the
+	// image itself stays under the other.
+	f.TagImage(other)
+
+	gone, err := f.RemoveImage(t.Context(), other)
+	require.NoError(t, err)
+	assert.False(t, gone)
+	assert.Equal(t, []string{byDigest}, f.Images())
+	assert.Equal(t, []string{other}, f.Removals())
+
+	// Without Podman there is nothing to ask.
+	f.RemovePackage(fakePodmanPackage)
+
+	_, err = f.ImageSize(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrNoPodman)
+
+	_, err = f.RemoveImage(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrNoPodman)
 }
 
 // TestLocal_Podman pins the commands Local runs and what it makes of their
@@ -609,6 +732,43 @@ exit 0
 	exits("")
 	require.NoError(t, l.PullImage(t.Context(), testImage))
 	assert.Equal(t, "pull --quiet "+testImage+"\n", called())
+
+	// A size is the one number Podman prints.
+	_, err = l.ImageSize(t.Context(), testImage)
+	require.ErrorContains(t, err, "could not read size of image: "+testImage+": podman answered ''")
+	assert.Equal(t, "image inspect --format {{.Size}} "+testImage+"\n", called())
+
+	// A remove that says nothing of deleted layers took a name alone.
+	gone, err := l.RemoveImage(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.False(t, gone)
+	assert.Equal(t, "image rm "+testImage+"\n", called())
+
+	// Podman answers 1 for an image it does not have, 2 for one a container
+	// uses, and fails with 125.
+	exits("1")
+
+	gone, err = l.RemoveImage(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.False(t, gone)
+
+	exits("2")
+
+	_, err = l.RemoveImage(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrImageInUse)
+
+	exits("125")
+
+	_, err = l.RemoveImage(t.Context(), testImage)
+	require.NotErrorIs(t, err, ErrImageInUse)
+	require.ErrorContains(t, err, "could not remove image: "+testImage)
+	require.ErrorContains(t, err, "it broke")
+
+	_, err = l.ImageSize(t.Context(), testImage)
+	require.ErrorContains(t, err, "could not read size of image: "+testImage)
+	require.ErrorContains(t, err, "it broke")
+
+	exits("")
 
 	// The generator is not there until the script below is written.
 	_, err = l.QuadletCheck(t.Context(), "brrito-autobrr.container", nil)
@@ -703,6 +863,53 @@ esac
 	_, err = l.ImageExists(t.Context(), testImage)
 	require.ErrorIs(t, err, ErrNoPodman)
 	require.ErrorIs(t, l.PullImage(t.Context(), testImage), ErrNoPodman)
+
+	_, err = l.ImageSize(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrNoPodman)
+
+	_, err = l.RemoveImage(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrNoPodman)
+}
+
+// What podman image rm and inspect print, as Podman 5.4 printed them.
+func TestLocal_Podman_Output(t *testing.T) {
+	dir := t.TempDir()
+
+	script := `#!/bin/sh
+case "$2" in
+rm) echo 'Untagged: ghcr.io/autobrr/autobrr@sha256:31e3'; [ -e ` + dir + `/named ] || echo 'Deleted: 164b5c6a230f';;
+inspect) echo 8712287;;
+esac
+`
+	l := NewLocal()
+	l.podman = filepath.Join(dir, "podman")
+
+	//nolint:gosec // G306: a program has to be executable.
+	require.NoError(t, os.WriteFile(l.podman, []byte(script), 0o700))
+
+	size, err := l.ImageSize(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.Equal(t, int64(8712287), size)
+
+	gone, err := l.RemoveImage(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.True(t, gone)
+
+	// An image with another name is untagged and not deleted.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "named"), nil, 0o600))
+
+	gone, err = l.RemoveImage(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.False(t, gone)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = l.ImageSize(ctx, testImage)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = l.RemoveImage(ctx, testImage)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // What the dry run of Quadlet printed on the three Podman brrito runs

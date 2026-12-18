@@ -21,6 +21,9 @@ const (
 	fakeQuadletDir    = "/etc/containers/systemd"
 	fakeQuadletSuffix = ".container"
 
+	// fakeImageSize is the size of an image nobody gave one.
+	fakeImageSize = 8 << 20
+
 	// fakeNoImage is what Quadlet says of a file that names no image, the
 	// one mistake the fake's Quadlet knows.
 	fakeNoImage = "no Image or Rootfs key specified"
@@ -53,6 +56,43 @@ func (f *Fake) DropImage(reference string) {
 	defer f.m.Unlock()
 
 	delete(f.images, imageKey(reference))
+}
+
+// TagImage gives an image in the machine's storage a second name, as
+// podman tag does. A remove then takes the name it was asked by and leaves
+// the image.
+func (f *Fake) TagImage(reference string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.tagged[imageKey(reference)] = struct{}{}
+}
+
+// HoldImage makes a container of an image, as podman create does, which
+// keeps the image from a remove. The containers of running units hold
+// theirs without it.
+func (f *Fake) HoldImage(reference string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.heldImages[imageKey(reference)] = struct{}{}
+}
+
+// SetImageSize sets the size Podman gives for an image.
+func (f *Fake) SetImageSize(reference string, size int64) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.imageSizes[imageKey(reference)] = size
+}
+
+// Images returns what the machine's container storage holds, each by its
+// repository and digest, in order.
+func (f *Fake) Images() []string {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return slices.Sorted(maps.Keys(f.images))
 }
 
 // FailPulls makes every later pull fail with err, as a registry that is
@@ -122,6 +162,96 @@ func (f *Fake) PullImage(ctx context.Context, reference string) error {
 	}
 
 	return f.pull(reference)
+}
+
+func (f *Fake) ImageSize(ctx context.Context, reference string) (int64, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return 0, errors.Wrap(err, "could not read size of image: %s", reference)
+	}
+
+	if !f.hasPodman() {
+		return 0, errors.Wrap(ErrNoPodman, "could not read size of image: %s", reference)
+	}
+
+	key := imageKey(reference)
+
+	if _, ok := f.images[key]; !ok {
+		return 0, errors.New("could not read size of image: %s: image not known", reference)
+	}
+
+	if size, ok := f.imageSizes[key]; ok {
+		return size, nil
+	}
+
+	return fakeImageSize, nil
+}
+
+func (f *Fake) RemoveImage(ctx context.Context, reference string) (bool, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return false, errors.Wrap(err, "could not remove image: %s", reference)
+	}
+
+	if !f.hasPodman() {
+		return false, errors.Wrap(ErrNoPodman, "could not remove image: %s", reference)
+	}
+
+	key := imageKey(reference)
+
+	if _, ok := f.images[key]; !ok {
+		return false, nil
+	}
+
+	if f.imageInUse(key) {
+		return false, errors.Wrap(ErrImageInUse, "could not remove image: %s", reference)
+	}
+
+	f.removals = append(f.removals, reference)
+
+	// The image stays under its other name, and is no longer known by
+	// this one.
+	delete(f.images, key)
+
+	if _, ok := f.tagged[key]; ok {
+		return false, nil
+	}
+
+	return true, nil
+}
+
+// Removals returns the references RemoveImage took out of the storage, or
+// took the name of, in order.
+func (f *Fake) Removals() []string {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return slices.Clone(f.removals)
+}
+
+// imageInUse reports whether a container was made of the image: one a test
+// made, or the one of a unit that runs.
+func (f *Fake) imageInUse(key string) bool {
+	if _, ok := f.heldImages[key]; ok {
+		return true
+	}
+
+	for name, definition := range f.generated {
+		u, ok := f.units[name]
+		if !ok || u.active != UnitActive {
+			continue
+		}
+
+		if imageKey(parseQuadlet("", definition).image) == key {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (f *Fake) pull(reference string) error {

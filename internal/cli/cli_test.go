@@ -22,6 +22,7 @@ import (
 	"github.com/autobrr/brrito/internal/desired"
 	"github.com/autobrr/brrito/internal/engine"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/images"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/internal/store"
 
@@ -505,6 +506,7 @@ digest = "sha256:222222222222222222222222222222222222222222222222222222222222222
 	artifacts := store.NewStore(f, &releases{archive: archive}, storeDir, cacheDir)
 	e := engine.NewEngine(f, recipes, state.NewRepo(f, stateDir), artifacts)
 	e.SetHealthInterval(time.Millisecond)
+	e.SetImages(images.NewLedger(f, imageLedger))
 
 	// The authority gives what it is asked for, and asks the machine nothing.
 	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/brrito")

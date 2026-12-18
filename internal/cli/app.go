@@ -14,6 +14,7 @@ import (
 	"github.com/autobrr/brrito/internal/desired"
 	"github.com/autobrr/brrito/internal/engine"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/images"
 	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/state"
@@ -30,6 +31,8 @@ const (
 	// leaves a log per build.
 	buildDir    = cacheDir + "/build"
 	buildLogDir = stateDir + "/builds"
+	// The record of the images brrito pulled, which brrito gc goes by.
+	imageLedger = stateDir + "/images.json"
 
 	// A download may take as long as it needs. A server that accepts the
 	// connection and then says nothing may not.
@@ -52,6 +55,8 @@ type engineService interface {
 	Remove(ctx context.Context, key state.Key, purge bool) error
 	CheckRemove(key state.Key, gone []state.Key) error
 	Secrets(key state.Key) (map[string]string, error)
+	GC(ctx context.Context, dryRun bool) (*engine.GC, error)
+	Reclaimable(ctx context.Context) (int64, error)
 
 	Find(name string) (state.Key, error)
 	Recipe(name string) (*recipe.Recipe, error)
@@ -116,8 +121,16 @@ func newEngine() (engineService, error) {
 	local := host.NewLocal()
 	artifacts := store.NewStore(local, &http.Client{Transport: transport}, storeDir, cacheDir)
 
+	ledger := images.NewLedger(local, imageLedger)
+
+	// A build pulls its builder image, which is brrito's as an instance's
+	// image is.
+	compiler := builder.NewBuilder(local, artifacts, buildDir, buildLogDir)
+	compiler.SetImages(images.NewPuller(local, ledger))
+
 	e := engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts)
-	e.SetBuilder(builder.NewBuilder(local, artifacts, buildDir, buildLogDir), engine.DefaultPatchesDir)
+	e.SetBuilder(compiler, engine.DefaultPatchesDir)
+	e.SetImages(ledger)
 
 	// The timer that renews a certificate runs this brrito, from where it is.
 	self, err := os.Executable()

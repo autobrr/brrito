@@ -488,7 +488,7 @@ func (e *Engine) user(i *instance) []managed {
 func (e *Engine) program(i *instance) []managed {
 	switch {
 	case i.contained():
-		return []managed{resource.NewImage(e.host, i.version, i.image.Image, i.image.Digest)}
+		return []managed{resource.NewImage(e.pulls, i.version, i.image.Image, i.image.Digest)}
 	case i.recipe.Packaged():
 		return nil
 	}
@@ -789,7 +789,7 @@ func (e *Engine) load(recorded state.Resource) (managed, error) {
 	case resource.KindArtifact:
 		r, err = resource.LoadArtifact(e.host, e.store, recorded.ID, recorded.Attrs)
 	case resource.KindImage:
-		r, err = resource.LoadImage(e.host, recorded.ID, recorded.Attrs)
+		r, err = resource.LoadImage(e.pulls, recorded.ID, recorded.Attrs)
 	case resource.KindDir:
 		r, err = resource.LoadDir(e.host, recorded.ID, recorded.Attrs)
 	case resource.KindFile:
