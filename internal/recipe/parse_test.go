@@ -152,7 +152,7 @@ func TestParse(t *testing.T) {
 	}, got.Lock.Versions[0].Prebuilt)
 
 	assert.Equal(t, []string{
-		"instance", "owner", "home", "config_dir", "bin", "version",
+		"instance", "owner", "home", "config_dir", "bin", "files", "version",
 		"inputs.api_key", "inputs.host", "inputs.port",
 	}, got.Variables())
 }
@@ -1181,7 +1181,7 @@ func TestParse_Secrets(t *testing.T) {
 	assert.Len(t, got.Secrets["password"].Generate(), secret.DefaultLength)
 
 	assert.Equal(t, []string{
-		"instance", "owner", "home", "config_dir", "bin", "version",
+		"instance", "owner", "home", "config_dir", "bin", "files", "version",
 		"inputs.api_key", "inputs.host", "inputs.port",
 		"secrets.password", "secrets.session",
 	}, got.Variables())

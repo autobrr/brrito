@@ -220,9 +220,22 @@ func (r Route) caddyForward(indent string) string {
 		indent + "}\n"
 }
 
+// caddyServe returns what answers a request of the route, once what comes
+// ahead of it has let the request through: the app, or the proxy itself
+// for a route that serves a directory.
+//
+// ordered says the block this goes into is a route.
+func (r Route) caddyServe(indent string, ordered bool) string {
+	if r.PHP != nil {
+		return r.caddyPHP(indent, ordered)
+	}
+
+	return r.caddyForward(indent)
+}
+
 // Route returns what serves a route. The app is told its base URL, so
 // the request goes on as it came, with its path whole, unless the route
-// strips it.
+// strips it. A route that serves a directory is in caddyPHP.
 //
 // Each block is a route, which has Caddy run what is in it in the order it
 // is written: the login comes ahead of what answers, so a request without
@@ -260,6 +273,10 @@ func (c Caddy) Route(r Route) (File, error) {
 	// A redirect that names no host holds behind a tunnel or another proxy.
 	b.WriteString("\t\tredir * " + base + "/{?query} 301\n\t}\n}\n\nhandle " + base + "/* {\n")
 
+	if r.PHP != nil {
+		b.WriteString(r.caddyDenied())
+	}
+
 	if r.BasicAuth {
 		for n, path := range r.SkipAuth {
 			b.WriteString(r.caddySkip(n, path, strip))
@@ -278,7 +295,7 @@ func (c Caddy) Route(r Route) (File, error) {
 		b.WriteString("\t\t\t" + strip)
 	}
 
-	b.WriteString(r.caddyForward("\t\t\t") + "\t\t}\n\t}\n}\n")
+	b.WriteString(r.caddyServe("\t\t\t", true) + "\t\t}\n\t}\n}\n")
 
 	return File{Path: c.RoutePath(r.Instance), Content: b.String()}, nil
 }
@@ -316,7 +333,7 @@ func (r Route) caddySkip(n int, path, strip string) string {
 		b.WriteString("\t\t\t\t" + strip)
 	}
 
-	b.WriteString(r.caddyForward("\t\t\t\t"))
+	b.WriteString(r.caddyServe("\t\t\t\t", false))
 	b.WriteString("\t\t\t}\n\n\t\t\trespond 404\n\t\t}\n\t}\n\n")
 
 	return b.String()

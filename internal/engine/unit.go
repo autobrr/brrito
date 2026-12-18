@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -100,7 +101,7 @@ func (i *instance) unitText() (string, error) {
 // makes the directory at each start and takes it away at each stop.
 func (i *instance) unitOwn() string {
 	if i.recipe.User == nil {
-		return ""
+		return i.unitSocket()
 	}
 
 	var lines strings.Builder
@@ -118,6 +119,19 @@ func (i *instance) unitOwn() string {
 	lines.WriteString("RuntimeDirectoryMode=0750\n")
 
 	return lines.String()
+}
+
+// unitSocket renders what the unit of an app whose route serves a directory
+// has on top: a directory in /run for the socket its PHP-FPM listens on,
+// named as the unit is. It is the owner's, and anyone passes through it
+// without reading what it holds, as the proxy's user has to reach the
+// socket. Who opens the socket is PHP-FPM's to say, in what it puts on it.
+func (i *instance) unitSocket() string {
+	if i.recipe.Route == nil || i.recipe.Route.PHP == nil {
+		return ""
+	}
+
+	return "RuntimeDirectory=" + unitValue(filepath.Base(i.runtimeDir())) + "\nRuntimeDirectoryMode=0711\n"
 }
 
 // commandLine renders a command line of the service: the one that starts
@@ -227,7 +241,9 @@ func (i *instance) unitEnvironment() (string, error) {
 func usesRoute(text string) bool {
 	names, _ := recipe.Variables(text)
 
-	return slices.Contains(names, recipe.VarBaseURL) || slices.Contains(names, recipe.VarRoutePath)
+	return slices.ContainsFunc(names, func(name string) bool {
+		return name == recipe.VarBaseURL || name == recipe.VarRoutePath || name == recipe.VarProxyUser
+	})
 }
 
 // unitQuoted puts a value in double quotes, which systemd needs around one
