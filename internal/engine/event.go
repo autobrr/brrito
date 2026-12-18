@@ -19,6 +19,11 @@ const (
 	// answer, and EventHealthy when it did.
 	EventHealthWait EventType = "health_wait"
 	EventHealthy    EventType = "healthy"
+	// EventBuild comes before the engine compiles an app, which can take
+	// half an hour, and EventBuilt once the build is in the store. A build
+	// the store holds already has neither.
+	EventBuild EventType = "build"
+	EventBuilt EventType = "built"
 	// EventRollback comes when an apply failed and the engine starts to put
 	// back what it changed. Err holds why.
 	EventRollback EventType = "rollback"
@@ -45,6 +50,10 @@ type Event struct {
 	// lasts at most.
 	URL     string
 	Timeout time.Duration
+	// Builder is the builder a build event's build runs on, and Log the
+	// file its output goes to. ID is then the build's name in the store.
+	Builder string
+	Log     string
 	// Err is why a rollback began.
 	Err error
 }

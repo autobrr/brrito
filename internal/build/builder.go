@@ -160,6 +160,12 @@ func (b *Builder) LogPath(spec *Spec) string {
 	return filepath.Join(b.logDir, spec.App, spec.ID()+".log")
 }
 
+// Dir is the directory the build has in the store, whether it is there yet
+// or not.
+func (b *Builder) Dir(spec *Spec) string {
+	return b.store.BuildDir(spec.stored())
+}
+
 // Build makes sure the store holds the build and returns where. One that
 // is there is left alone, as a stored artifact never changes. A missing
 // one is compiled: its sources are fetched by sha256 and unpacked, the

@@ -126,12 +126,12 @@ func TestPlan_Constraint(t *testing.T) {
 		{
 			name:    "line_without_build",
 			req:     Request{Version: "5.0", Set: map[string]string{"build": "old"}},
-			wantErr: "recipe lines has no amd64 build of a version within 5.0 with build=old",
+			wantErr: "recipe lines has no amd64 download of a version within 5.0 with build=old",
 		},
 		{
 			name:    "version_without_build",
 			req:     Request{Version: "5.1.2", Set: map[string]string{"build": "old"}},
-			wantErr: "recipe lines has no amd64 build of version 5.1.2 with build=old: version 5.1.2 has build=new, and the newest version with build=old is 5.1.0",
+			wantErr: "recipe lines has no amd64 download of version 5.1.2 with build=old: version 5.1.2 has build=new, and the newest version with build=old is 5.1.0",
 		},
 
 		// An instance keeps what it runs while the constraint allows it.

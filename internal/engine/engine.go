@@ -41,6 +41,7 @@ type machine interface {
 	ReadFile(name string) ([]byte, error)
 	Open(name string) (io.ReadCloser, error)
 	OpenRegular(name string) (io.ReadCloser, host.FileInfo, error)
+	ReadDir(name string) ([]string, error)
 	Sync(name string) error
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	CreateFile(name string, r io.Reader, perm fs.FileMode) error
@@ -127,6 +128,10 @@ type Engine struct {
 	// a domain needs both.
 	issuer certificateIssuer
 	brrito string
+	// builder compiles an instance from a build, and patchesDir holds a
+	// directory of the user's patches per instance.
+	builder    compiler
+	patchesDir string
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {
@@ -137,6 +142,7 @@ func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifa
 		store:   artifacts,
 		arch:    runtime.GOARCH,
 
+		patchesDir:     DefaultPatchesDir,
 		healthTimeout:  defaultHealthTimeout,
 		healthInterval: defaultHealthInterval,
 		listener:       func(Event) {},

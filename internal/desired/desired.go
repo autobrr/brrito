@@ -696,6 +696,15 @@ func setting(instance state.Instance, r *recipe.Recipe, name, value string) bool
 	// is not the owner's home.
 	case recipe.SetDataRoot:
 		return instance.Source == recipe.SourceImage
+	// State keeps the builder of every instance from a build, and the entry
+	// names it when it is not the one the recipe lists first, which a new
+	// machine takes where it can.
+	case recipe.SetBuilder:
+		return instance.Source == recipe.SourceBuild && r.Source.Build != nil && value != r.Source.Build.Builders[0]
+	// State keeps where the patches are only when that is not the
+	// instance's own directory.
+	case recipe.SetPatches:
+		return instance.Source == recipe.SourceBuild
 	}
 
 	return false

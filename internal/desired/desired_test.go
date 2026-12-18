@@ -452,6 +452,43 @@ func TestFromState_Source(t *testing.T) {
 	}, f.Instances)
 }
 
+// State keeps the builder of every instance from a build and its patches
+// directory when that is not its own, and an entry names the builder only
+// when a new machine would not pick it.
+func TestFromState_Build(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"torrent": {
+			Name: "torrent",
+			Source: recipe.Source{
+				Default:  recipe.SourcePrebuilt,
+				Prebuilt: &recipe.Prebuilt{},
+				Build:    &recipe.Build{Builders: []string{recipe.BuilderContainer, recipe.BuilderHost}},
+			},
+		},
+	}
+
+	f := FromState([]state.Instance{
+		{
+			Owner: "ze0s", Name: "torrent", Recipe: "torrent", Source: recipe.SourceBuild,
+			Inputs: map[string]string{recipe.SetBuilder: recipe.BuilderContainer},
+		},
+		{
+			Owner: "ze0s", Name: "racing", Recipe: "torrent", Source: recipe.SourceBuild,
+			Inputs: map[string]string{recipe.SetBuilder: recipe.BuilderHost, recipe.SetPatches: "/root/racing"},
+		},
+	}, recipes)
+
+	assert.Equal(t, []Instance{
+		{Recipe: "torrent", Owner: "ze0s", Source: recipe.SourceBuild},
+		{
+			Recipe: "torrent", Owner: "ze0s", Name: "racing", Source: recipe.SourceBuild,
+			Set: map[string]string{recipe.SetBuilder: recipe.BuilderHost, recipe.SetPatches: "/root/racing"},
+		},
+	}, f.Instances)
+
+	require.NoError(t, f.Validate())
+}
+
 func TestCheckEntry_Source(t *testing.T) {
 	both := &recipe.Recipe{Name: "autobrr", Source: recipe.Source{Default: recipe.SourcePrebuilt, Prebuilt: &recipe.Prebuilt{}, Image: &recipe.Image{}}}
 	boxed := &recipe.Recipe{Name: "boxed", Source: recipe.Source{Default: recipe.SourceImage, Image: &recipe.Image{}}}

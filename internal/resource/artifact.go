@@ -3,9 +3,13 @@ package resource
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"io"
 	"io/fs"
+	"path"
 	"path/filepath"
 
 	"github.com/autobrr/brrito/internal/host"
@@ -15,6 +19,10 @@ import (
 
 const KindArtifact = "artifact"
 
+// FormatBuild is the format of an artifact brrito compiled, where a
+// download's says how the download holds the app.
+const FormatBuild store.Format = "build"
+
 // The unit runs as the instance's owner through the link, so the directory
 // the link is in has to be open to them.
 const linkDirMode fs.FileMode = 0o755
@@ -22,6 +30,7 @@ const linkDirMode fs.FileMode = 0o755
 type artifactFiles interface {
 	Stat(name string) (host.FileInfo, error)
 	Readlink(name string) (string, error)
+	Open(name string) (io.ReadCloser, error)
 	MkdirAll(name string, perm fs.FileMode) error
 	Symlink(target, name string) error
 	Rename(oldname, newname string) error
@@ -50,9 +59,79 @@ type Artifact struct {
 	// Dir is the artifact's directory in the store. State keeps it so that
 	// what an instance uses can be told without its recipe.
 	Dir string `json:"dir"`
+	// Build is what the artifact was compiled from and on, for one brrito
+	// built. A download has none.
+	Build *ArtifactBuild `json:"build,omitzero"`
 
 	files artifactFiles
 	store artifactStore
+	// compile puts a build into the store and returns the sha256 of each
+	// bin as built. An artifact read from state has none: it is only ever
+	// removed or put back.
+	compile func(ctx context.Context) (map[string]string, error)
+}
+
+// ArtifactBuild is what state keeps of a build: all that went into it, so
+// that what an instance runs can be told without its recipe, and the hash
+// of each program that came out.
+type ArtifactBuild struct {
+	// Builder is the builder that compiled it, and Image the builder image
+	// by its digest, or Release the release of the machine it was compiled
+	// against.
+	Builder string `json:"builder"`
+	Image   string `json:"image,omitzero"`
+	Release string `json:"release,omitzero"`
+	// Sources are the tarballs it was compiled from.
+	Sources []BuildSource `json:"sources"`
+	// Definition is the sha256 over the recipe's script and its patches.
+	Definition string `json:"definition"`
+	// Patches are the user's patches, in the order they applied.
+	Patches []BuildPatch `json:"patches,omitzero"`
+	// Skipped are the recipe's patches the build left out, since it fetched
+	// no source of theirs.
+	Skipped []string `json:"skipped,omitzero"`
+	// Outputs holds the sha256 of each bin as built, by the bin's path.
+	Outputs map[string]string `json:"outputs,omitzero"`
+}
+
+// BuildSource is one source of a build, by the name the lock gives it.
+type BuildSource struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
+
+// BuildPatch is one patch of the user's that a build applied.
+type BuildPatch struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
+
+// BuiltArtifact is a build as the store holds it.
+type BuiltArtifact struct {
+	App     string
+	Version string
+	Bins    []string
+	// Dir is the build's directory in the store.
+	Dir   string
+	Build ArtifactBuild
+}
+
+// NewBuiltArtifact is the artifact of an instance that runs what brrito
+// compiled. compile puts the build into the store when it is not there, and
+// returns the sha256 of each bin.
+func NewBuiltArtifact(files artifactFiles, link string, b BuiltArtifact, compile func(ctx context.Context) (map[string]string, error)) *Artifact {
+	return &Artifact{
+		Link:    link,
+		App:     b.App,
+		Version: b.Version,
+		Format:  FormatBuild,
+		Bins:    b.Bins,
+		Dir:     b.Dir,
+		Build:   &b.Build,
+		files:   files,
+		compile: compile,
+	}
 }
 
 func NewArtifact(files artifactFiles, artifacts artifactStore, link string, a store.Artifact) *Artifact {
@@ -157,6 +236,10 @@ func (a *Artifact) Fetch(ctx context.Context) error {
 }
 
 func (a *Artifact) fetch(ctx context.Context) (string, error) {
+	if a.Format == FormatBuild {
+		return a.built(ctx)
+	}
+
 	dir, err := a.store.Add(ctx, store.Artifact{
 		App:     a.App,
 		Version: a.Version,
@@ -170,6 +253,70 @@ func (a *Artifact) fetch(ctx context.Context) (string, error) {
 	}
 
 	return dir, nil
+}
+
+// built makes sure the store holds the build, and keeps the hash of each
+// bin for state.
+func (a *Artifact) built(ctx context.Context) (string, error) {
+	if a.compile == nil || a.Build == nil {
+		return "", errors.New("could not store artifact: %s %s: nothing says how it was built", a.App, a.Version)
+	}
+
+	outputs, err := a.compile(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	a.Build.Outputs = outputs
+
+	return a.Dir, nil
+}
+
+// Altered compares each bin of a build with the hash state keeps of it as
+// built, and returns a difference for each that is another file by now. A
+// download, and a build from before its hashes were kept, has none.
+func (a *Artifact) Altered() ([]Difference, error) {
+	if a.Build == nil {
+		return nil, nil
+	}
+
+	var differences []Difference
+
+	for _, bin := range a.Bins {
+		want, ok := a.Build.Outputs[bin]
+		if !ok {
+			continue
+		}
+
+		have, err := a.hash(filepath.Join(a.Dir, "bin", path.Base(bin)))
+		if errors.Is(err, fs.ErrNotExist) {
+			have = "missing"
+		} else if err != nil {
+			return nil, err
+		}
+
+		if have != want {
+			differences = append(differences, Difference{Field: bin, Have: have, Want: want + ", as it was built"})
+		}
+	}
+
+	return differences, nil
+}
+
+func (a *Artifact) hash(name string) (string, error) {
+	file, err := a.files.Open(name)
+	if err != nil {
+		return "", errors.Wrap(err, "could not check artifact")
+	}
+
+	defer file.Close()
+
+	sum := sha256.New()
+	if _, err := io.Copy(sum, file); err != nil {
+		return "", errors.Wrap(err, "could not check artifact: %s", name)
+	}
+
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // point moves the link to target in one step, so whoever follows the link

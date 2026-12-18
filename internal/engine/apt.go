@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/autobrr/brrito/internal/build"
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/resource"
 	"github.com/autobrr/brrito/internal/state"
@@ -83,6 +84,17 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 		names = slices.Insert(names, 0, store.CAPackage)
 	}
 
+	built, err := e.builtPackages(i)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, name := range built {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+
 	for _, name := range i.recipe.Hooks.Packages() {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
@@ -94,6 +106,33 @@ func (e *Engine) packageNames(i *instance) ([]string, error) {
 	}
 
 	return names, nil
+}
+
+// builtPackages lists the apt packages an instance from a build needs
+// beside the recipe's: patch, which applies its patches at every build, and
+// for a program compiled against the release's own libraries, those
+// libraries. What the compile itself needs is the build's to install and to
+// hand back when it ends.
+func (e *Engine) builtPackages(i *instance) ([]string, error) {
+	if !i.built() {
+		return nil, nil
+	}
+
+	if i.builder != recipe.BuilderHost {
+		return []string{build.PatchPackage}, nil
+	}
+
+	release, err := e.release()
+	if err != nil {
+		return nil, err
+	}
+
+	runtime, err := i.recipe.Source.Build.Host.RuntimeFor(release)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not use recipe %s", i.recipe.Name)
+	}
+
+	return append([]string{build.PatchPackage}, runtime...), nil
 }
 
 // fetches reports whether brrito itself asks a server over https for the

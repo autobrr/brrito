@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/autobrr/brrito/internal/acme"
+	builder "github.com/autobrr/brrito/internal/build"
 	"github.com/autobrr/brrito/internal/buildinfo"
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/desired"
@@ -25,6 +26,10 @@ const (
 	stateDir = "/var/lib/brrito"
 	storeDir = "/opt/brrito/store"
 	cacheDir = stateDir + "/cache"
+	// A build compiles in one directory, which the next build clears, and
+	// leaves a log per build.
+	buildDir    = cacheDir + "/build"
+	buildLogDir = stateDir + "/builds"
 
 	// A download may take as long as it needs. A server that accepts the
 	// connection and then says nothing may not.
@@ -112,6 +117,7 @@ func newEngine() (engineService, error) {
 	artifacts := store.NewStore(local, &http.Client{Transport: transport}, storeDir, cacheDir)
 
 	e := engine.NewEngine(local, recipeCatalog, state.NewRepo(local, stateDir), artifacts)
+	e.SetBuilder(builder.NewBuilder(local, artifacts, buildDir, buildLogDir), engine.DefaultPatchesDir)
 
 	// The timer that renews a certificate runs this brrito, from where it is.
 	self, err := os.Executable()

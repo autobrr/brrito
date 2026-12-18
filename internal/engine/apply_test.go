@@ -100,6 +100,8 @@ func listen(e *Engine) *[]string {
 			line += " " + event.Kind + " " + event.ID
 		case EventHealthWait, EventHealthy:
 			line += " " + event.URL
+		case EventBuild, EventBuilt:
+			line += " " + event.ID + " " + event.Builder
 		case EventRollback:
 			line += " " + event.Err.Error()
 		}

@@ -16,13 +16,17 @@ type installed struct {
 	recipe *recipe.Recipe
 	// source is the kind of source the instance runs from, which says
 	// whether it needs what runs a container.
-	source    string
+	source string
+	// builder is the builder an instance from a build is compiled on. One
+	// built in a container needs what runs one for as long as it stands,
+	// since an upgrade or a repair builds again.
+	builder   string
 	resources []state.Resource
 }
 
 // requires returns the capabilities the instance cannot run without.
 func (i installed) requires() []string {
-	return i.recipe.RequiresFor(i.source)
+	return i.recipe.RequiresWith(i.source, i.builder)
 }
 
 // meets reports whether the instance provides the capability to an instance
@@ -58,7 +62,13 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 			continue
 		}
 
-		others = append(others, installed{key: key, recipe: r, source: r.RanFrom(other.Source), resources: other.Resources})
+		others = append(others, installed{
+			key:       key,
+			recipe:    r,
+			source:    r.RanFrom(other.Source),
+			builder:   other.Inputs[recipe.SetBuilder],
+			resources: other.Resources,
+		})
 	}
 
 	return others, nil
@@ -137,9 +147,14 @@ func (e *Engine) howToProvide(r *recipe.Recipe, source, capability string) strin
 
 	why := strings.Join(refused, "; ")
 
-	// A build installs nowhere yet, so it is no way around the refusal.
+	// A build is a way around the refusal where its host builder runs,
+	// which needs nothing of the kind.
 	kinds := slices.DeleteFunc(r.Source.Kinds(), func(kind string) bool {
-		return kind == recipe.SourceBuild || slices.Contains(r.RequiresFor(kind), capability)
+		if kind == recipe.SourceBuild {
+			return kind == source || !e.hostBuilds(r)
+		}
+
+		return slices.Contains(r.RequiresFor(kind), capability)
 	})
 	if len(kinds) == 0 {
 		return why
@@ -210,7 +225,7 @@ func (e *Engine) checkRequired(key state.Key, instance *state.Instance, gone []s
 	}
 
 	others = slices.DeleteFunc(others, func(other installed) bool { return slices.Contains(gone, other.key) })
-	self := installed{key: key, recipe: r, source: r.RanFrom(instance.Source)}
+	self := installed{key: key, recipe: r, source: r.RanFrom(instance.Source), builder: instance.Inputs[recipe.SetBuilder]}
 	all := append([]installed{self}, others...)
 
 	for _, other := range others {

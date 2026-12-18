@@ -20,6 +20,9 @@ type Status struct {
 	Enabled bool
 	// Active is the unit's state as systemd names it, such as host.UnitActive.
 	Active string
+	// Build is what the instance was compiled from and on, nil for an app
+	// brrito did not build.
+	Build *Build
 	// Health is what one check of the app got. It is nil in a list, which
 	// checks none, and for an instance whose recipe names no check.
 	Health *Health
@@ -107,6 +110,10 @@ func (e *Engine) unitStatus(ctx context.Context, key state.Key) (*Status, error)
 	}
 
 	status := &Status{Instance: *instance}
+
+	if status.Build, err = e.buildOf(instance); err != nil {
+		return nil, err
+	}
 
 	unit, ok := unitOf(instance)
 	if !ok {

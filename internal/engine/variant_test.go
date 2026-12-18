@@ -127,7 +127,7 @@ func TestPlan_Variants_SwitchWithoutBuild(t *testing.T) {
 	require.Equal(t, "5.3.1", plan.Instance.Version)
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "1.2"}})
-	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
+	require.EqualError(t, err, "recipe torrent has no amd64 download of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
 
 	_, err = e.Install(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.0", Set: map[string]string{"libtorrent": "1.2"}})
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestPlan_Variants_SwitchWithoutBuild(t *testing.T) {
 	// The newest version with the variants is the one the instance runs, and
 	// the way to the version asked for is another variant.
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1"})
-	require.EqualError(t, err, "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
+	require.EqualError(t, err, "recipe torrent has no amd64 download of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0")
 
 	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"libtorrent": "2.1"}})
 	require.NoError(t, err)
@@ -237,7 +237,7 @@ func TestPlan_Variants_BuildLeftTheLock(t *testing.T) {
 	e.arch = "arm64"
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s", Set: map[string]string{"libtorrent": "2.1"}})
-	require.EqualError(t, err, "instance ze0s/torrent runs torrent 5.2.0, which the recipe no longer lists, and the recipe has no arm64 build with libtorrent=2.1")
+	require.EqualError(t, err, "instance ze0s/torrent runs torrent 5.2.0, which the recipe no longer lists, and the recipe has no arm64 download with libtorrent=2.1")
 }
 
 // A recipe that added or dropped a variant since the instance was installed
@@ -339,32 +339,32 @@ func TestPlan_Variants_Errors(t *testing.T) {
 		{
 			name:    "no_build_of_the_version_for_the_variant",
 			request: Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1", Set: map[string]string{"libtorrent": "1.2"}},
-			wantErr: "recipe torrent has no amd64 build of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0",
+			wantErr: "recipe torrent has no amd64 download of version 5.3.1 with libtorrent=1.2: version 5.3.1 has libtorrent=2.1, and the newest version with libtorrent=1.2 is 5.3.0",
 		},
 		{
 			name:    "no_build_of_the_version_for_the_arch",
 			arch:    "arm64",
 			request: Request{Recipe: "torrent", Owner: "ze0s", Version: "5.3.1"},
-			wantErr: "recipe torrent has no arm64 build of version 5.3.1 with libtorrent=2.1",
+			wantErr: "recipe torrent has no arm64 download of version 5.3.1 with libtorrent=2.1",
 		},
 		{
 			// A version with no build for the machine names no builds it has.
 			name:    "no_build_of_the_version_for_the_arch_without_variants",
 			arch:    "arm64",
 			request: Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"},
-			wantErr: "recipe demo has no arm64 build of version 1.0.0: the newest version with one is 2.0.0",
+			wantErr: "recipe demo has no arm64 download of version 1.0.0: the newest version with one is 2.0.0",
 		},
 		{
 			name:    "no_build_for_the_arch",
 			arch:    "arm64",
 			request: Request{Recipe: "torrent", Owner: "ze0s"},
-			wantErr: "recipe torrent has no arm64 build with libtorrent=2.1",
+			wantErr: "recipe torrent has no arm64 download with libtorrent=2.1",
 		},
 		{
 			name:    "no_build_for_the_arch_without_variants",
 			arch:    "riscv64",
 			request: Request{Recipe: "demo", Owner: "ze0s"},
-			wantErr: "recipe demo has no riscv64 build",
+			wantErr: "recipe demo has no riscv64 download",
 		},
 	}
 	for _, tt := range tests {

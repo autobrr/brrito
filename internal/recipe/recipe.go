@@ -489,6 +489,18 @@ const SetBasicAuth = "basic_auth"
 // It is the owner's home unless set.
 const SetDataRoot = "data_root"
 
+// SetBuilder is the setting every instance from a build takes beside its
+// inputs, as --set builder=host: which builder compiles the app. It is the
+// first of the recipe's builders the machine can run unless set, and an
+// instance keeps the one it was built on.
+const SetBuilder = "builder"
+
+// SetPatches is the setting every instance from a build takes beside its
+// inputs, as --set patches=/root/racing: the directory with the user's
+// patches of the build. It is a directory named after the instance unless
+// set, so two instances share their patches by naming the same one.
+const SetPatches = "patches"
+
 // baseURLExpression is the base URL as a template names it.
 const baseURLExpression = "{{" + VarBaseURL + "}}"
 
@@ -892,7 +904,17 @@ func (r *Recipe) validateCapabilities() error {
 // without when it runs from a kind of source: what the recipe requires, and
 // for an image what runs a container. No kind stands for the default.
 func (r *Recipe) RequiresFor(source string) []string {
-	if cmp.Or(source, r.Source.Default) != SourceImage || slices.Contains(r.Requires, CapabilityContainerRuntime) {
+	return r.RequiresWith(source, "")
+}
+
+// RequiresWith is RequiresFor for an instance whose builder is known: one
+// built in a container requires what runs a container too, since an upgrade
+// or a repair builds again. No builder stands for one that needs nothing.
+func (r *Recipe) RequiresWith(source, builder string) []string {
+	source = cmp.Or(source, r.Source.Default)
+
+	contained := source == SourceImage || source == SourceBuild && builder == BuilderContainer
+	if !contained || slices.Contains(r.Requires, CapabilityContainerRuntime) {
 		return r.Requires
 	}
 
@@ -920,6 +942,13 @@ func (r *Recipe) RanFrom(recorded string) string {
 // installed first routes the app in the same apply.
 func (r *Recipe) Needs(source string) []string {
 	requires := r.RequiresFor(source)
+
+	// Which builder a build runs on is the machine's to say, once what runs
+	// a container is there or is not. So a build that can run in a
+	// container comes after it.
+	if build := r.Source.Build; build != nil && cmp.Or(source, r.Source.Default) == SourceBuild && slices.Contains(build.Builders, BuilderContainer) {
+		requires = r.RequiresWith(source, BuilderContainer)
+	}
 
 	if r.Route == nil || slices.Contains(requires, CapabilityProxy) {
 		return requires
