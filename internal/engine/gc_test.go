@@ -472,13 +472,13 @@ func TestGC_Images_Left(t *testing.T) {
 			wantImages: []string{boxPinned2, boxPinned3},
 		},
 		{
-			// Podman drops the name brrito pulled it by, and the image is
-			// under the other name alone.
-			name:       "it_has_another_name",
+			// brrito pulls by digest, so a tag is someone else's. The image
+			// is brrito's to remove again once they take it off.
+			name:       "it_is_tagged",
 			arrange:    func(f *host.Fake) { f.TagImage(boxImage2) },
-			wantLeft:   []GCLeft{{Kind: "image", ID: boxPinned2, Reason: "it has another name, which keeps it"}},
-			wantLedger: []string{boxPinned3},
-			wantImages: []string{boxPinned3},
+			wantLeft:   []GCLeft{{Kind: "image", ID: boxPinned2, Reason: "it is tagged localhost/tagged:latest, and brrito tags no image"}},
+			wantLedger: []string{boxPinned2, boxPinned3},
+			wantImages: []string{boxPinned2, boxPinned3},
 		},
 		{
 			name:       "someone_removed_it",
@@ -497,6 +497,16 @@ func TestGC_Images_Left(t *testing.T) {
 
 			tt.arrange(f)
 
+			// A dry run, and with it a status, counts none of them.
+			dry, err := e.GC(t.Context(), true)
+			require.NoError(t, err)
+			assert.Empty(t, dry.Removed)
+			assert.Equal(t, tt.wantLeft, dry.Left)
+
+			reclaimable, err := e.Reclaimable(t.Context())
+			require.NoError(t, err)
+			assert.Zero(t, reclaimable)
+
 			report, err := e.GC(t.Context(), false)
 			require.NoError(t, err)
 			assert.Empty(t, report.Removed)
@@ -505,6 +515,137 @@ func TestGC_Images_Left(t *testing.T) {
 			assert.Equal(t, tt.wantImages, f.Images())
 		})
 	}
+}
+
+// unseeing is a machine that sees no tag on an image and no container of
+// it, as one does that gets either between the check and the remove.
+type unseeing struct {
+	*host.Fake
+}
+
+func (h *unseeing) ImageTags(context.Context, string) ([]string, error) { return nil, nil }
+
+func (h *unseeing) ImageInUse(context.Context, string) (bool, error) { return false, nil }
+
+// Podman has the last word: it removes nothing by force, and an image with
+// another name loses only the name brrito pulled it by.
+func TestGC_Images_LeftByPodman(t *testing.T) {
+	tests := []struct {
+		name       string
+		arrange    func(f *host.Fake)
+		wantReason string
+		wantLedger []string
+		wantImages []string
+	}{
+		{
+			name:       "a_container_uses_it",
+			arrange:    func(f *host.Fake) { f.HoldImage(boxImage2) },
+			wantReason: "a container uses it",
+			wantLedger: []string{boxPinned2, boxPinned3},
+			wantImages: []string{boxPinned2, boxPinned3},
+		},
+		{
+			name:       "it_has_another_name",
+			arrange:    func(f *host.Fake) { f.TagImage(boxImage2) },
+			wantReason: "it has another name, which keeps it",
+			wantLedger: []string{boxPinned3},
+			wantImages: []string{boxPinned3},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f, ledger := boxLedger(t, "2.0.0")
+
+			_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Upgrade: true})
+			require.NoError(t, err)
+
+			tt.arrange(f)
+			e.host = &unseeing{Fake: f}
+
+			report, err := e.GC(t.Context(), false)
+			require.NoError(t, err)
+			assert.Empty(t, report.Removed)
+			assert.Equal(t, []GCLeft{{Kind: "image", ID: boxPinned2, Reason: tt.wantReason}}, report.Left)
+			assert.Equal(t, tt.wantLedger, onLedger(t, ledger))
+			assert.Equal(t, tt.wantImages, f.Images())
+		})
+	}
+}
+
+// An image the admin pulled and tagged is theirs, also when a ledger that
+// was lost is seeded again with it, as the image of an instance.
+func TestGC_Images_SeededWithTheirs(t *testing.T) {
+	e, f, _ := boxEngine(t)
+	ledger := withLedger(e, f)
+
+	f.PutImage(boxImage3)
+	f.TagImage(boxImage3)
+
+	_, err := e.Install(t.Context(), boxRequest)
+	require.NoError(t, err)
+	assert.Empty(t, f.Pulls())
+	assert.Empty(t, onLedger(t, ledger))
+
+	require.NoError(t, f.Remove(testLedger))
+	require.NoError(t, e.Remove(t.Context(), demoKey, false))
+	assert.Equal(t, []string{boxPinned3}, onLedger(t, ledger))
+
+	report, err := e.GC(t.Context(), false)
+	require.NoError(t, err)
+	assert.Empty(t, report.Removed)
+	assert.Empty(t, f.Removals())
+	assert.Equal(t, []string{boxPinned3}, f.Images())
+}
+
+// A ledger that does not read stops a gc and a pull, and no other change
+// to an app.
+func TestGC_Images_UnreadableLedger(t *testing.T) {
+	e, f, _ := upgraded(t)
+	withLedger(e, f)
+
+	require.NoError(t, f.WriteFile(testLedger, nil, 0o644))
+
+	_, err := e.GC(t.Context(), false)
+	require.ErrorContains(t, err, "could not parse image ledger")
+
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s"})
+	require.NoError(t, err)
+
+	_, err = e.Repair(t.Context(), demoKey)
+	require.NoError(t, err)
+
+	require.NoError(t, e.Remove(t.Context(), demoKey, false))
+}
+
+// A ledger is seeded once, so not while the state of an instance does not
+// read: its image would stay off the record for good.
+func TestGC_Images_SeedWaitsForState(t *testing.T) {
+	e, f, _ := boxInstalled(t, "2.0.0")
+	recipes := e.recipes
+	e, _, _ = withEngine(t, f)
+	e.recipes = recipes
+	ledger := withLedger(e, f)
+
+	path := testStateDir + "/instances/ze0s/demo/state.json"
+
+	good, err := f.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, f.WriteFile(path, []byte("{"), 0o600))
+
+	_, err = e.GC(t.Context(), false)
+	require.Error(t, err)
+
+	_, err = f.Stat(testLedger)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	require.NoError(t, f.WriteFile(path, good, 0o600))
+	require.NoError(t, e.Remove(t.Context(), demoKey, false))
+
+	report, err := e.GC(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"image " + boxPinned2}, removedIDs(report))
+	assert.Empty(t, onLedger(t, ledger))
 }
 
 // The container of a running instance holds its image whatever state says,

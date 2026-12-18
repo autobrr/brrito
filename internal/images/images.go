@@ -106,7 +106,7 @@ func (l *Ledger) Read() (Record, error) {
 
 	var record Record
 	if err := json.Unmarshal(data, &record); err != nil {
-		return Record{}, errors.Wrap(err, "could not parse image ledger %s, which is safe to delete: brrito gc then knows of no image pulled before", l.path)
+		return Record{}, errors.Wrap(err, "could not parse image ledger %s, which is safe to delete: brrito gc then knows only the images instances run now", l.path)
 	}
 
 	if record.Schema < 1 {

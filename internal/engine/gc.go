@@ -3,10 +3,12 @@ package engine
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/autobrr/brrito/internal/host"
@@ -20,7 +22,9 @@ import (
 // Why a gc leaves an image that is on brrito's record and that no instance
 // runs.
 const (
-	leftInUse    = "a container uses it"
+	leftInUse = "a container uses it"
+	// With the tags.
+	leftTagged   = "it is tagged %s, and brrito tags no image"
 	leftNamed    = "it has another name, which keeps it"
 	leftNoPodman = "podman is not installed, so nothing can remove it"
 )
@@ -241,7 +245,22 @@ func (e *Engine) sweepImages(ctx context.Context, report *GC, used *uses, dryRun
 	return nil
 }
 
+// removeImage removes an image nothing of brrito's uses, unless someone
+// else has a use for it, which a dry run finds the same way.
 func (e *Engine) removeImage(ctx context.Context, report *GC, image string, dryRun bool) error {
+	reason, err := e.othersUse(ctx, image)
+	if err != nil {
+		return err
+	}
+
+	// It stays on the record: once they let go of it, it is brrito's to
+	// remove again.
+	if reason != "" {
+		report.Left = append(report.Left, GCLeft{Kind: resource.KindImage, ID: image, Reason: reason})
+
+		return nil
+	}
+
 	size, err := e.host.ImageSize(ctx, image)
 	if err != nil {
 		return errors.Wrap(err, "could not remove image: %s", image)
@@ -253,8 +272,8 @@ func (e *Engine) removeImage(ctx context.Context, report *GC, image string, dryR
 		return nil
 	}
 
-	// Never by force: an image a container was made of stays, whoever made
-	// the container.
+	// Never by force: an image a container was made of since the check
+	// stays, whoever made the container.
 	gone, err := e.host.RemoveImage(ctx, image)
 
 	switch {
@@ -275,6 +294,34 @@ func (e *Engine) removeImage(ctx context.Context, report *GC, image string, dryR
 	return e.ledger.Remove(image) //nolint:wrapcheck // The ledger names itself.
 }
 
+// othersUse returns why an image is not brrito's alone to remove, or
+// nothing when it is.
+//
+// A tag is a name someone else gave it: brrito pulls by digest, which
+// gives an image none. Asked to remove such an image by its digest, Podman
+// removes it tag and all when the tag is its only name.
+func (e *Engine) othersUse(ctx context.Context, image string) (string, error) {
+	tags, err := e.host.ImageTags(ctx, image)
+	if err != nil {
+		return "", errors.Wrap(err, "could not remove image: %s", image)
+	}
+
+	if len(tags) > 0 {
+		return fmt.Sprintf(leftTagged, strings.Join(tags, ", ")), nil
+	}
+
+	inUse, err := e.host.ImageInUse(ctx, image)
+	if err != nil {
+		return "", errors.Wrap(err, "could not remove image: %s", image)
+	}
+
+	if inUse {
+		return leftInUse, nil
+	}
+
+	return "", nil
+}
+
 // lock takes the apply lock for a change to an instance, which fails with
 // a message when it cannot. The ledger is seeded first thing under it:
 // before the change moves an instance off an image, or takes the instance
@@ -285,16 +332,13 @@ func (e *Engine) lock(message string) (func(), error) {
 		return nil, errors.Wrap(err, "%s", message)
 	}
 
+	// A ledger that does not read or write is a gc's to report. It stops
+	// no change to an app, most of which pull no image, and a pull fails
+	// on it by itself.
+	_ = e.seedImages()
+
 	// The kernel drops the lock with the process, so a failed unlock costs nothing.
-	release := func() { _ = unlock() }
-
-	if err := e.seedImages(); err != nil {
-		release()
-
-		return nil, err
-	}
-
-	return release, nil
+	return func() { _ = unlock() }, nil
 }
 
 // seedImages records the images the instances run in a ledger that was
@@ -325,11 +369,11 @@ func (e *Engine) seedImages() error {
 	var running []string
 
 	for _, key := range keys {
-		// An instance whose state does not read keeps its image off the
-		// record, which costs a gc that one image and stops no apply.
+		// A state that does not read may name an image. The seed waits for
+		// it, since a ledger is seeded once.
 		instance, err := e.state.FindByKey(key)
 		if err != nil {
-			continue
+			return nil //nolint:nilerr // The command that reads the state says so.
 		}
 
 		for _, r := range instance.Resources {

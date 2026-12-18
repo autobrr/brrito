@@ -68,6 +68,8 @@ type machine interface {
 	ImageExists(ctx context.Context, reference string) (bool, error)
 	PullImage(ctx context.Context, reference string) error
 	ImageSize(ctx context.Context, reference string) (int64, error)
+	ImageTags(ctx context.Context, reference string) ([]string, error)
+	ImageInUse(ctx context.Context, reference string) (bool, error)
 	RemoveImage(ctx context.Context, reference string) (bool, error)
 	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
 	QuadletErrors(ctx context.Context) ([]string, error)

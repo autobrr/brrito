@@ -38,6 +38,8 @@ type podmanMachine interface {
 	ImageExists(ctx context.Context, reference string) (bool, error)
 	PullImage(ctx context.Context, reference string) error
 	ImageSize(ctx context.Context, reference string) (int64, error)
+	ImageTags(ctx context.Context, reference string) ([]string, error)
+	ImageInUse(ctx context.Context, reference string) (bool, error)
 	RemoveImage(ctx context.Context, reference string) (bool, error)
 	QuadletCheck(ctx context.Context, name string, content []byte) (string, error)
 	QuadletErrors(ctx context.Context) ([]string, error)
@@ -171,11 +173,24 @@ func TestConformance_Podman_RemoveImage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Positive(t, size)
 
+		// A pull by digest tags nothing, and makes no container.
+		tags, err := h.ImageTags(ctx, testImage)
+		require.NoError(t, err)
+		assert.Empty(t, tags)
+
+		inUse, err := h.ImageInUse(ctx, testImage)
+		require.NoError(t, err)
+		assert.False(t, inUse)
+
 		// The container of a unit that runs holds the image.
 		require.NoError(t, h.MkdirAll(quadletDir, 0o755))
 		require.NoError(t, h.WriteFile(file, quadlet("brrito-conformance-held", testImage, false), 0o644))
 		require.NoError(t, h.ReloadUnits(ctx))
 		require.NoError(t, h.StartUnit(ctx, unit))
+
+		inUse, err = h.ImageInUse(ctx, testImage)
+		require.NoError(t, err)
+		assert.True(t, inUse)
 
 		gone, err = h.RemoveImage(ctx, testImage)
 		require.ErrorIs(t, err, ErrImageInUse)
@@ -639,8 +654,20 @@ func TestFake_RemoveImage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(42), size)
 
+	tags, err := f.ImageTags(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.Empty(t, tags)
+
+	inUse, err := f.ImageInUse(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.False(t, inUse)
+
 	// A container someone made holds the image, whether it runs or not.
 	f.HoldImage(testImage)
+
+	inUse, err = f.ImageInUse(t.Context(), byDigest)
+	require.NoError(t, err)
+	assert.True(t, inUse)
 
 	_, err = f.RemoveImage(t.Context(), byDigest)
 	require.ErrorIs(t, err, ErrImageInUse)
@@ -650,6 +677,10 @@ func TestFake_RemoveImage(t *testing.T) {
 	// An image with a second name loses the one it is removed by, and the
 	// image itself stays under the other.
 	f.TagImage(other)
+
+	tags, err = f.ImageTags(t.Context(), other)
+	require.NoError(t, err)
+	assert.Equal(t, []string{fakeTag}, tags)
 
 	gone, err := f.RemoveImage(t.Context(), other)
 	require.NoError(t, err)
@@ -661,6 +692,12 @@ func TestFake_RemoveImage(t *testing.T) {
 	f.RemovePackage(fakePodmanPackage)
 
 	_, err = f.ImageSize(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrNoPodman)
+
+	_, err = f.ImageTags(t.Context(), testImage)
+	require.ErrorIs(t, err, ErrNoPodman)
+
+	_, err = f.ImageInUse(t.Context(), testImage)
 	require.ErrorIs(t, err, ErrNoPodman)
 
 	_, err = f.RemoveImage(t.Context(), testImage)
@@ -878,8 +915,14 @@ func TestLocal_Podman_Output(t *testing.T) {
 	script := `#!/bin/sh
 case "$2" in
 rm) echo 'Untagged: ghcr.io/autobrr/autobrr@sha256:31e3'; [ -e ` + dir + `/named ] || echo 'Deleted: 164b5c6a230f';;
-inspect) echo 8712287;;
+inspect) case "$4" in
+  '{{.Size}}') echo 8712287;;
+  '{{.Id}}') echo 164b5c6a230f;;
+  *) [ -e ` + dir + `/named ] && echo '["docker.io/library/busybox:latest"]' || echo '[]';;
+  esac;;
+--all) echo 9f2a; [ -e ` + dir + `/held ] && echo 164b5c6a230f;;
 esac
+exit 0
 `
 	l := NewLocal()
 	l.podman = filepath.Join(dir, "podman")
@@ -891,12 +934,29 @@ esac
 	require.NoError(t, err)
 	assert.Equal(t, int64(8712287), size)
 
+	tags, err := l.ImageTags(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.Empty(t, tags)
+
+	inUse, err := l.ImageInUse(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.False(t, inUse)
+
 	gone, err := l.RemoveImage(t.Context(), testImage)
 	require.NoError(t, err)
 	assert.True(t, gone)
 
 	// An image with another name is untagged and not deleted.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "named"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "held"), nil, 0o600))
+
+	tags, err = l.ImageTags(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"docker.io/library/busybox:latest"}, tags)
+
+	inUse, err = l.ImageInUse(t.Context(), testImage)
+	require.NoError(t, err)
+	assert.True(t, inUse)
 
 	gone, err = l.RemoveImage(t.Context(), testImage)
 	require.NoError(t, err)
@@ -906,6 +966,12 @@ esac
 	cancel()
 
 	_, err = l.ImageSize(ctx, testImage)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = l.ImageTags(ctx, testImage)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = l.ImageInUse(ctx, testImage)
 	require.ErrorIs(t, err, context.Canceled)
 
 	_, err = l.RemoveImage(ctx, testImage)

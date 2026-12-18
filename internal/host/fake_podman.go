@@ -24,6 +24,9 @@ const (
 	// fakeImageSize is the size of an image nobody gave one.
 	fakeImageSize = 8 << 20
 
+	// fakeTag is the tag of an image TagImage gave one.
+	fakeTag = "localhost/tagged:latest"
+
 	// fakeNoImage is what Quadlet says of a file that names no image, the
 	// one mistake the fake's Quadlet knows.
 	fakeNoImage = "no Image or Rootfs key specified"
@@ -187,6 +190,53 @@ func (f *Fake) ImageSize(ctx context.Context, reference string) (int64, error) {
 	}
 
 	return fakeImageSize, nil
+}
+
+func (f *Fake) ImageTags(ctx context.Context, reference string) ([]string, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	key, err := f.storedImage(ctx, reference)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read tags of image: %s", reference)
+	}
+
+	if _, ok := f.tagged[key]; ok {
+		return []string{fakeTag}, nil
+	}
+
+	return nil, nil
+}
+
+func (f *Fake) ImageInUse(ctx context.Context, reference string) (bool, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	key, err := f.storedImage(ctx, reference)
+	if err != nil {
+		return false, errors.Wrap(err, "could not read containers of image: %s", reference)
+	}
+
+	return f.imageInUse(key), nil
+}
+
+// storedImage returns the key of an image the storage holds.
+func (f *Fake) storedImage(ctx context.Context, reference string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err //nolint:wrapcheck // The caller says what it asked.
+	}
+
+	if !f.hasPodman() {
+		return "", ErrNoPodman
+	}
+
+	key := imageKey(reference)
+
+	if _, ok := f.images[key]; !ok {
+		return "", errors.New("image not known")
+	}
+
+	return key, nil
 }
 
 func (f *Fake) RemoveImage(ctx context.Context, reference string) (bool, error) {

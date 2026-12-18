@@ -171,7 +171,7 @@ func TestStore_Sweep(t *testing.T) {
 	})
 }
 
-// failingRemove is a machine that cannot remove one path.
+// failingRemove is a machine that cannot remove what is at one path.
 type failingRemove struct {
 	*host.Fake
 
@@ -179,17 +179,21 @@ type failingRemove struct {
 }
 
 func (h *failingRemove) RemoveAll(name string) error {
-	if name == h.path {
+	if _, err := h.Lstat(name); err == nil && name == h.path {
 		return errors.New("device or resource busy")
 	}
 
 	return h.Fake.RemoveAll(name)
 }
 
-// A sweep that fails says what it removed until then.
+// A sweep that fails says what it removed until then. The artifact it could
+// not remove is under its staging name by then, where Add takes it for no
+// artifact and the next sweep removes it.
 func TestStore_Sweep_RemoveFails(t *testing.T) {
+	const staging = sweepOnly + ".partial"
+
 	f := sweepFixture(t)
-	s := NewStore(&failingRemove{Fake: f, path: sweepOnly}, nil, testDir, testCache)
+	s := NewStore(&failingRemove{Fake: f, path: staging}, nil, testDir, testCache)
 
 	swept, err := s.Sweep(t.Context(), keepOne, false)
 	require.EqualError(t, err, "could not remove artifact: "+sweepOnly+": device or resource busy")
@@ -199,7 +203,44 @@ func TestStore_Sweep_RemoveFails(t *testing.T) {
 	}, swept.Removed)
 
 	_, err = f.Stat(sweepOnly)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	_, err = f.Stat(staging)
 	require.NoError(t, err)
+
+	swept, err = NewStore(f, nil, testDir, testCache).Sweep(t.Context(), keepOne, false)
+	require.NoError(t, err)
+	assert.Contains(t, kinds(swept), KindStaging+" "+staging)
+
+	_, err = f.Stat(staging)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// What a killed Add left under an artifact's staging name is not in the way
+// of removing the artifact.
+func TestStore_Sweep_StagingInTheWay(t *testing.T) {
+	f := sweepFixture(t)
+	require.NoError(t, f.MkdirAll(sweepOnly+".partial/bin", 0o755))
+
+	swept, err := NewStore(f, nil, testDir, testCache).Sweep(t.Context(), keepOne, false)
+	require.NoError(t, err)
+	assert.Contains(t, kinds(swept), KindArtifact+" "+sweepOnly)
+
+	for _, gone := range []string{sweepOnly, sweepOnly + ".partial"} {
+		_, err = f.Stat(gone)
+		require.ErrorIs(t, err, fs.ErrNotExist, gone)
+	}
+}
+
+// kinds lists what a sweep removed, each as its kind and its path.
+func kinds(swept Sweep) []string {
+	out := make([]string, 0, len(swept.Removed))
+
+	for _, removed := range swept.Removed {
+		out = append(out, removed.Kind+" "+removed.Path)
+	}
+
+	return out
 }
 
 func TestTreeSize(t *testing.T) {

@@ -41,8 +41,13 @@ func CommandStatus(a *app) *cobra.Command {
 			return err
 		}
 
-		// Best effort, and for a person: a status that could not add up
-		// what is left over is still a status.
+		// The hint is for a person, and costs a walk of what is left over.
+		if out.json {
+			return nil
+		}
+
+		// Best effort: a status that could not add up what is left over is
+		// still a status.
 		if reclaimable, err := e.Reclaimable(cmd.Context()); err == nil && reclaimable > gcHint {
 			out.line("")
 			out.line("brrito gc would free %s", formatBytes(reclaimable))

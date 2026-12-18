@@ -34,8 +34,8 @@ gc reads the state of every instance before it removes anything. If one does not
 gc lists what it did not remove as `left`, with the reason:
 
 - Files and directories in the store or the cache that brrito did not make.
-- An image that a container outside brrito uses. gc runs `podman image rm` without `--force`, and Podman refuses.
-- An image that has another name. Podman removes only the name brrito pulled and keeps the image for the other one.
+- An image that a container outside brrito uses, running or stopped. gc never runs `podman image rm` with `--force`.
+- An image that has a tag. brrito pulls images by digest, which gives them no tag, so a tagged image is one you pulled or tagged yourself. Delete it with `podman rmi` when you no longer need it.
 
 ## Images pulled before this command existed
 

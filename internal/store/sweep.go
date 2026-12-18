@@ -255,6 +255,11 @@ func (s *Store) sweepApp(ctx context.Context, w *Sweeper, dir string, keep func(
 		entry := filepath.Join(dir, name)
 
 		mode, err := w.Info(entry)
+		// The staging directory of an artifact went with the artifact.
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
 		if err != nil {
 			return err
 		}
@@ -273,7 +278,7 @@ func (s *Store) sweepApp(ctx context.Context, w *Sweeper, dir string, keep func(
 		case keep(entry):
 			continue
 		default:
-			err = w.Remove(KindArtifact, entry)
+			err = s.sweepArtifact(w, entry)
 		}
 
 		if err != nil {
@@ -288,6 +293,42 @@ func (s *Store) sweepApp(ctx context.Context, w *Sweeper, dir string, keep func(
 	}
 
 	return w.Prune(dir)
+}
+
+// sweepArtifact removes an artifact under its staging name. Add takes a
+// directory of an artifact's name for the whole artifact, so one a killed
+// sweep had half removed would be installed as it is.
+func (s *Store) sweepArtifact(w *Sweeper, dir string) error {
+	if w.dryRun {
+		return w.Remove(KindArtifact, dir)
+	}
+
+	staging := dir + partialSuffix
+
+	// What a killed Add left there is in the way of the rename.
+	if _, err := s.files.Lstat(staging); err == nil {
+		if err := w.Remove(KindStaging, staging); err != nil {
+			return err
+		}
+	}
+
+	size, err := TreeSize(s.files, dir)
+	if err != nil {
+		return err
+	}
+
+	if err := s.files.Rename(dir, staging); err != nil {
+		return errors.Wrap(err, "could not remove %s: %s", KindArtifact, dir)
+	}
+
+	// From here the next sweep removes what this one does not.
+	if err := s.files.RemoveAll(staging); err != nil {
+		return errors.Wrap(err, "could not remove %s: %s", KindArtifact, dir)
+	}
+
+	w.Removed = append(w.Removed, Swept{Kind: KindArtifact, Path: dir, Bytes: size})
+
+	return nil
 }
 
 // sweepCache removes the files of one directory of the cache, each named by
