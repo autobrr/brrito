@@ -767,11 +767,16 @@ func TestInstall_HealthWait(t *testing.T) {
 	})
 
 	t.Run("refused", func(t *testing.T) {
-		e, f, _ := newEngine(t)
-		unhealthy(e, f)
+		// On a fake clock, since a slow machine can spend the millisecond
+		// before the first check, and the error then says the app was never
+		// asked.
+		synctest.Test(t, func(t *testing.T) {
+			e, f, _ := newEngine(t)
+			unhealthy(e, f)
 
-		_, err := e.Install(t.Context(), demoRequest)
-		require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1ms: could not reach: http://127.0.0.1:7474/healthz: connection refused")
+			_, err := e.Install(t.Context(), demoRequest)
+			require.EqualError(t, err, "instance ze0s/demo did not become healthy within 1ms: could not reach: http://127.0.0.1:7474/healthz: connection refused")
+		})
 	})
 
 	t.Run("canceled", func(t *testing.T) {
