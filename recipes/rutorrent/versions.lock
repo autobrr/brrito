@@ -1,0 +1,30 @@
+schema = 1
+
+# ruTorrent has no build of its own: a release is its tag, and the download
+# is the tarball GitHub makes of it, the same for every architecture.
+
+[[version]]
+version = "5.3.29"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/Novik/ruTorrent/archive/refs/tags/v5.3.29.tar.gz"
+sha256 = "b857f6a1628e18081e91792af662fa543579242d24d4a0f1a79af9ecb1c6b7bd"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/Novik/ruTorrent/archive/refs/tags/v5.3.29.tar.gz"
+sha256 = "b857f6a1628e18081e91792af662fa543579242d24d4a0f1a79af9ecb1c6b7bd"
+
+[[version]]
+version = "5.3.28"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/Novik/ruTorrent/archive/refs/tags/v5.3.28.tar.gz"
+sha256 = "94cdf527d6702ea361ad398a343a4c97240e3432836a50a94649699323cca7c9"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/Novik/ruTorrent/archive/refs/tags/v5.3.28.tar.gz"
+sha256 = "94cdf527d6702ea361ad398a343a4c97240e3432836a50a94649699323cca7c9"

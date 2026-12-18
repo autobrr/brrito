@@ -1033,7 +1033,7 @@ func TestCatalog_Rtorrent(t *testing.T) {
 
 	// The owner's config is in rTorrent's own syntax, so nothing of the
 	// instance goes into it, and it never opens a second socket.
-	require.Len(t, r.Files, 1)
+	require.Len(t, r.Files, 2)
 	assert.Equal(t, "{{config_dir}}/rtorrent.rc", r.Files[0].Path)
 	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
 	assert.Equal(t, recipe.FileFormatText, r.Files[0].Format)
@@ -1046,6 +1046,165 @@ func TestCatalog_Rtorrent(t *testing.T) {
 		if !strings.HasPrefix(line, "#") {
 			assert.NotContains(t, line, "scgi", "a line that is no comment")
 		}
+	}
+}
+
+// rTorrent runs scripts of ruTorrent's plugins itself, which read ruTorrent's
+// settings from the environment they inherit. So rTorrent's unit names the
+// same profile and socket ruTorrent's does, in its own config directory.
+func TestCatalog_Rtorrent_RutorrentProfile(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	rtorrent, err := c.FindByName("rtorrent")
+	require.NoError(t, err)
+
+	rutorrent, err := c.FindByName("rutorrent")
+	require.NoError(t, err)
+
+	const dir = "/home/ze0s/.config/rtorrent"
+
+	render := func(r *recipe.Recipe, values map[string]string) map[string]string {
+		env := make(map[string]string)
+
+		for name, text := range r.Service.Env {
+			if !strings.HasPrefix(name, "RU_") {
+				continue
+			}
+
+			value, err := recipe.Render(text, values)
+			require.NoError(t, err, name)
+
+			env[name] = value
+		}
+
+		return env
+	}
+
+	want := map[string]string{
+		"RU_LOG_FILE":       dir + "/rutorrent/errors.log",
+		"RU_PROFILE_MASK":   "0700",
+		"RU_PROFILE_PATH":   dir + "/rutorrent",
+		"RU_SCGI_HOST":      "unix://" + dir + "/rpc.socket",
+		"RU_SCGI_PORT":      "0",
+		"RU_TEMP_DIRECTORY": dir + "/rutorrent/tmp",
+	}
+
+	assert.Equal(t, want, render(rtorrent, map[string]string{recipe.VarConfigDir: dir}))
+	assert.Equal(t, want, render(rutorrent, map[string]string{recipe.VarConfigDirOf("rtorrent"): dir}))
+
+	// PHP on Debian and Ubuntu hands a script no environment unless it is
+	// told to, by a file each reads beside the machine's own.
+	for _, r := range []*recipe.Recipe{rtorrent, rutorrent} {
+		assert.Equal(t, ":{{config_dir}}/php", r.Service.Env["PHP_INI_SCAN_DIR"], r.Name)
+
+		n := slices.IndexFunc(r.Files, func(file recipe.File) bool { return file.Path == "{{config_dir}}/php/environment.ini" })
+		require.GreaterOrEqual(t, n, 0, r.Name)
+		assert.Equal(t, recipe.FileModeManaged, r.Files[n].Mode, r.Name)
+		assert.Contains(t, r.Templates[r.Files[n].Template], "\nvariables_order = \"EGPCS\"\n", r.Name)
+	}
+
+	// The profile is the owner's alone: it holds tracker logins. ruTorrent
+	// expects the directory of the .torrent files to be there.
+	for _, path := range []string{"{{config_dir}}/rutorrent", "{{config_dir}}/rutorrent/torrents"} {
+		n := slices.IndexFunc(rtorrent.Dirs, func(d recipe.Dir) bool { return d.Path == path })
+		require.GreaterOrEqual(t, n, 0, path)
+		assert.Equal(t, os.FileMode(0o700), rtorrent.Dirs[n].Perm.Or(0o755), path)
+	}
+}
+
+func TestCatalog_Rutorrent(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("rutorrent")
+	require.NoError(t, err)
+
+	// It drives an rTorrent of its owner, which it names.
+	assert.Equal(t, []string{"rtorrent"}, r.Requires)
+	assert.Equal(t, recipe.Input{
+		Type:        recipe.InputTypeInstance,
+		Provides:    "rtorrent",
+		Description: "Name of the rTorrent instance of the same owner that this web UI drives",
+		Default:     "rtorrent",
+	}, r.Inputs["rtorrent"])
+
+	// The download is PHP and JavaScript: no program, and no container.
+	assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default)
+	assert.Empty(t, r.Source.Prebuilt.Bins)
+	assert.Nil(t, r.Source.Image)
+	assert.Nil(t, r.Source.Build)
+
+	// Each release runs the PHP it ships, and the service of its package
+	// is stopped: every instance runs a PHP-FPM of its own.
+	for release, php := range map[string]string{
+		"debian-12":    "8.2",
+		"debian-13":    "8.4",
+		"ubuntu-22.04": "8.1",
+		"ubuntu-24.04": "8.3",
+		"ubuntu-26.04": "8.5",
+	} {
+		assert.Equal(t, map[string]string{"php": php}, r.Release[release], release)
+
+		packages, err := r.Apt.For(release)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ca-certificates", "curl", "php" + php + "-fpm", "php" + php + "-curl", "php" + php + "-mbstring", "php" + php + "-sqlite3", "php" + php + "-xml", "php" + php + "-zip"}, packages, release)
+
+		assert.Equal(t, "php"+php+"-fpm.service", r.Apt.Stop["php"+php+"-fpm"], release)
+
+		exec, err := recipe.Render(r.Service.Exec, map[string]string{"release.php": php, recipe.VarConfigDir: "/home/ze0s/.config/rutorrent"})
+		require.NoError(t, err)
+		assert.Equal(t, "/usr/sbin/php-fpm"+php+" --nodaemonize --fpm-config /home/ze0s/.config/rutorrent/php-fpm.conf", exec)
+	}
+
+	assert.Len(t, r.Apt.Stop, 5)
+	assert.True(t, r.Service.Notify)
+	assert.Equal(t, &recipe.Health{Socket: "{{php_socket}}"}, r.Health)
+
+	// ruTorrent has no login, and whoever reaches it runs programs as its
+	// owner. The proxy's login stays on every path, and the directories
+	// that are not for a browser answer with a 404.
+	assert.Equal(t, &recipe.Route{
+		RequireAuth: true,
+		PHP:         &recipe.RoutePHP{Root: "{{files}}/ruTorrent-{{version}}", Deny: []string{"/conf", "/share", "/tests"}},
+	}, r.Route)
+
+	// The tarball of a tag is the same on every architecture, and unpacks
+	// into a directory named after the version.
+	require.Len(t, r.Lock.Versions, 2)
+
+	for _, version := range r.Lock.Versions {
+		require.Len(t, version.Prebuilt, 2, version.Version)
+
+		for n, arch := range []string{"amd64", "arm64"} {
+			assert.Equal(t, recipe.Artifact{
+				Arch:   arch,
+				URL:    "https://github.com/Novik/ruTorrent/archive/refs/tags/v" + version.Version + ".tar.gz",
+				SHA256: version.Prebuilt[0].SHA256,
+			}, version.Prebuilt[n], version.Version)
+		}
+	}
+
+	// The browser holds the proxy's login, so PHP runs a check ahead of
+	// every script that refuses a request another site made. rTorrent's
+	// PHP, which answers no browser, runs none.
+	assert.Equal(t, "{{config_dir}}/php/guard.php", r.Service.Env["RUTORRENT_GUARD"])
+	assert.Contains(t, r.Templates["templates/environment.ini"], "\nauto_prepend_file = ${RUTORRENT_GUARD}\n")
+	assert.Contains(t, r.Templates["templates/guard.php"], "HTTP_SEC_FETCH_SITE")
+	assert.True(t, slices.ContainsFunc(r.Files, func(file recipe.File) bool {
+		return file.Path == "{{config_dir}}/php/guard.php" && file.Mode == recipe.FileModeManaged
+	}))
+
+	rtorrent, err := c.FindByName("rtorrent")
+	require.NoError(t, err)
+	assert.NotContains(t, rtorrent.Templates["templates/environment.ini"], "auto_prepend_file")
+
+	// PHP-FPM listens where the proxy is told, for the proxy's user alone,
+	// and hands its environment to PHP: that is where ruTorrent's settings
+	// are.
+	pool := r.Templates["templates/php-fpm.conf"]
+	for _, line := range []string{"listen = ${RUTORRENT_SOCKET}", "listen.mode = 0600", "listen.acl_users = ${RUTORRENT_PROXY_USER}", "clear_env = no"} {
+		assert.Contains(t, pool, "\n"+line+"\n")
 	}
 }
 

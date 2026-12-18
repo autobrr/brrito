@@ -1,0 +1,149 @@
+schema      = 1
+name        = "rutorrent"
+description = "Web UI for rTorrent"
+homepage    = "https://github.com/Novik/ruTorrent"
+requires    = ["rtorrent"]
+
+# ruTorrent drives one rTorrent, over the socket in that instance's config
+# directory. The directory is the owner's alone, and ruTorrent's PHP runs as
+# the same owner, so it is let in where no other user is. brrito refuses a
+# name that is no rTorrent of this owner.
+[inputs.rtorrent]
+type        = "instance"
+provides    = "rtorrent"
+description = "Name of the rTorrent instance of the same owner that this web UI drives"
+default     = "rtorrent"
+
+# The PHP each release ships, which names PHP-FPM's program and packages.
+[release]
+"debian-12"    = { php = "8.2" }
+"debian-13"    = { php = "8.4" }
+"ubuntu-22.04" = { php = "8.1" }
+"ubuntu-24.04" = { php = "8.3" }
+"ubuntu-26.04" = { php = "8.5" }
+
+# ruTorrent fetches feeds and .torrent files with the curl program, over TLS.
+#
+# PHP-FPM's package brings PHP's command line too, which rTorrent runs
+# ruTorrent's scripts with. Beside PHP's own extensions, ruTorrent wants
+# curl, mbstring and xml, and its geoip and source plugins sqlite3 and zip.
+#
+# The programs of single plugins are left to the admin: mediainfo, ffmpeg
+# for screenshots, sox for spectrogram, unzip and unrar for unpack. A plugin
+# whose program is missing says so in ruTorrent's log and stays off, and
+# comes on once the program is installed.
+[apt]
+packages = ["ca-certificates", "curl"]
+
+[apt.release]
+"debian-12"    = ["php8.2-fpm", "php8.2-curl", "php8.2-mbstring", "php8.2-sqlite3", "php8.2-xml", "php8.2-zip"]
+"debian-13"    = ["php8.4-fpm", "php8.4-curl", "php8.4-mbstring", "php8.4-sqlite3", "php8.4-xml", "php8.4-zip"]
+"ubuntu-22.04" = ["php8.1-fpm", "php8.1-curl", "php8.1-mbstring", "php8.1-sqlite3", "php8.1-xml", "php8.1-zip"]
+"ubuntu-24.04" = ["php8.3-fpm", "php8.3-curl", "php8.3-mbstring", "php8.3-sqlite3", "php8.3-xml", "php8.3-zip"]
+"ubuntu-26.04" = ["php8.5-fpm", "php8.5-curl", "php8.5-mbstring", "php8.5-sqlite3", "php8.5-xml", "php8.5-zip"]
+
+# The package starts a PHP-FPM of its own, as www-data, which serves nothing
+# here: each instance runs its own, as its owner. brrito stops that service
+# when it is brrito that installs the package. On a machine that had the
+# package, the service is the admin's and stays as it is.
+[apt.stop]
+"php8.1-fpm" = "php8.1-fpm.service"
+"php8.2-fpm" = "php8.2-fpm.service"
+"php8.3-fpm" = "php8.3-fpm.service"
+"php8.4-fpm" = "php8.4-fpm.service"
+"php8.5-fpm" = "php8.5-fpm.service"
+
+# ruTorrent is PHP and JavaScript, with nothing to compile and no program of
+# its own: the download is the tarball of its tag, and the release's PHP-FPM
+# runs it.
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = []
+
+# PHP-FPM's config and log. Nothing of ruTorrent's own is kept here: its
+# profile is with the rTorrent it drives.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+[[dir]]
+path = "{{config_dir}}/php"
+perm = "0700"
+
+# Neither file takes a value: PHP-FPM reads what differs between instances
+# from the unit's environment.
+[[file]]
+path     = "{{config_dir}}/php-fpm.conf"
+template = "templates/php-fpm.conf"
+format   = "text"
+mode     = "managed"
+perm     = "0600"
+
+[[file]]
+path     = "{{config_dir}}/php/environment.ini"
+template = "templates/environment.ini"
+format   = "text"
+mode     = "managed"
+perm     = "0600"
+
+# Run ahead of every script, by environment.ini. It refuses a request that
+# another site made: the proxy's login is in the browser, which sends it with
+# any request to this address, and ruTorrent's own check is off in a config
+# that is root's.
+[[file]]
+path     = "{{config_dir}}/php/guard.php"
+template = "templates/guard.php"
+format   = "text"
+mode     = "managed"
+perm     = "0600"
+
+# The release's PHP-FPM, as the owner, with a pool of this instance alone. It
+# tells systemd when it listens.
+[service]
+exec   = "/usr/sbin/php-fpm{{release.php}} --nodaemonize --fpm-config {{config_dir}}/php-fpm.conf"
+notify = true
+
+# ruTorrent's config.php is in the download, which is root's and the same
+# for every instance. It takes what differs from the environment, in the
+# RU_ variables, and PHP reads environment.ini beside the machine's own
+# settings to hand them on.
+#
+# The profile holds ruTorrent's settings, the .torrent files it was given
+# and the tracker logins of its loginmgr plugin. It is outside the directory
+# the proxy serves, in the config directory of the rTorrent, which is the
+# owner's alone. rTorrent runs scripts of ruTorrent's plugins itself, which
+# read and write the same profile, and names the same place in its own
+# environment.
+[service.env]
+PHP_INI_SCAN_DIR     = ":{{config_dir}}/php"
+RUTORRENT_FPM_LOG    = "{{config_dir}}/php-fpm.log"
+RUTORRENT_GUARD      = "{{config_dir}}/php/guard.php"
+RUTORRENT_PROXY_USER = "{{proxy_user}}"
+RUTORRENT_SOCKET     = "{{php_socket}}"
+RU_LOG_FILE          = "{{config_dir_of.rtorrent}}/rutorrent/errors.log"
+RU_PROFILE_MASK      = "0700"
+RU_PROFILE_PATH      = "{{config_dir_of.rtorrent}}/rutorrent"
+RU_SCGI_HOST         = "unix://{{config_dir_of.rtorrent}}/rpc.socket"
+RU_SCGI_PORT         = "0"
+RU_TEMP_DIRECTORY    = "{{config_dir_of.rtorrent}}/rutorrent/tmp"
+
+# PHP-FPM is up once it listens for the proxy. Whether rTorrent answers is
+# rTorrent's own check.
+[health]
+socket = "{{php_socket}}"
+
+# ruTorrent has no login, and whoever reaches it has rTorrent write a file
+# wherever the owner can, which is as good as a shell of the owner's. The proxy's login is the only one in front of it, so an
+# instance cannot turn it off. With no proxy on the machine, nothing serves
+# ruTorrent at all.
+[route]
+require_auth = true
+
+# The proxy serves the download as it was unpacked. conf holds config.php,
+# share is where the profile would be if it were not moved, and tests is
+# upstream's test suite. None is for a browser.
+[route.php]
+root = "{{files}}/ruTorrent-{{version}}"
+deny = ["/conf", "/share", "/tests"]

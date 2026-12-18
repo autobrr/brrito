@@ -85,6 +85,10 @@ type Request struct {
 	// installed. A dry run of several instances sets it for one whose
 	// provider is planned ahead of it, and so is not on the machine yet.
 	Provided []string
+	// Ahead holds the instances of the same owner that a dry run plans
+	// ahead of this one, by name, with what the recipe of each provides. An
+	// input that names one of them is held to it.
+	Ahead map[string][]string
 	// Proxy names the recipe of the proxy among what Provided stands for.
 	// brrito ships more than one kind, and a dry run shows the route as the
 	// kind that is planned writes it. With none, it is the first proxy of
@@ -106,6 +110,9 @@ type Request struct {
 type instance struct {
 	// asRuns is the request's: the build is the one state recorded.
 	asRuns bool
+	// ahead is the request's: the instances of the same owner that are
+	// planned ahead of this one, and what each provides.
+	ahead map[string][]string
 
 	key    state.Key
 	recipe *recipe.Recipe
@@ -204,6 +211,7 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 
 	i := &instance{
 		asRuns:   req.asRuns,
+		ahead:    req.Ahead,
 		key:      key,
 		recipe:   r,
 		source:   source,
@@ -286,6 +294,12 @@ func (e *Engine) setValues(i *instance) {
 
 	for name, value := range i.inputs {
 		i.values[recipe.VarInput(name)] = value
+
+		// The instance an input names is the same owner's, so its config
+		// directory is beside this one's.
+		if i.recipe.Inputs[name].Type == recipe.InputTypeInstance {
+			i.values[recipe.VarConfigDirOf(name)] = configDir(i.owner, value)
+		}
 	}
 
 	for name, value := range i.variants {
@@ -648,7 +662,12 @@ func (e *Engine) link(key state.Key) string {
 
 // configDir is where the app keeps its config and data.
 func (i *instance) configDir() string {
-	return filepath.Join(i.owner.Home, ".config", i.key.Name)
+	return configDir(i.owner, i.key.Name)
+}
+
+// configDir is where an instance of an owner keeps its config and data.
+func configDir(owner host.User, name string) string {
+	return filepath.Join(owner.Home, ".config", name)
 }
 
 // unitName is the systemd unit brrito writes for an instance. The prefix keeps
@@ -1222,6 +1241,10 @@ func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, inp
 		recorded, isRecorded = i.recorded.Inputs[name]
 	}
 
+	if input.Type == recipe.InputTypeInstance {
+		return e.resolveNamed(i, name, input, asked[name], recorded)
+	}
+
 	if value, ok := asked[name]; ok {
 		if input.Type != recipe.InputTypePort {
 			// The value reaches config files, the unit, and the terminal
@@ -1256,6 +1279,64 @@ func (e *Engine) resolveInput(ctx context.Context, i *instance, name string, inp
 	}
 
 	return value, nil
+}
+
+// resolveNamed picks the value of an instance input, the name of another
+// instance: what the request sets, then what state recorded, then the
+// recipe's default.
+//
+// A name that is new to the instance has to be an instance of the same
+// owner whose recipe provides what the input asks for. One user's app is
+// never wired to another user's. A name the instance already has is not
+// asked again, as with what it requires: refusing the instance would only
+// keep brrito from reporting on it and repairing it.
+func (e *Engine) resolveNamed(i *instance, name string, input recipe.Input, asked, recorded string) (string, error) {
+	value := cmp.Or(asked, recorded)
+	if value == "" {
+		value, _ = input.DefaultString()
+	}
+
+	if value == "" {
+		return "", errors.Invalid("input '%s' has no default and needs the name of an instance that provides %s", name, input.Provides)
+	}
+
+	if value == recorded {
+		return value, nil
+	}
+
+	if !recipe.IsInstanceName(value) {
+		return "", errors.Invalid("input '%s' is '%s', which is no name of an instance", name, value)
+	}
+
+	others, err := e.others(i.key)
+	if err != nil {
+		return "", err
+	}
+
+	for _, other := range others {
+		if other.key.Name != value {
+			continue
+		}
+
+		if other.key.Owner != i.key.Owner {
+			return "", errors.Invalid("input '%s' names %s, which is not %s's: an app uses an instance of its own owner", name, other.key, i.key.Owner)
+		}
+
+		if !slices.Contains(other.recipe.Provides, input.Provides) {
+			return "", errors.Invalid("input '%s' names %s, an install of %s, which does not provide %s", name, other.key, other.recipe.Name, input.Provides)
+		}
+
+		return value, nil
+	}
+
+	// A dry run plans this one as if the instances ahead of it were there.
+	// It is told their names and what they provide, and the apply itself
+	// asks again once they are installed.
+	if slices.Contains(i.ahead[value], input.Provides) {
+		return value, nil
+	}
+
+	return "", errors.Invalid("input '%s' names '%s', and %s has no instance of that name that provides %s: install one first, or name another with --set %s=<name>", name, value, i.key.Owner, input.Provides, name)
 }
 
 // keptPort returns the port a port input keeps from state: the request

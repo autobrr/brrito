@@ -38,15 +38,17 @@ func rtorrentSocket(name string) string {
 	return ownerHome + "/.config/" + name + "/rpc.socket"
 }
 
-// xmlrpcCall is one XML-RPC call with no arguments over SCGI on a Unix
-// socket, which is how ruTorrent talks to rTorrent. It prints the value of
-// the answer. perl is on every Debian and Ubuntu, in a package dpkg itself
+// xmlrpcCall is one XML-RPC call over SCGI on a Unix socket, which is how
+// ruTorrent talks to rTorrent. Its arguments are strings, and none of the
+// ones a test passes has a character XML keeps for itself. It prints the
+// value of the answer. perl is on every Debian and Ubuntu, in a package dpkg itself
 // needs, where bash opens no Unix socket and the image has no curl.
 const xmlrpcCall = `perl - "$@" <<'EOF'
 use IO::Socket::UNIX;
 
-my ($path, $method) = @ARGV;
-my $body = "<?xml version=\"1.0\"?><methodCall><methodName>$method</methodName><params/></methodCall>";
+my ($path, $method, @args) = @ARGV;
+my $params = join "", map { "<param><value><string>$_</string></value></param>" } @args;
+my $body = "<?xml version=\"1.0\"?><methodCall><methodName>$method</methodName><params>$params</params></methodCall>";
 my $head = "CONTENT_LENGTH\0" . length($body) . "\0" . "SCGI\0" . "1\0";
 
 my $socket = IO::Socket::UNIX->new(Peer => $path) or die "could not connect to $path: $!\n";
@@ -61,20 +63,27 @@ EOF
 
 // call is the shell command of one XML-RPC call to a socket, as a user of
 // the machine, or as root when no user is named.
-func call(socket, method, user string) string {
+func call(socket, method, user string, args ...string) string {
 	as := ""
 	if user != "" {
 		as = "runuser -u " + user + " -- "
 	}
 
-	return "set -- " + socket + " " + method + "; " + as + xmlrpcCall
+	words := make([]string, 0, 2+len(args))
+	words = append(words, socket, method)
+
+	for _, arg := range args {
+		words = append(words, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
+	}
+
+	return "set -- " + strings.Join(words, " ") + "; " + as + xmlrpcCall
 }
 
 // xmlrpc asks the rTorrent of an instance for a value, as its owner.
-func xmlrpc(t *testing.T, instance *incus.Instance, name, method string) string {
+func xmlrpc(t *testing.T, instance *incus.Instance, name, method string, args ...string) string {
 	t.Helper()
 
-	return sh(t, instance, call(rtorrentSocket(name), method, owner))
+	return sh(t, instance, call(rtorrentSocket(name), method, owner, args...))
 }
 
 // answers waits until the rTorrent of an instance answers on its socket
@@ -447,6 +456,12 @@ func TestRtorrentBuild(t *testing.T) {
 		answers(t, instance, "rtorrent")
 		assertUp(t, instance, "rtorrent")
 		assert.NotEqual(t, before, sh(t, instance, run), "systemd did not start rTorrent again")
+	})
+
+	// ruTorrent drives the rTorrent that was compiled here, which runs
+	// ruTorrent's scripts with the release's PHP.
+	step(t, "rutorrent", func(t *testing.T) {
+		rutorrentBehind(t, instance, behindNginx, "rtorrent", true)
 	})
 
 	step(t, "remove", func(t *testing.T) {

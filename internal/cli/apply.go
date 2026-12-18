@@ -479,6 +479,7 @@ func (a *app) plans(ctx context.Context, e engineService, entries []desired.Inst
 	for n, entry := range entries {
 		req := request(entry, nil, secretEnv(a.environ))
 		req.Provided = providedBy(e, entries[:n], entry.Owner)
+		req.Ahead = aheadOf(e, entries[:n], entry.Owner)
 		req.Proxy = proxyAmong(e, entries[:n])
 		req.Leaving = leaving
 
@@ -512,6 +513,25 @@ func providedBy(e engineService, entries []desired.Instance, owner string) []str
 	}
 
 	return provided
+}
+
+// aheadOf returns the entries of an owner by name, with what the recipe of
+// each provides, for an entry of the same owner that names one of them as
+// the instance it drives.
+func aheadOf(e engineService, entries []desired.Instance, owner string) map[string][]string {
+	ahead := make(map[string][]string)
+
+	for _, entry := range entries {
+		if entry.Owner != owner {
+			continue
+		}
+
+		if r, err := e.Recipe(entry.Recipe); err == nil {
+			ahead[entry.Key().Name] = r.Provides
+		}
+	}
+
+	return ahead
 }
 
 // proxyAmong names the recipe of the proxy among the entries, or none.

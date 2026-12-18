@@ -788,6 +788,79 @@ func TestFromState_BasicAuth(t *testing.T) {
 
 // An entry that runs from an image waits for what runs a container, which
 // its recipe does not name. The same recipe from a download waits for none.
+// An entry that names the instance it drives waits for that entry, where
+// another one ahead of it provides the same.
+func TestOrdered_Named(t *testing.T) {
+	recipes := map[string]*recipe.Recipe{
+		"client": {Name: "client", Provides: []string{"torrent-client"}},
+		"ui": {Name: "ui", Requires: []string{"torrent-client"}, Inputs: map[string]recipe.Input{
+			"client": {Type: recipe.InputTypeInstance, Provides: "torrent-client", Default: "client"},
+			"host":   {Type: recipe.InputTypeString, Default: "client2"},
+		}},
+	}
+
+	find := func(name string) (*recipe.Recipe, error) {
+		return recipes[name], nil
+	}
+
+	tests := []struct {
+		name    string
+		entries []Instance
+		want    []string
+	}{
+		{
+			name: "the_default",
+			entries: []Instance{
+				{Recipe: "client", Owner: "ze0s", Name: "other"},
+				{Recipe: "ui", Owner: "ze0s"},
+				{Recipe: "client", Owner: "ze0s"},
+			},
+			want: []string{"ze0s/other", "ze0s/client", "ze0s/ui"},
+		},
+		{
+			name: "the_one_it_sets",
+			entries: []Instance{
+				{Recipe: "client", Owner: "ze0s"},
+				{Recipe: "ui", Owner: "ze0s", Set: map[string]string{"client": "client2"}},
+				{Recipe: "client", Owner: "ze0s", Name: "client2"},
+			},
+			want: []string{"ze0s/client", "ze0s/client2", "ze0s/ui"},
+		},
+		{
+			// The name is of an instance on the machine, or of none, which
+			// the engine says.
+			name: "a_name_that_is_no_entry",
+			entries: []Instance{
+				{Recipe: "ui", Owner: "ze0s", Set: map[string]string{"client": "elsewhere"}},
+				{Recipe: "client", Owner: "ze0s"},
+			},
+			want: []string{"ze0s/client", "ze0s/ui"},
+		},
+		{
+			name: "another_owners_entry_of_that_name",
+			entries: []Instance{
+				{Recipe: "client", Owner: "ze0s", Name: "mine"},
+				{Recipe: "ui", Owner: "ze0s", Set: map[string]string{"client": "mine"}},
+				{Recipe: "client", Owner: "bob"},
+			},
+			want: []string{"ze0s/mine", "ze0s/ui", "bob/client"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ordered, err := Ordered(tt.entries, find, nil)
+			require.NoError(t, err)
+
+			keys := make([]string, 0, len(ordered))
+			for _, entry := range ordered {
+				keys = append(keys, entry.Key().String())
+			}
+
+			assert.Equal(t, tt.want, keys)
+		})
+	}
+}
+
 func TestOrdered_Image(t *testing.T) {
 	recipes := map[string]*recipe.Recipe{
 		"podman": {Name: "podman", Provides: []string{recipe.CapabilityContainerRuntime}},

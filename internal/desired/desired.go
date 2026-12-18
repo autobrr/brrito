@@ -363,7 +363,40 @@ func (o *ordering) ready(n int) bool {
 		}
 	}
 
+	// An entry that names an instance waits for that one, whatever else
+	// provides the same. A name that is no entry is of what is installed.
+	for _, name := range o.names(n) {
+		for m, entry := range o.entries {
+			if m != n && !o.placed[m] && entry.Owner == o.entries[n].Owner && entry.Key().Name == name {
+				return false
+			}
+		}
+	}
+
 	return true
+}
+
+// names returns the instances entry n names in its inputs: what the entry
+// sets, or the recipe's default.
+func (o *ordering) names(n int) []string {
+	var names []string
+
+	for _, input := range slices.Sorted(maps.Keys(o.recipes[n].Inputs)) {
+		if o.recipes[n].Inputs[input].Type != recipe.InputTypeInstance {
+			continue
+		}
+
+		name := o.entries[n].Set[input]
+		if name == "" {
+			name, _ = o.recipes[n].Inputs[input].DefaultString()
+		}
+
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+
+	return names
 }
 
 // next returns the first entry without a place that is ready for one, or -1

@@ -22,6 +22,9 @@ type installed struct {
 	// since an upgrade or a repair builds again.
 	builder   string
 	resources []state.Resource
+	// uses names the instances that inputs of the instance name, which
+	// are its owner's.
+	uses []string
 }
 
 // requires returns the capabilities the instance cannot run without.
@@ -62,12 +65,21 @@ func (e *Engine) others(self state.Key) ([]installed, error) {
 			continue
 		}
 
+		var uses []string
+
+		for name, input := range r.Inputs {
+			if value := other.Inputs[name]; input.Type == recipe.InputTypeInstance && value != "" {
+				uses = append(uses, value)
+			}
+		}
+
 		others = append(others, installed{
 			key:       key,
 			recipe:    r,
 			source:    r.RanFrom(other.Source),
 			builder:   other.Inputs[recipe.SetBuilder],
 			resources: other.Resources,
+			uses:      uses,
 		})
 	}
 
@@ -225,6 +237,15 @@ func (e *Engine) checkRequired(key state.Key, instance *state.Instance, gone []s
 	}
 
 	others = slices.DeleteFunc(others, func(other installed) bool { return slices.Contains(gone, other.key) })
+
+	// An instance that names this one uses it and no other, whatever else
+	// provides the same.
+	for _, other := range others {
+		if other.key.Owner == key.Owner && slices.Contains(other.uses, key.Name) {
+			return errors.Invalid("%s uses %s: remove %s first, or have it use another", other.key, key, other.key)
+		}
+	}
+
 	self := installed{key: key, recipe: r, source: r.RanFrom(instance.Source), builder: instance.Inputs[recipe.SetBuilder]}
 	all := append([]installed{self}, others...)
 

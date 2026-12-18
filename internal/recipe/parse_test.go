@@ -290,7 +290,7 @@ func TestParse_Errors(t *testing.T) {
 		{
 			name:    "unknown_input_type",
 			edit:    replace("recipe.toml", "[inputs.api_key]\ntype = \"string\"", "[inputs.api_key]\ntype = \"password\""),
-			wantErr: "input api_key: unknown type 'password': must be string or port",
+			wantErr: "input api_key: unknown type 'password': must be string, port or instance",
 		},
 		{
 			name:    "port_default_out_of_range",

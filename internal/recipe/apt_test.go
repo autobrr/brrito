@@ -199,3 +199,38 @@ func TestApt_For(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"sqlite3"}, got)
 }
+
+// A package that starts a service of its own can name it, for brrito to
+// stop where it installs the package.
+func TestParse_Apt_Stop(t *testing.T) {
+	files := withApt()
+	files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[source]\n", "[apt.stop]\nlibsqlite3-0 = \"sqlite.service\"\nlibicu76 = \"icu7.6.service\"\n\n[source]\n", 1)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"libsqlite3-0": "sqlite.service", "libicu76": "icu7.6.service"}, got.Apt.Stop)
+}
+
+func TestParse_Apt_Stop_Errors(t *testing.T) {
+	tests := []struct {
+		name    string
+		stop    string
+		wantErr string
+	}{
+		{name: "a_package_the_recipe_does_not_list", stop: `nginx = "nginx.service"`, wantErr: "apt.stop names 'nginx', which is no package apt lists"},
+		{name: "no_unit", stop: `libicu76 = ""`, wantErr: "apt.stop libicu76: invalid unit ''"},
+		{name: "a_timer", stop: `libicu76 = "icu.timer"`, wantErr: "apt.stop libicu76: invalid unit 'icu.timer': must be a .service unit"},
+		{name: "a_path", stop: `libicu76 = "../icu.service"`, wantErr: "apt.stop libicu76: invalid unit '../icu.service'"},
+		{name: "an_option", stop: `libicu76 = "--all.service"`, wantErr: "apt.stop libicu76: invalid unit '--all.service'"},
+		{name: "a_unit_of_brritos", stop: `libicu76 = "brrito-qui.service"`, wantErr: "apt.stop libicu76: unit 'brrito-qui.service' starts with brrito-, which names the units brrito writes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := withApt()
+			files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[source]\n", "[apt.stop]\n"+tt.stop+"\n\n[source]\n", 1)
+
+			_, err := Parse(toFS(files))
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

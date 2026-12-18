@@ -374,11 +374,20 @@ func (e *Engine) resolveRoute(i *instance, req Request) (map[string]string, erro
 		}
 	}
 
+	// A recipe that has come to need the login gets it back.
+	if i.recipe.Route.RequireAuth {
+		i.basicAuth = "true"
+	}
+
 	set := req.Set
 
 	if asked, ok := req.Set[recipe.SetBasicAuth]; ok {
 		if asked != "true" && asked != "false" {
 			return nil, errors.Invalid("%s is '%s' and has to be true or false", recipe.SetBasicAuth, asked)
+		}
+
+		if asked == "false" && i.recipe.Route.RequireAuth {
+			return nil, errors.Invalid("recipe %s has no login of its own, so %s cannot be false: its route would be open to anyone who reaches the proxy", i.recipe.Name, recipe.SetBasicAuth)
 		}
 
 		i.basicAuth = asked

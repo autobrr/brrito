@@ -17,6 +17,12 @@ type apt interface {
 	MarkPackagesAuto(ctx context.Context, names []string) error
 }
 
+// units is what stops a service a package started by itself.
+type units interface {
+	StopUnit(ctx context.Context, name string) error
+	DisableUnit(ctx context.Context, name string) error
+}
+
 type packageLists interface {
 	UpdatePackageLists(ctx context.Context) error
 }
@@ -77,6 +83,10 @@ type Package struct {
 	// installs.
 	recorded bool
 	apt      apt
+	// stop is the unit Apply stops once it installed the package, and
+	// units what stops it.
+	stop  string
+	units units
 }
 
 func NewPackage(apt apt, lists *PackageLists, name string, installedByBrrito bool) *Package {
@@ -98,6 +108,16 @@ func LoadPackage(apt apt, id string, attrs jsontext.Value) (*Package, error) {
 	}
 
 	return p, nil
+}
+
+// Stops names a unit the package starts by itself and the instance has no
+// use for. Apply stops it and keeps it from starting at boot, once, after it
+// installed a package that was not on the machine. A package that was
+// there, by hand or for another's sake, keeps its unit as its admin has it,
+// and so does one brrito installed before: the admin may have started the
+// unit since.
+func (p *Package) Stops(units units, unit string) {
+	p.units, p.stop = units, unit
 }
 
 // Share says whether another instance needs the package too.
@@ -186,6 +206,21 @@ func (p *Package) Apply(ctx context.Context) error {
 
 	if err := p.apt.InstallPackages(ctx, []string{p.Name}); err != nil {
 		return errors.Wrap(err, "could not install package: %s", p.Name)
+	}
+
+	if found.Installed || p.stop == "" {
+		return nil
+	}
+
+	// The package's scripts started the unit a moment ago. A kill between
+	// the install and here leaves it running, and the next apply finds the
+	// package installed and leaves the unit to the admin.
+	if err := p.units.StopUnit(ctx, p.stop); err != nil {
+		return errors.Wrap(err, "could not stop the unit of package: %s", p.Name)
+	}
+
+	if err := p.units.DisableUnit(ctx, p.stop); err != nil {
+		return errors.Wrap(err, "could not disable the unit of package: %s", p.Name)
 	}
 
 	return nil

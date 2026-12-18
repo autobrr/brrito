@@ -412,3 +412,50 @@ func TestPackage_Unanswered(t *testing.T) {
 
 	assert.Equal(t, host.Package{Name: "jq", Installed: true}, findPackage(t, f, "jq"))
 }
+
+// A package that starts a service the instance has no use for has it
+// stopped, by the one apply that installs the package.
+func TestPackage_Apply_Stops(t *testing.T) {
+	const unit = "jq.service"
+
+	f := newAptHost()
+	f.ShipUnit("jq", unit, true)
+
+	p := NewPackage(f, NewPackageLists(f), "jq", false)
+	p.Stops(f, unit)
+
+	require.NoError(t, p.Apply(t.Context()))
+	assert.True(t, findPackage(t, f, "jq").Installed)
+	assert.Equal(t, host.UnitInactive, f.Unit(unit).Active)
+	assert.False(t, f.Unit(unit).Enabled)
+
+	// The admin starts it, and it is theirs from then on.
+	require.NoError(t, f.EnableUnit(t.Context(), unit))
+	require.NoError(t, f.StartUnit(t.Context(), unit))
+
+	change, err := p.Diff(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Change{Action: ActionNone}, change)
+
+	require.NoError(t, p.Apply(t.Context()))
+	assert.Equal(t, host.UnitActive, f.Unit(unit).Active)
+	assert.True(t, f.Unit(unit).Enabled)
+}
+
+// A package the machine had before brrito keeps its service as it is.
+func TestPackage_Apply_Stops_NotItsOwn(t *testing.T) {
+	const unit = "jq.service"
+
+	f := newAptHost()
+	f.ShipUnit("jq", unit, true)
+	require.NoError(t, f.UpdatePackageLists(t.Context()))
+	require.NoError(t, f.InstallPackages(t.Context(), []string{"jq"}))
+	require.Equal(t, host.UnitActive, f.Unit(unit).Active)
+
+	p := NewPackage(f, NewPackageLists(f), "jq", false)
+	p.Stops(f, unit)
+
+	require.NoError(t, p.Apply(t.Context()))
+	assert.Equal(t, host.UnitActive, f.Unit(unit).Active)
+	assert.True(t, f.Unit(unit).Enabled)
+}

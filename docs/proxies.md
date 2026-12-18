@@ -28,7 +28,7 @@ A single HTTP basic auth login sits in front of every route:
 - The username defaults to `brrito`; override it with `--set user=<name>`.
 - brrito generates the password at install time and stores it as a bcrypt hash. Print it with `sudo brrito secret nginx` or `sudo brrito secret caddy`.
 - Each app keeps its own login behind basic auth.
-- Pass `--set basic_auth=false` on an app install to disable basic auth on that app's route.
+- Pass `--set basic_auth=false` on an app install to disable basic auth on that app's route. [ruTorrent](rutorrent.md) has no login of its own and refuses this.
 
 ### API and feed exemptions
 

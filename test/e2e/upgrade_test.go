@@ -136,6 +136,15 @@ func testUpgrades(t *testing.T, src source) {
 			continue
 		}
 
+		// An app that drives another needs that one installed first, which
+		// the machine of this test does not have. Its upgrade is in the
+		// test of its own, beside the app it requires.
+		if len(r.Requires) > 0 {
+			t.Logf("%s requires %s, which this machine does not have, and gets its upgrade test in its own e2e test", r.Name, strings.Join(r.Requires, ", "))
+
+			continue
+		}
+
 		newest, previous, ok := pins(r, src)
 		if !ok {
 			t.Logf("%s has no two versions in its lock to install from its %s source, and gets its upgrade test with the next", r.Name, src)
