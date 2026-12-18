@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/autobrr/brrito/internal/buildinfo"
 	"github.com/autobrr/brrito/internal/engine"
@@ -77,15 +78,9 @@ func CommandBuild(a *app) *cobra.Command {
 			return err
 		}
 
-		// Every other command's --output is text or json. This one writes
-		// files, and the manifest is what a program reads.
-		if output == "" {
-			return errors.Invalid("build writes files and needs --output, a directory for them")
-		}
-
-		dir, err := filepath.Abs(output)
+		dir, err := buildOutput(output)
 		if err != nil {
-			return errors.MarkInvalid(errors.Wrap(err, "could not use --output '%s'", output))
+			return err
 		}
 
 		e, err := a.engine()
@@ -126,4 +121,29 @@ func CommandBuild(a *app) *cobra.Command {
 	}
 
 	return command
+}
+
+// buildOutput returns the directory a build's files go to, as an absolute
+// path.
+func buildOutput(output string) (string, error) {
+	// Every other command's --output is text or json. This one writes
+	// files, and the manifest is what a program reads.
+	if output == "" {
+		return "", errors.Invalid("build writes files and needs --output, a directory for them")
+	}
+
+	dir, err := filepath.Abs(output)
+	if err != nil {
+		return "", errors.MarkInvalid(errors.Wrap(err, "could not use --output '%s'", output))
+	}
+
+	// A build clears its work directory, and the store and the cache hold
+	// only what brrito made, which is what it may remove again.
+	for _, own := range []string{stateDir, storeDir} {
+		if dir == own || strings.HasPrefix(dir, own+string(filepath.Separator)) {
+			return "", errors.Invalid("--output '%s' is inside %s, which is brrito's own: name a directory outside it", output, own)
+		}
+	}
+
+	return dir, nil
 }

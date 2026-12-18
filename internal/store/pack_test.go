@@ -153,9 +153,86 @@ func TestPack_Errors(t *testing.T) {
 		_, err := Pack(ctx, f, dir, testPacked)
 		require.ErrorIs(t, err, context.Canceled)
 
+		// The error is the walk's, and not that of the file it fed.
+		require.EqualError(t, err, "could not pack "+dir+": could not read artifact: context canceled")
+
 		// Nothing is left under the name or beside it.
 		assert.Empty(t, names(t, f, filepath.Dir(testPacked)))
 	})
+
+	// A directory in the store that was changed since may hold a symlink
+	// the store never made. Packed, it would be an archive no download of
+	// it unpacks.
+	for name, target := range map[string]string{"absolute": "/etc/shadow", "leads_out": "../../../../etc/shadow"} {
+		t.Run("symlink_"+name, func(t *testing.T) {
+			f := host.NewFake()
+			_, dir := packedBuild(t, f)
+
+			require.NoError(t, f.Symlink(target, dir+"/files/share/secret"))
+
+			_, err := Pack(t.Context(), f, dir, testPacked)
+			require.EqualError(t, err, "could not pack "+dir+": entry 'share/secret': the symlink points out of the artifact, at '"+target+"'")
+			assert.Empty(t, names(t, f, filepath.Dir(testPacked)))
+		})
+	}
+}
+
+// syncs records what is flushed and what is renamed, in order.
+type syncs struct {
+	*host.Fake
+
+	calls []string
+}
+
+func (s *syncs) Sync(name string) error {
+	s.calls = append(s.calls, "sync "+name)
+
+	return s.Fake.Sync(name)
+}
+
+func (s *syncs) Rename(oldname, newname string) error {
+	s.calls = append(s.calls, "rename "+newname)
+
+	return s.Fake.Rename(oldname, newname)
+}
+
+// The archive is on disk before it has its name, so a power cut leaves no
+// short file under it.
+func TestPack_FlushedBeforeNamed(t *testing.T) {
+	f := host.NewFake()
+	_, dir := packedBuild(t, f)
+
+	files := &syncs{Fake: f}
+
+	_, err := Pack(t.Context(), files, dir, testPacked)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"sync " + testPacked + ".partial", "rename " + testPacked}, files.calls)
+}
+
+// A cancel does not wait for the file being read.
+func TestPack_CanceledInAFile(t *testing.T) {
+	f := host.NewFake()
+	_, dir := packedBuild(t, f)
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	_, err := Pack(ctx, &canceling{Fake: f, cancel: cancel}, dir, testPacked)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "entry 'bin/demo'")
+	assert.Empty(t, names(t, f, filepath.Dir(testPacked)))
+}
+
+// canceling cancels as the first file is opened, before any of it is read.
+type canceling struct {
+	*host.Fake
+
+	cancel context.CancelFunc
+}
+
+func (c *canceling) Open(name string) (io.ReadCloser, error) {
+	c.cancel()
+
+	return c.Fake.Open(name)
 }
 
 // On a real file system: tar reads the archive, and a symlink in the way of

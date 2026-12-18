@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
 	"path"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/autobrr/brrito/internal/build"
+	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/store"
 	"github.com/autobrr/brrito/pkg/errors"
@@ -64,6 +66,13 @@ func TestExport(t *testing.T) {
 	names, err := m.f.ReadDir(testExportDir)
 	require.NoError(t, err)
 	assert.Equal(t, []string{path.Base(export.ManifestFile), path.Base(export.Archive), path.Base(export.Checksum)}, names)
+
+	// Root's, for everyone to read, as what is published is.
+	for name, mode := range map[string]fs.FileMode{testExportDir: 0o755, export.Archive: 0o644, export.Checksum: 0o644, export.ManifestFile: 0o644} {
+		info, err := m.f.Stat(name)
+		require.NoError(t, err)
+		assert.Equal(t, mode, info.Mode.Perm(), name)
+	}
 
 	id := export.Manifest.Build.ID
 
@@ -270,6 +279,9 @@ func TestExport_Refused(t *testing.T) {
 		{name: "no_output", podman: true, req: ExportRequest{Recipe: "forge", Output: "-"}, want: "a build needs a directory to write its files to"},
 		{name: "relative_output", podman: true, req: ExportRequest{Recipe: "forge", Output: "out"}, want: "the output directory 'out' has to be the absolute path of a directory"},
 		{name: "output_is_a_file", podman: true, req: ExportRequest{Recipe: "forge", Output: "/etc/os-release"}, want: "the output directory '/etc/os-release' is not a directory"},
+		{name: "output_not_clean", podman: true, req: ExportRequest{Recipe: "forge", Output: "/srv/../srv/out"}, want: "the output directory '/srv/../srv/out' has to be the absolute path of a directory, written without . or .."},
+		{name: "output_with_a_line_break", podman: true, req: ExportRequest{Recipe: "forge", Output: "/srv/out\nmore"}, want: "invalid value for the output directory"},
+		{name: "empty_patches", podman: true, req: ExportRequest{Recipe: "forge", Set: map[string]string{"patches": ""}}, want: "patches is empty: name a directory, or leave it out for no patches of your own"},
 		{name: "relative_patches", podman: true, req: ExportRequest{Recipe: "forge", Set: map[string]string{"patches": "patches"}}, want: "patches 'patches' has to be the absolute path of a directory"},
 		{name: "no_patches", podman: true, req: ExportRequest{Recipe: "forge", Set: map[string]string{"patches": "/root/none"}}, want: "patches '/root/none' is not there"},
 		{name: "patches_is_a_file", podman: true, req: ExportRequest{Recipe: "forge", Set: map[string]string{"patches": "/etc/os-release"}}, want: "patches '/etc/os-release' is not a directory"},
@@ -386,4 +398,242 @@ func TestExport_Locked(t *testing.T) {
 	_, err = m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Output: testExportDir})
 	require.ErrorContains(t, err, "could not start build")
 	require.NoError(t, unlock())
+}
+
+// A file among the patches that is no patch is the user's to move, and
+// nothing is built without it.
+func TestExport_NotAPatch(t *testing.T) {
+	m := newForge(t, debian13)
+	m.f.PutPackage("podman", false)
+	m.writePatch(t, "/root/patches/notes.txt", "to do\n")
+
+	_, err := m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Set: map[string]string{"patches": "/root/patches"}, Output: testExportDir})
+	require.ErrorContains(t, err, "could not use the patches in /root/patches")
+	assert.True(t, errors.IsInvalid(err))
+	assert.Zero(t, m.compiles)
+}
+
+// A directory under the name of one of the files is found before the build
+// and not after it.
+func TestExport_DirectoryInTheWay(t *testing.T) {
+	for _, suffix := range []string{".tar.gz", ".tar.gz.sha256", ".manifest.json"} {
+		t.Run(suffix, func(t *testing.T) {
+			m := newForge(t, debian13)
+			m.f.PutPackage("podman", false)
+
+			inTheWay := testExportDir + "/forge-1.1.0-tls-openssl-amd64" + suffix
+			require.NoError(t, m.f.MkdirAll(inTheWay+"/sub", 0o755))
+
+			_, err := m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Output: testExportDir})
+			require.EqualError(t, err, "'"+inTheWay+"' is a directory, where the build writes a file of that name")
+			assert.True(t, errors.IsInvalid(err))
+			assert.Zero(t, m.compiles)
+
+			names, err := m.f.ReadDir(testExportDir)
+			require.NoError(t, err)
+			assert.Len(t, names, 1)
+		})
+	}
+}
+
+// killed fails the write of one file, as a kill before it would leave the
+// directory.
+type killed struct {
+	machine
+
+	suffix string
+}
+
+func (k killed) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	if strings.HasSuffix(name, k.suffix) {
+		return errors.New("killed")
+	}
+
+	return k.machine.WriteFile(name, data, perm)
+}
+
+// A second build under the names of a first, cut off between its files,
+// leaves no checksum or manifest of the first beside the archive of the
+// second.
+func TestExport_CutOffOverABuildBefore(t *testing.T) {
+	for _, suffix := range []string{".sha256", ".manifest.json"} {
+		t.Run(suffix, func(t *testing.T) {
+			m := newForge(t, debian13)
+			m.f.PutPackage("podman", false)
+
+			first, err := m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Output: testExportDir})
+			require.NoError(t, err)
+
+			before := m.read(t, first.Archive)
+
+			// The same names, and another program: with a patch.
+			m.writePatch(t, "/root/patches/010-mine.patch", forgeDiff)
+
+			m.e.host = killed{machine: m.e.host, suffix: suffix}
+
+			_, err = m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Set: map[string]string{"patches": "/root/patches"}, Output: testExportDir})
+			require.ErrorContains(t, err, "killed")
+
+			archive := m.read(t, first.Archive)
+			require.NotEqual(t, before, archive)
+
+			_, err = m.f.Stat(first.ManifestFile)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+
+			// A checksum that is there is the archive's.
+			if suffix == ".manifest.json" {
+				assert.Equal(t, hashOf(archive)+"  "+path.Base(first.Archive)+"\n", m.read(t, first.Checksum))
+			} else {
+				_, err = m.f.Stat(first.Checksum)
+				require.ErrorIs(t, err, fs.ErrNotExist)
+			}
+		})
+	}
+}
+
+// A build in the store that an instance runs, and that changed since it
+// was made, is what doctor reports and is not written out.
+func TestExport_AlteredBuildOfAnInstance(t *testing.T) {
+	m := newForge(t, debian13)
+
+	_, err := m.e.Install(t.Context(), forgeRequest)
+	require.NoError(t, err)
+
+	dir := m.built(t, forgeKey).Dir
+	require.NoError(t, m.f.WriteFile(dir+"/files/bin/forge", []byte("another program\n"), 0o755))
+
+	req := ExportRequest{Recipe: "forge", Set: map[string]string{"builder": "host"}, Output: testExportDir}
+
+	_, err = m.e.Export(t.Context(), req)
+	require.EqualError(t, err, "build "+path.Base(dir)+" of forge is in the store and changed after it was made, going by what instance ze0s/forge recorded of it, so it is not written out: remove "+dir+" and run brrito build again, which compiles it")
+	assert.False(t, errors.IsInvalid(err))
+
+	names, err := m.f.ReadDir(testExportDir)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+
+	// The advice works, and the instance is whole again.
+	require.NoError(t, m.f.RemoveAll(dir))
+
+	export, err := m.e.Export(t.Context(), req)
+	require.NoError(t, err)
+	assert.True(t, export.Built)
+
+	plan, err := m.e.Doctor(t.Context(), forgeKey)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes())
+}
+
+// A machine that does not shut the host builder in gets the ways out.
+func TestExport_NotIsolated(t *testing.T) {
+	m := newForge(t, debian13)
+	m.e.builder = notIsolated{m.e.builder}
+
+	_, err := m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Set: map[string]string{"builder": "host"}, Output: testExportDir})
+	require.ErrorIs(t, err, host.ErrNotIsolated)
+	require.ErrorContains(t, err, "brrito never builds with the network: build in a container with --set builder=container")
+}
+
+// An engine without a builder says so, and does not fail on it.
+func TestExport_NoBuilder(t *testing.T) {
+	e, _, _ := newEngine(t)
+	withBuild(t, e, recipe.SourcePrebuilt, false)
+
+	_, err := e.Export(t.Context(), ExportRequest{Recipe: "demo", Set: map[string]string{"builder": "host"}, Output: testExportDir})
+	require.EqualError(t, err, "could not build demo: this brrito has no builder")
+}
+
+// A variant the request leaves out has the recipe's default, whichever
+// place it has among the values.
+func TestExportSettings(t *testing.T) {
+	r := &recipe.Recipe{
+		Name: "demo",
+		Variants: map[string]recipe.Variant{
+			"tls":  {Values: []string{"openssl", "wolfssl"}, Default: "wolfssl"},
+			"line": {Values: []string{"1.2", "2.1"}, Default: "2.1"},
+		},
+	}
+
+	variants, builder, patches, err := exportSettings(r, map[string]string{"line": "1.2"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"tls": "wolfssl", "line": "1.2"}, variants)
+	assert.Equal(t, recipe.BuilderContainer, builder)
+	assert.Empty(t, patches)
+
+	variants, _, _, err = exportSettings(&recipe.Recipe{Name: "plain"}, nil)
+	require.NoError(t, err)
+	assert.Nil(t, variants)
+}
+
+// The files are named by the variants in name order, and a host build's by
+// its release too.
+func TestExportName(t *testing.T) {
+	spec := &build.Spec{App: "demo", Version: "1.0.0", Arch: "arm64", Builder: recipe.BuilderContainer}
+	assert.Equal(t, "demo-1.0.0-arm64", exportName(spec))
+
+	spec.Variants = map[string]string{"tls": "openssl", "line": "2.1", "gui": "off"}
+	assert.Equal(t, "demo-1.0.0-gui-off-line-2.1-tls-openssl-arm64", exportName(spec))
+
+	spec.Builder, spec.Release = recipe.BuilderHost, "ubuntu-24.04"
+	assert.Equal(t, "demo-1.0.0-gui-off-line-2.1-tls-openssl-arm64-ubuntu-24.04", exportName(spec))
+}
+
+// The manifest is the same bytes for the same build: its maps and its bins
+// in order, and a line break at its end.
+func TestManifest_Encode(t *testing.T) {
+	spec := &build.Spec{
+		App: "demo", Version: "1.0.0", Arch: "amd64", Builder: recipe.BuilderHost, Release: "debian-13",
+		Variants: map[string]string{"tls": "openssl", "line": "2.1"},
+		Bins:     []string{"libexec/helper", "bin/demo"},
+		Sources:  []recipe.BuildSource{{Name: "demo", URL: "https://example.com/demo.tar.gz", SHA256: testSHA256}},
+	}
+
+	res := build.Result{ID: spec.ID(), Outputs: map[string]string{"libexec/helper": "22", "bin/demo": "11"}}
+	m := newManifest(spec, res, "demo.tar.gz", store.Packed{SHA256: "33", Size: 7}, ManifestBrrito{Version: "1.2.3", Commit: "abc", Modified: true})
+
+	data, err := m.encode()
+	require.NoError(t, err)
+
+	assert.Equal(t, `{
+  "schema": 1,
+  "recipe": "demo",
+  "version": "1.0.0",
+  "variants": {
+    "line": "2.1",
+    "tls": "openssl"
+  },
+  "arch": "amd64",
+  "file": "demo.tar.gz",
+  "sha256": "33",
+  "size": 7,
+  "format": "tar.gz",
+  "bins": [
+    "bin/demo",
+    "libexec/helper"
+  ],
+  "build": {
+    "id": "`+spec.ID()+`",
+    "hash": "`+spec.Hash()+`",
+    "definition": "`+spec.Definition()+`",
+    "builder": "host",
+    "release": "debian-13",
+    "sources": [
+      {
+        "name": "demo",
+        "url": "https://example.com/demo.tar.gz",
+        "sha256": "`+testSHA256+`"
+      }
+    ],
+    "outputs": {
+      "bin/demo": "11",
+      "libexec/helper": "22"
+    }
+  },
+  "brrito": {
+    "version": "1.2.3",
+    "commit": "abc",
+    "modified": true
+  }
+}
+`, string(data))
 }

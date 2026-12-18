@@ -26,6 +26,7 @@ type packer interface {
 	CreateFile(name string, r io.Reader, perm fs.FileMode) error
 	Rename(oldname, newname string) error
 	RemoveAll(name string) error
+	Sync(name string) error
 }
 
 // Packed is an archive Pack wrote.
@@ -46,6 +47,10 @@ type Packed struct {
 // order, every one root's with no time, a file keeps of its mode only
 // whether it is executable, as the store wrote it, and the gzip header
 // names no file and no time.
+//
+// A symlink that leads out of the artifact is refused, as Add refuses it in
+// a download, so what Pack writes is an archive Add takes. The store makes
+// no such link, and a directory that has one was changed since.
 func Pack(ctx context.Context, files packer, dir, name string) (_ Packed, err error) {
 	root := filepath.Join(dir, filesDir)
 
@@ -75,10 +80,13 @@ func Pack(ctx context.Context, files packer, dir, name string) (_ Packed, err er
 	pr, pw := io.Pipe()
 	done := make(chan struct{})
 
+	var packErr error
+
 	go func() {
 		defer close(done)
 
-		pw.CloseWithError(writeArchive(ctx, files, root, pw))
+		packErr = writeArchive(ctx, files, root, pw)
+		pw.CloseWithError(packErr)
 	}()
 
 	hash := sha256.New()
@@ -90,7 +98,18 @@ func Pack(ctx context.Context, files packer, dir, name string) (_ Packed, err er
 	pr.CloseWithError(err)
 	<-done
 
+	// What stopped the archive is why the file could not be written, and
+	// says more than that it could not.
+	if packErr != nil {
+		err = packErr
+	}
+
 	if err != nil {
+		return Packed{}, errors.Wrap(err, "could not pack %s", dir)
+	}
+
+	// On disk before it has its name, as an artifact's directory is.
+	if err = files.Sync(partial); err != nil {
 		return Packed{}, errors.Wrap(err, "could not pack %s", dir)
 	}
 
@@ -111,6 +130,17 @@ func (c *counter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// packing is one archive being written from the tree at root.
+type packing struct {
+	ctx   context.Context //nolint:containedctx // It lives for one Pack, which reads files in a walk and checks it between reads.
+	files packer
+	tw    *tar.Writer
+	root  string
+	// links checks where the tree's symlinks lead, under the rules of an
+	// archive that is unpacked.
+	links *extraction
+}
+
 func writeArchive(ctx context.Context, files packer, root string, w io.Writer) error {
 	// The header gets no name and no time unless they are set.
 	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression)
@@ -118,13 +148,18 @@ func writeArchive(ctx context.Context, files packer, root string, w io.Writer) e
 		return errors.Wrap(err, "could not write archive")
 	}
 
-	tw := tar.NewWriter(gz)
+	p := &packing{ctx: ctx, files: files, tw: tar.NewWriter(gz), root: root, links: newExtraction(nil, root, nil)}
+	p.links.in = "artifact"
 
-	if err := packTree(ctx, files, tw, root, "."); err != nil {
+	if err := p.tree("."); err != nil {
 		return err
 	}
 
-	if err := tw.Close(); err != nil {
+	if err := p.links.checkLinks(); err != nil {
+		return err
+	}
+
+	if err := p.tw.Close(); err != nil {
 		return errors.Wrap(err, "could not write archive")
 	}
 
@@ -135,89 +170,124 @@ func writeArchive(ctx context.Context, files packer, root string, w io.Writer) e
 	return nil
 }
 
-// packTree writes the directory rel of the tree at root, in the order
-// ReadDir gives its names, which is sorted.
-func packTree(ctx context.Context, files packer, tw *tar.Writer, root, rel string) error {
-	names, err := files.ReadDir(filepath.Join(root, rel))
+// tree writes the directory rel of the tree, in the order ReadDir gives its
+// names, which is sorted.
+func (p *packing) tree(rel string) error {
+	names, err := p.files.ReadDir(filepath.Join(p.root, rel))
 	if err != nil {
 		return errors.Wrap(err, "could not read artifact")
 	}
 
 	for _, base := range names {
-		if err := ctx.Err(); err != nil {
+		if err := p.ctx.Err(); err != nil {
 			return errors.Wrap(err, "could not read artifact")
 		}
 
-		name := path.Join(rel, base)
-		from := filepath.Join(root, name)
-
-		info, err := files.Lstat(from)
-		if err != nil {
-			return errors.Wrap(err, "could not read artifact")
-		}
-
-		// The Unix epoch, and not the zero time, which is before it.
-		header := &tar.Header{Name: name, ModTime: time.Unix(0, 0)}
-
-		switch {
-		case info.IsDir():
-			header.Typeflag = tar.TypeDir
-			header.Name += "/"
-			header.Mode = int64(dirMode)
-
-			if err := tw.WriteHeader(header); err != nil {
-				return errors.Wrap(err, "entry '%s'", name)
-			}
-
-			err = packTree(ctx, files, tw, root, name)
-		case info.IsSymlink():
-			header.Typeflag = tar.TypeSymlink
-			header.Mode = 0o777
-
-			if header.Linkname, err = files.Readlink(from); err != nil {
-				return errors.Wrap(err, "entry '%s'", name)
-			}
-
-			err = tw.WriteHeader(header)
-		case info.Mode.IsRegular():
-			header.Typeflag = tar.TypeReg
-			header.Size = info.Size
-			header.Mode = int64(fileMode)
-
-			if info.Mode.Perm()&0o111 != 0 {
-				header.Mode = int64(execMode)
-			}
-
-			err = packFile(files, tw, header, from)
-		default:
-			err = errors.New("not a file, a directory or a symlink")
-		}
-
-		if err != nil {
-			return errors.Wrap(err, "entry '%s'", name)
+		if err := p.entry(path.Join(rel, base)); err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-func packFile(files packer, tw *tar.Writer, header *tar.Header, from string) error {
-	content, err := files.Open(from)
+func (p *packing) entry(name string) error {
+	from := filepath.Join(p.root, name)
+
+	info, err := p.files.Lstat(from)
+	if err != nil {
+		return errors.Wrap(err, "could not read artifact")
+	}
+
+	// The Unix epoch, which every tar reads as no time at all.
+	header := &tar.Header{Name: name, ModTime: time.Unix(0, 0)}
+
+	switch {
+	case info.IsDir():
+		header.Typeflag = tar.TypeDir
+		header.Name += "/"
+		header.Mode = int64(dirMode)
+
+		if err := p.tw.WriteHeader(header); err != nil {
+			return errors.Wrap(err, "entry '%s'", name)
+		}
+
+		return p.tree(name)
+	case info.IsSymlink():
+		err = p.link(header, from, name)
+	case info.Mode.IsRegular():
+		header.Typeflag = tar.TypeReg
+		header.Size = info.Size
+		header.Mode = int64(fileMode)
+
+		if info.Mode.Perm()&0o111 != 0 {
+			header.Mode = int64(execMode)
+		}
+
+		err = p.file(header, from)
+	default:
+		err = errors.New("not a file, a directory or a symlink")
+	}
+
+	if err != nil {
+		return errors.Wrap(err, "entry '%s'", name)
+	}
+
+	return nil
+}
+
+func (p *packing) link(header *tar.Header, from, name string) error {
+	target, err := p.files.Readlink(from)
+	if err != nil {
+		return err //nolint:wrapcheck // The caller names the entry.
+	}
+
+	// A relative target waits for checkLinks, as in an archive.
+	if target == "" || path.IsAbs(target) {
+		return errors.New("the symlink points out of the artifact, at '%s'", target)
+	}
+
+	p.links.links[name] = target
+
+	header.Typeflag = tar.TypeSymlink
+	header.Mode = 0o777
+	header.Linkname = target
+
+	return p.tw.WriteHeader(header) //nolint:wrapcheck // As above.
+}
+
+func (p *packing) file(header *tar.Header, from string) error {
+	content, err := p.files.Open(from)
 	if err != nil {
 		return err //nolint:wrapcheck // The caller names the entry.
 	}
 
 	defer content.Close()
 
-	if err := tw.WriteHeader(header); err != nil {
+	if err := p.tw.WriteHeader(header); err != nil {
 		return err //nolint:wrapcheck // As above.
 	}
 
 	// A file that changed its size since the header fails here or at the
 	// next header, and never yields an archive that reads.
-	if _, err := io.Copy(tw, content); err != nil {
+	if _, err := io.Copy(p.tw, canceled{ctx: p.ctx, r: content}); err != nil {
 		return err //nolint:wrapcheck // As above.
 	}
 
 	return nil
+}
+
+// canceled reads until its context ends, so that a cancel does not wait for
+// a large file.
+type canceled struct {
+	ctx context.Context //nolint:containedctx // As packing's.
+	r   io.Reader
+}
+
+func (c canceled) Read(b []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err //nolint:wrapcheck // The caller names the entry.
+	}
+
+	return c.r.Read(b) //nolint:wrapcheck // As above.
 }

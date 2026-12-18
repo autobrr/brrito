@@ -372,6 +372,10 @@ func TestBuild_Refused(t *testing.T) {
 		{"another_architecture", []string{"build", "built", "--set", "builder=host", "--arch", other, "--output", "/srv/out"}, "so it cannot build for '" + other + "'"},
 		{"input", []string{"build", "built", "--set", "builder=host", "--set", "port=7000", "--output", "/srv/out"}, "'port' is an input of an instance of built, and a build has no instance"},
 		{"owner", []string{"build", "built", "--owner", "ze0s", "--output", "/srv/out"}, "unknown flag: --owner"},
+		{"version", []string{"build", "built", "--set", "builder=host", "--version", "9.9.9", "--output", "/srv/out"}, "the lock of built has no version 9.9.9"},
+		{"output_in_the_store", []string{"build", "built", "--set", "builder=host", "--output", storeDir + "/built/out"}, "--output '" + storeDir + "/built/out' is inside " + storeDir + ", which is brrito's own: name a directory outside it"},
+		{"output_is_the_work_directory", []string{"build", "built", "--set", "builder=host", "--output", buildDir + "/tree/out"}, "is inside " + stateDir + ", which is brrito's own"},
+		{"output_is_the_state_directory", []string{"build", "built", "--set", "builder=host", "--output", stateDir + "/"}, "is inside " + stateDir + ", which is brrito's own"},
 	}
 
 	for _, tt := range tests {

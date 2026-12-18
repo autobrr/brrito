@@ -87,6 +87,17 @@ type Manifest struct {
 	Brrito ManifestBrrito `json:"brrito"`
 }
 
+// encode writes the manifest as the file holds it: indented, with the keys
+// of every map in order, and a line break at its end.
+func (m Manifest) encode() ([]byte, error) {
+	data, err := json.Marshal(m, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The caller names the build.
+	}
+
+	return append(data, '\n'), nil
+}
+
 // ManifestBuild is what went into a build, and the hash of each program
 // that came out.
 type ManifestBuild struct {
@@ -162,22 +173,32 @@ func (e *Engine) Export(ctx context.Context, req ExportRequest) (*Export, error)
 		return nil, err
 	}
 
-	if err := e.exportDir(req.Output); err != nil {
-		return nil, err
+	name := exportName(spec)
+
+	export := &Export{
+		Archive:      filepath.Join(req.Output, name+archiveSuffix),
+		Checksum:     filepath.Join(req.Output, name+archiveSuffix+checksumSuffix),
+		ManifestFile: filepath.Join(req.Output, name+manifestSuffix),
 	}
 
-	export := &Export{}
+	if err := e.exportDir(req.Output, export); err != nil {
+		return nil, err
+	}
 
 	res, err := e.exportBuild(ctx, r, spec, export)
 	if err != nil {
 		return nil, err
 	}
 
-	name := exportName(spec)
-
-	export.Archive = filepath.Join(req.Output, name+archiveSuffix)
-	export.Checksum = export.Archive + checksumSuffix
-	export.ManifestFile = filepath.Join(req.Output, name+manifestSuffix)
+	// The checksum and the manifest of a build before, under the same names,
+	// go before the archive changes. A run that is killed then leaves an
+	// archive alone, or one with its own checksum, and never one beside
+	// another archive's.
+	for _, stale := range []string{export.Checksum, export.ManifestFile} {
+		if err := e.host.Remove(stale); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.Wrap(err, "could not replace the files of build %s of %s", res.ID, r.Name)
+		}
+	}
 
 	packed, err := store.Pack(ctx, e.host, res.Dir, export.Archive)
 	if err != nil {
@@ -193,12 +214,12 @@ func (e *Engine) Export(ctx context.Context, req ExportRequest) (*Export, error)
 		return nil, errors.Wrap(err, "could not write checksum of build %s of %s", res.ID, r.Name)
 	}
 
-	data, err := json.Marshal(export.Manifest, json.Deterministic(true), jsontext.WithIndent("  "))
+	data, err := export.Manifest.encode()
 	if err != nil {
 		return nil, errors.Wrap(err, "could not encode manifest of build %s of %s", res.ID, r.Name)
 	}
 
-	if err := e.host.WriteFile(export.ManifestFile, append(data, '\n'), exportFileMode); err != nil {
+	if err := e.host.WriteFile(export.ManifestFile, data, exportFileMode); err != nil {
 		return nil, errors.Wrap(err, "could not write manifest of build %s of %s", res.ID, r.Name)
 	}
 
@@ -332,6 +353,10 @@ func exportSettings(r *recipe.Recipe, set map[string]string) (variants map[strin
 
 			builder = value
 		case name == recipe.SetPatches:
+			if value == "" {
+				return nil, "", "", errors.Invalid("%s is empty: name a directory, or leave it out for no patches of your own", recipe.SetPatches)
+			}
+
 			patchDir = value
 		case isVariant && !slices.Contains(variant.Values, value):
 			return nil, "", "", errors.Invalid("variant '%s' is '%s' and has to be one of %s", name, value, strings.Join(variant.Values, ", "))
@@ -395,7 +420,7 @@ func checkDir(what, dir string) error {
 
 // exportDir makes the directory the files go to. It is checked before the
 // build, which can take half an hour and would then have nowhere to go.
-func (e *Engine) exportDir(dir string) error {
+func (e *Engine) exportDir(dir string, export *Export) error {
 	if dir == "" {
 		return errors.Invalid("a build needs a directory to write its files to")
 	}
@@ -412,6 +437,13 @@ func (e *Engine) exportDir(dir string) error {
 		return errors.Wrap(err, "could not check output directory")
 	case !info.IsDir():
 		return errors.Invalid("the output directory '%s' is not a directory", dir)
+	}
+
+	// A file or a symlink under a name is replaced. A directory is not.
+	for _, name := range []string{export.Archive, export.Checksum, export.ManifestFile} {
+		if info, err := e.host.Lstat(name); err == nil && info.IsDir() {
+			return errors.Invalid("'%s' is a directory, where the build writes a file of that name", name)
+		}
 	}
 
 	if err := e.host.MkdirAll(dir, exportDirMode); err != nil {
@@ -453,9 +485,41 @@ func (e *Engine) exportBuild(ctx context.Context, r *recipe.Recipe, spec *build.
 		if err := e.rebuilt(state.Key{}, dir, res.Outputs); err != nil {
 			return res, err
 		}
+
+		return res, nil
 	}
 
-	return res, nil
+	return res, e.unaltered(spec, dir, res.Outputs)
+}
+
+// unaltered refuses to write out a build the store held already when an
+// instance that runs it recorded other programs than it holds now, which is
+// what doctor reports of that instance. A build no instance runs has no
+// such record, and is taken as it is.
+func (e *Engine) unaltered(spec *build.Spec, dir string, outputs map[string]string) error {
+	keys, err := e.state.List()
+	if err != nil {
+		return errors.Wrap(err, "could not check build %s of %s", spec.ID(), spec.App)
+	}
+
+	for _, key := range keys {
+		// An instance whose state does not read says nothing of the build.
+		instance, err := e.state.FindByKey(key)
+		if err != nil {
+			continue
+		}
+
+		running, err := e.recordedArtifact(instance)
+		if err != nil || running == nil || running.Build == nil || running.Dir != dir || len(running.Build.Outputs) == 0 {
+			continue
+		}
+
+		if !maps.Equal(running.Build.Outputs, outputs) {
+			return errors.New("build %s of %s is in the store and changed after it was made, going by what instance %s recorded of it, so it is not written out: remove %s and run brrito build again, which compiles it", spec.ID(), spec.App, key, dir)
+		}
+	}
+
+	return nil
 }
 
 // exportName names a build's files: the recipe, the version, each variant

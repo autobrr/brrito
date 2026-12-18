@@ -19,7 +19,7 @@ It needs root, like every command that builds, and a recipe with a `[source.buil
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--output <directory>` | Where the files go. Required. brrito creates the directory when it is missing | |
+| `--output <directory>` | Where the files go. Required. brrito creates the directory when it is missing. It cannot be inside `/opt/brrito/store` or `/var/lib/brrito` | |
 | `--version <version>` | A version the recipe's lock has build sources for. A full version, not a line such as `5.3` | The newest version with a build for the variants |
 | `--set <variant>=<value>` | A variant of the recipe, such as `libtorrent=1.2` | The recipe's default for each variant |
 | `--set builder=host` | Build on the machine instead of in a container | `container` |
@@ -69,6 +69,8 @@ out/qbittorrent-5.3.1-libtorrent-2.1-amd64.manifest.json
 A host build on Debian 13 is `qbittorrent-5.3.1-libtorrent-2.1-amd64-debian-13.tar.gz`.
 
 Builds of different versions, variants, architectures and builders can share one directory. brrito replaces files of the same name. A build with your own patches has the same name as one without, so give it a directory of its own.
+
+When brrito replaces a set, it deletes the old checksum and manifest before it writes the new archive. If it is interrupted, the directory holds an archive without a checksum or a manifest, never an archive next to another build's checksum. Treat a set as complete only when all three files are there.
 
 The files belong to root and everyone can read them.
 
@@ -145,7 +147,7 @@ cd out && sha256sum --check *.sha256
 | `build.patches` | Your own patches from `--set patches`, each with its source, file name and sha256. Left out when there are none |
 | `build.skipped` | Recipe patches the build left out because this builder does not fetch their source. Left out when there are none |
 | `build.outputs` | The sha256 of each program in `bins` |
-| `brrito.commit` | The commit brrito was compiled from. `brrito.modified` is `true` when that checkout had uncommitted changes |
+| `brrito.commit` | The commit brrito was compiled from. `brrito.modified` is `true` when that checkout had uncommitted changes or untracked files |
 
 The manifest holds no timestamp and no path from the machine.
 
@@ -154,6 +156,7 @@ The manifest holds no timestamp and no path from the machine.
 `brrito build` puts the build in brrito's store at `/opt/brrito/store/<recipe>/<build id>`, as an install does, and packs the archive from there.
 
 - If the store already holds the build, brrito does not compile again. It says so and writes the files from the store.
+- brrito packs a stored build as it is on disk. If an installed instance runs that build and its programs no longer match what brrito recorded at install, `brrito build` refuses and names the directory to remove. For a build no instance runs, brrito has no record to compare with. Publish only archives from a run that printed the `build … on the … builder` line, which means it compiled.
 - An instance with the same version, variants, builder and patches then installs with `--source build` without compiling.
 - The build log is `/var/lib/brrito/builds/<recipe>/<build id>.log`. brrito prints the path before it compiles.
 
@@ -161,6 +164,6 @@ Only one brrito builds or applies at a time. A `brrito build` started during an 
 
 ## Failures
 
-A build that fails writes none of the three files and exits `1`, and the error names the log. A flag or value brrito does not accept exits `2` before anything is fetched or compiled. See [Exit status](exit-status.md).
+A compile that fails writes none of the three files and exits `1`, and the error names the log. A flag or value brrito does not accept exits `2` before anything is fetched or compiled. That includes a directory in `--output` that has the name of one of the three files. See [Exit status](exit-status.md).
 
 Ctrl-C stops the build and removes the build container or stops the build unit.
