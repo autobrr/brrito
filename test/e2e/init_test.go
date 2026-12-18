@@ -183,7 +183,7 @@ recipe = 'nginx'`, "nginx", "qui")
 
 		// What is there comes filled in and checked.
 		assert.Contains(t, out, "Which user should the apps run as? ["+owner+"] ")
-		assert.Regexp(t, `(?m)^4\. ✓ qui `, out)
+		assert.Regexp(t, `(?m)^5\. ✓ qui `, out)
 		assert.Contains(t, out, "An app you uncheck is removed. Its config and data stay.\n")
 
 		assert.Contains(t, out, "remove "+owner+"/qui\n")
