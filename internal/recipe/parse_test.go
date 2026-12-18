@@ -58,7 +58,10 @@ AUTOBRR__HOST = "{{inputs.host}}"
 AUTOBRR__PORT = "{{inputs.port}}"
 
 [health]
-http = "/api/healthz/liveness"
+` + testHealth
+
+// testHealth is how the test recipe asks its app.
+const testHealth = `http = "/api/healthz/liveness"
 port = "{{inputs.port}}"
 `
 
@@ -532,12 +535,18 @@ func TestParse_Errors(t *testing.T) {
 				t.Helper()
 				replace("recipe.toml", `path     = "{{config_dir}}/config.toml"`, `path = "{{config_dir}}/app.conf"`)(t, files)
 			},
-			wantErr: "file '{{config_dir}}/app.conf' needs a format, since brrito takes one only from .toml and .xml: toml, xml or qt-ini",
+			wantErr: "file '{{config_dir}}/app.conf' needs a format, since brrito takes one only from .toml and .xml: toml, xml, qt-ini or text",
 		},
 		{
 			name:    "file_with_an_unknown_format",
 			edit:    replace("recipe.toml", `mode     = "seed"`, "format = \"yaml\"\nmode = \"seed\""),
-			wantErr: "file '{{config_dir}}/config.toml' has format 'yaml': must be toml, xml or qt-ini",
+			wantErr: "file '{{config_dir}}/config.toml' has format 'yaml': must be toml, xml, qt-ini or text",
+		},
+		{
+			// brrito has no escape for a syntax it does not know.
+			name:    "file_of_text_with_a_value",
+			edit:    replace("recipe.toml", `mode     = "seed"`, "format = \"text\"\nmode = \"seed\""),
+			wantErr: "file '{{config_dir}}/config.toml' has format text, which takes no value, and its template uses {{inputs.host}}",
 		},
 		{
 			name:    "template_value_outside_quotes",
@@ -654,6 +663,46 @@ func TestParse_Errors(t *testing.T) {
 			name:    "health_port_is_not_an_input",
 			edit:    replace("recipe.toml", `port = "{{inputs.port}}"`, `port = "{{version}}"`),
 			wantErr: "health port '{{version}}' must be a port between",
+		},
+		{
+			name:    "health_socket_beside_http",
+			edit:    replace("recipe.toml", `http = "/api/healthz/liveness"`, `socket = "{{config_dir}}/rpc.socket"`),
+			wantErr: "health has a socket, and so no http and no port",
+		},
+		{
+			name:    "health_socket_outside_the_config_directory",
+			edit:    replace("recipe.toml", testHealth, "socket = \"/run/autobrr.socket\"\n"),
+			wantErr: "health socket '/run/autobrr.socket': path must start with {{config_dir}}",
+		},
+		{
+			name:    "health_socket_leaves_the_config_directory",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/../rpc.socket\"\n"),
+			wantErr: "health socket '{{config_dir}}/../rpc.socket': path must be a plain path below {{config_dir}}",
+		},
+		{
+			name:    "health_socket_is_the_config_directory",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}\"\n"),
+			wantErr: "health socket '{{config_dir}}' is the config directory itself",
+		},
+		{
+			name:    "health_socket_is_a_dir",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/logs\"\n"),
+			wantErr: "health socket '{{config_dir}}/logs' is declared as a dir",
+		},
+		{
+			name:    "health_socket_below_a_file",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/config.toml/rpc.socket\"\n"),
+			wantErr: "health socket '{{config_dir}}/config.toml/rpc.socket' is at or below '{{config_dir}}/config.toml', which is a file",
+		},
+		{
+			name:    "health_socket_above_a_dir",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/run\"\n\n[[dir]]\npath = \"{{config_dir}}/run/inner\"\n"),
+			wantErr: "health socket '{{config_dir}}/run' is above '{{config_dir}}/run/inner', which is a dir",
+		},
+		{
+			name:    "health_socket_timeout_too_short",
+			edit:    replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/rpc.socket\"\ntimeout = \"9s\"\n"),
+			wantErr: "health timeout '9s' must be between 10s and 1h",
 		},
 		{
 			name:    "health_timeout_too_short",
@@ -861,6 +910,18 @@ func TestParse_Accepts(t *testing.T) {
 		{
 			name: "health_timeout_longest",
 			edit: replace("recipe.toml", `port = "{{inputs.port}}"`, "port = \"{{inputs.port}}\"\ntimeout = \"1h\""),
+		},
+		{
+			name: "health_socket",
+			edit: replace("recipe.toml", testHealth, "socket = \"{{config_dir}}/rpc.socket\"\ntimeout = \"10s\"\n"),
+		},
+		{
+			// A file in a syntax of the app's own, written as it is.
+			name: "file_of_text",
+			edit: func(files map[string]string) {
+				files["recipe.toml"] = strings.Replace(files["recipe.toml"], `mode     = "seed"`, "format = \"text\"\nmode = \"seed\"", 1)
+				files["templates/config.toml"] = "network.scgi.open_local = (cat,(session.path),/rpc.socket)\n"
+			},
 		},
 		{
 			name: "path_with_an_input",

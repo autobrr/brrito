@@ -568,12 +568,18 @@ type Proxy struct {
 	Type ProxyType `toml:"type"`
 }
 
-// Health is how the engine knows the app is up after it started the service.
+// Health is how the engine knows the app is up after it started the service:
+// an HTTP endpoint on a port, or a Unix socket.
 type Health struct {
 	// HTTP is the path of an endpoint that answers 2xx once the app is ready.
 	HTTP string `toml:"http"`
 	// Port is the port the endpoint is on, usually an input.
 	Port string `toml:"port"`
+	// Socket is the path of a Unix socket the app listens on once it is
+	// ready, for an app with no HTTP port, such as rTorrent. It is below
+	// the config directory, and takes the place of HTTP and Port. The
+	// engine connects and asks nothing, as it knows no protocol but HTTP.
+	Socket string `toml:"socket"`
 	// Timeout is how long the app gets to answer after its unit started. An
 	// app that migrates its database before it listens needs more than the
 	// engine's default on a large one.
@@ -1581,10 +1587,16 @@ func (r *Recipe) validateFileTemplate(file File) error {
 
 	switch file.Format {
 	case FileFormatTOML, FileFormatXML, FileFormatQtINI:
+	case FileFormatText:
+		// brrito knows no escape for the file's syntax, so nothing of an
+		// instance goes into it.
+		if len(names) > 0 {
+			return errors.New("file '%s' has format text, which takes no value, and its template uses {{%s}}", file.Path, names[0])
+		}
 	case "":
-		return errors.New("file '%s' needs a format, since brrito takes one only from .toml and .xml: toml, xml or qt-ini", file.Path)
+		return errors.New("file '%s' needs a format, since brrito takes one only from .toml and .xml: toml, xml, qt-ini or text", file.Path)
 	default:
-		return errors.New("file '%s' has format '%s': must be toml, xml or qt-ini", file.Path, file.Format)
+		return errors.New("file '%s' has format '%s': must be toml, xml, qt-ini or text", file.Path, file.Format)
 	}
 
 	if err := file.Format.checkPlacements(content, r.plain); err != nil {
@@ -1924,6 +1936,16 @@ func (r *Recipe) validateHealth() error {
 		return errors.New("health needs a service to check")
 	}
 
+	// An install holds the lock for the whole wait, so a slip such as "300h"
+	// is refused.
+	if timeout := r.Health.Timeout; timeout.set() && (timeout.d < minHealthTimeout || timeout.d > maxHealthTimeout) {
+		return errors.New("health timeout '%s' must be between 10s and 1h", timeout.text)
+	}
+
+	if r.Health.Socket != "" {
+		return r.validateHealthSocket()
+	}
+
 	// An app that is told its base URL answers under it, so the path of a
 	// recipe with a route may start with the variable, and with nothing else.
 	//
@@ -1954,13 +1976,50 @@ func (r *Recipe) validateHealth() error {
 		return errors.New("health http '%s' must be a plain path: no variables and no spaces", r.Health.HTTP)
 	}
 
-	// An install holds the lock for the whole wait, so a slip such as "300h"
-	// is refused.
-	if timeout := r.Health.Timeout; timeout.set() && (timeout.d < minHealthTimeout || timeout.d > maxHealthTimeout) {
-		return errors.New("health timeout '%s' must be between 10s and 1h", timeout.text)
+	return r.validateHealthPort()
+}
+
+// validateHealthSocket holds the socket to a path the app makes below the
+// config directory, which is the instance's own on the machine and in a
+// container alike. A recipe has one way to ask its app.
+func (r *Recipe) validateHealthSocket() error {
+	socket := r.Health.Socket
+
+	if r.Health.HTTP != "" || r.Health.Port != "" {
+		return errors.New("health has a socket, and so no http and no port")
 	}
 
-	return r.validateHealthPort()
+	if err := r.validatePath(socket); err != nil {
+		return errors.Wrap(err, "health socket '%s'", socket)
+	}
+
+	if socket == configDirPath {
+		return errors.New("health socket '%s' is the config directory itself", socket)
+	}
+
+	// The app makes the socket when it starts, where brrito has made a
+	// directory or written a file, and nothing brrito makes is below it.
+	for _, dir := range r.Dirs {
+		if dir.Path == socket {
+			return errors.New("health socket '%s' is declared as a dir", socket)
+		}
+
+		if strings.HasPrefix(dir.Path, socket+"/") {
+			return errors.New("health socket '%s' is above '%s', which is a dir", socket, dir.Path)
+		}
+	}
+
+	for _, file := range r.Files {
+		if file.Path == socket || strings.HasPrefix(socket, file.Path+"/") {
+			return errors.New("health socket '%s' is at or below '%s', which is a file", socket, file.Path)
+		}
+
+		if strings.HasPrefix(file.Path, socket+"/") {
+			return errors.New("health socket '%s' is above '%s', which is a file", socket, file.Path)
+		}
+	}
+
+	return nil
 }
 
 // hookEnvSet are the variables the engine sets for every hook.

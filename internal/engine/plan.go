@@ -622,10 +622,34 @@ func (i *instance) path(text string, paths map[string]string) (string, error) {
 	return path, nil
 }
 
-// health returns the URL the app answers on once it is up.
+// socketScheme starts the health URL of an app that answers on a Unix
+// socket, with the socket's path after it.
+const socketScheme = "unix://"
+
+// socketPathMax is the longest path a Unix socket can have on Linux: the
+// 108 bytes of sun_path, less the zero at its end.
+const socketPathMax = 107
+
+// health returns the URL the app answers on once it is up: an http one on
+// loopback, or unix:// and the path of a socket.
 func (i *instance) health() (string, error) {
 	if i.recipe.Health == nil {
 		return "", nil
+	}
+
+	if i.recipe.Health.Socket != "" {
+		socket, err := recipe.Render(i.recipe.Health.Socket, i.values)
+		if err != nil {
+			return "", errors.Wrap(err, "could not render health socket of recipe: %s", i.recipe.Name)
+		}
+
+		// The app could not make such a socket, and would say so in words
+		// of its own, in its log, after the install waited for it.
+		if len(socket) > socketPathMax {
+			return "", errors.Invalid("instance %s would answer on the socket %s, a path of %d bytes, and a socket's takes %d at most: it needs a shorter name, or an owner with a shorter home", i.key, socket, len(socket), socketPathMax)
+		}
+
+		return socketScheme + socket, nil
 	}
 
 	port, err := recipe.Render(i.recipe.Health.Port, i.values)

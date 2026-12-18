@@ -45,9 +45,11 @@ func TestNewCatalog_Shipped(t *testing.T) {
 			defaults[name] = variant.Default
 		}
 
+		// The source is the recipe's default, which is the download for
+		// every app but one that has none yet.
 		for _, arch := range []string{"amd64", "arm64"} {
-			_, ok := r.Lock.Newest(recipe.SourcePrebuilt, arch, defaults)
-			assert.True(t, ok, "%s has no %s build of its default variants", r.Name, arch)
+			_, ok := r.Lock.Newest(r.Source.Default, arch, defaults)
+			assert.True(t, ok, "%s has no %s %s of its default variants", r.Name, arch, r.Source.Default)
 		}
 	}
 }
@@ -935,6 +937,118 @@ func TestProwlarrHook_URLBase(t *testing.T) {
 	}
 }
 
+func TestCatalog_Rtorrent(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("rtorrent")
+	require.NoError(t, err)
+
+	// What ruTorrent requires, by the name of what it is and not of the
+	// recipe.
+	assert.Equal(t, []string{"rtorrent"}, r.Provides)
+	assert.Empty(t, r.Requires)
+	assert.Nil(t, r.Route, "rTorrent has no web UI")
+
+	// No release of the builds repo has rTorrent yet. The build is the one
+	// source every release installs from, in a container or on the host.
+	assert.Equal(t, recipe.SourceBuild, r.Source.Default)
+	assert.Nil(t, r.Source.Prebuilt)
+	assert.Equal(t, []string{recipe.BuilderContainer, recipe.BuilderHost}, r.Source.Build.Builders)
+	assert.Equal(t, []string{"bin/rtorrent"}, r.Source.Build.Bins)
+	assert.Empty(t, r.Source.Build.Host.Unsupported, "the host build runs on every release")
+
+	// The libraries the program links changed their package names with the
+	// 64-bit time_t, and the packages that compile it did not.
+	for release, runtime := range map[string][]string{
+		"debian-12":    {"zlib1g", "libcurl4", "libssl3"},
+		"debian-13":    {"zlib1g", "libcurl4t64", "libssl3t64"},
+		"ubuntu-22.04": {"zlib1g", "libcurl4", "libssl3"},
+		"ubuntu-24.04": {"zlib1g", "libcurl4t64", "libssl3t64"},
+		"ubuntu-26.04": {"zlib1g", "libcurl4t64", "libssl3t64"},
+	} {
+		got, err := r.Source.Build.Host.RuntimeFor(release)
+		require.NoError(t, err)
+		assert.Equal(t, runtime, got, release)
+
+		packages, err := r.Source.Build.Host.PackagesFor(release)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"build-essential", "pkg-config", "libcurl4-openssl-dev", "libssl-dev", "zlib1g-dev"}, packages, release)
+	}
+
+	// Two versions build, so an instance can upgrade, each from the pair
+	// rTorrent releases together, on either builder. swizzin tags an image
+	// of the newest alone.
+	require.Len(t, r.Lock.Versions, 2)
+
+	for n, version := range r.Lock.Versions {
+		built, ok := version.Build(nil)
+		require.True(t, ok, version.Version)
+
+		for _, builder := range []string{recipe.BuilderContainer, recipe.BuilderHost} {
+			sources := built.SourcesFor(builder)
+			require.Len(t, sources, 2, "%s on the %s builder", version.Version, builder)
+
+			for _, source := range sources {
+				assert.Equal(t, "https://github.com/rakshasa/rtorrent/releases/download/v"+version.Version+"/"+source.Name+"-"+version.Version+".tar.gz", source.URL)
+			}
+		}
+
+		for _, arch := range []string{"amd64", "arm64"} {
+			assert.Equal(t, n == 0, version.Has(recipe.SourceImage, arch, nil), "%s image of %s", arch, version.Version)
+		}
+	}
+
+	// The socket is where brrito asks, and it takes commands from whoever
+	// can open it: the directory keeps all but the owner out.
+	assert.Equal(t, &recipe.Health{Socket: "{{config_dir}}/rpc.socket"}, r.Health)
+	require.NotEmpty(t, r.Dirs)
+	assert.Equal(t, "{{config_dir}}", r.Dirs[0].Path)
+	assert.Equal(t, os.FileMode(0o700), r.Dirs[0].Perm.Or(0o755))
+
+	values := map[string]string{
+		recipe.VarBin:       "/var/lib/brrito/instances/ze0s/rtorrent/current/bin",
+		recipe.VarConfigDir: "/home/ze0s/.config/rtorrent",
+		"inputs.peer_port":  "10000",
+	}
+
+	// The directories come before the owner's config, which can change
+	// them. The socket and the port come after it, so they hold.
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/var/lib/brrito/instances/ze0s/rtorrent/current/bin/rtorrent -n "+
+		"-o session.path.set=/home/ze0s/.config/rtorrent/session "+
+		"-o directory.default.set=/home/ze0s/.config/rtorrent/downloads "+
+		"-o import=/home/ze0s/.config/rtorrent/rtorrent.rc "+
+		"-o system.daemon.set=true "+
+		"-o network.scgi.open_local=/home/ze0s/.config/rtorrent/rpc.socket "+
+		"-o network.listen.port.range.set=10000-10000 "+
+		"-o network.listen.port.random.set=no", exec)
+
+	// The container gets the same arguments, each as one word, and no lock
+	// on its session: a lock names a PID, which in a container is the same
+	// one at every start.
+	native := strings.Fields(strings.TrimPrefix(r.Service.Exec, "{{bin}}/rtorrent "))
+	assert.Equal(t, append(native, "-o", "session.use_lock.set=no"), r.Source.Image.Exec)
+
+	// The owner's config is in rTorrent's own syntax, so nothing of the
+	// instance goes into it, and it never opens a second socket.
+	require.Len(t, r.Files, 1)
+	assert.Equal(t, "{{config_dir}}/rtorrent.rc", r.Files[0].Path)
+	assert.Equal(t, recipe.FileModeSeed, r.Files[0].Mode)
+	assert.Equal(t, recipe.FileFormatText, r.Files[0].Format)
+
+	config, err := recipe.RenderFile(r.Templates[r.Files[0].Template], r.Files[0].Format, values)
+	require.NoError(t, err)
+	assert.Equal(t, r.Templates[r.Files[0].Template], config)
+
+	for line := range strings.Lines(config) {
+		if !strings.HasPrefix(line, "#") {
+			assert.NotContains(t, line, "scgi", "a line that is no comment")
+		}
+	}
+}
+
 func TestCatalog_Podman(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
 	require.NoError(t, err)
@@ -1036,6 +1150,25 @@ func TestCatalog_Images(t *testing.T) {
 				"XDG_DATA_HOME":   "{{config_dir}}",
 			},
 		},
+		// rTorrent keeps the paths of its torrents too, and makes its
+		// socket in the config directory, where the machine looks for it.
+		"rtorrent": {
+			Image:  "ghcr.io/swizzin/rtorrent",
+			Config: "{{config_dir}}",
+			Owner:  recipe.ImageOwnerUser,
+			Exec: []string{
+				"-n",
+				"-o", "session.path.set={{config_dir}}/session",
+				"-o", "directory.default.set={{config_dir}}/downloads",
+				"-o", "import={{config_dir}}/rtorrent.rc",
+				"-o", "system.daemon.set=true",
+				"-o", "network.scgi.open_local={{config_dir}}/rpc.socket",
+				"-o", "network.listen.port.range.set={{inputs.peer_port}}-{{inputs.peer_port}}",
+				"-o", "network.listen.port.random.set=no",
+				"-o", "session.use_lock.set=no",
+			},
+			Env: map[string]string{"HOME": "{{config_dir}}"},
+		},
 		"sonarr":   {Image: "ghcr.io/hotio/sonarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("SONARR")},
 		"radarr":   {Image: "ghcr.io/hotio/radarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("RADARR")},
 		"prowlarr": {Image: "ghcr.io/hotio/prowlarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("PROWLARR")},
@@ -1051,10 +1184,17 @@ func TestCatalog_Images(t *testing.T) {
 		got[r.Name] = r.Source.Image
 
 		// The download stays what an install takes unless it is told
-		// otherwise, and a container needs what runs one.
-		assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default, r.Name)
+		// otherwise, and a container needs what runs one. rTorrent has no
+		// download yet, and its build comes after what runs a container,
+		// since the machine picks the builder.
+		if r.Name == "rtorrent" {
+			assert.Equal(t, recipe.SourceBuild, r.Source.Default, r.Name)
+		} else {
+			assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default, r.Name)
+			assert.NotContains(t, r.Needs(""), recipe.CapabilityContainerRuntime, r.Name)
+		}
+
 		assert.Contains(t, r.Needs(recipe.SourceImage), recipe.CapabilityContainerRuntime, r.Name)
-		assert.NotContains(t, r.Needs(""), recipe.CapabilityContainerRuntime, r.Name)
 
 		// Every version the lock pins runs from either source, on both
 		// arches and for each value of a variant.

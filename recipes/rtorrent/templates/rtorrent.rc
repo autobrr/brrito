@@ -1,0 +1,57 @@
+# rTorrent's settings for this instance. brrito wrote this file once and
+# leaves it to you. Restart the instance after a change:
+#
+#   sudo brrito restart <instance>
+#
+# brrito starts rTorrent with a few settings of its own on the command line.
+#
+# Set before this file is read, so a line here can change them:
+#
+#   session.path.set          the session directory, next to this file
+#   directory.default.set     the downloads directory, next to this file
+#
+# Set after this file is read, so a line here has no effect:
+#
+#   system.daemon.set                  true: rTorrent runs with no screen
+#   network.scgi.open_local            rpc.socket, next to this file
+#   network.listen.port.range.set      the instance's peer_port
+#   network.listen.port.random.set     no
+#   session.use_lock.set               no, in a container only
+#
+# rTorrent opens one SCGI socket. A network.scgi.open_port or a second
+# network.scgi.open_local here keeps it from starting.
+#
+# Every command: https://rtorrent-docs.readthedocs.io/en/latest/cmd-ref.html
+
+# Take encrypted connections, and try one when a plain connection fails.
+protocol.encryption.set = allow_incoming,try_outgoing,enable_retry
+
+# Where a torrent's data goes unless it is told another place.
+#
+#directory.default.set = /srv/media/downloads
+
+# Global rates in KiB, 0 for no limit.
+#
+#throttle.global_down.max_rate.set_kb = 0
+#throttle.global_up.max_rate.set_kb = 0
+
+# Peers per torrent while it downloads, and once it seeds.
+#
+#throttle.min_peers.normal.set = 40
+#throttle.max_peers.normal.set = 100
+#throttle.min_peers.seed.set = 10
+#throttle.max_peers.seed.set = 50
+
+# Upload slots per torrent.
+#
+#throttle.max_uploads.set = 15
+
+# DHT and peer exchange, for torrents that are not private. rTorrent starts
+# with DHT off.
+#
+#dht.mode.set = auto
+#protocol.pex.set = yes
+
+# Load every torrent put into a directory, and start it.
+#
+#directory.watch.ready = /srv/media/watch, load.start

@@ -1,0 +1,136 @@
+schema      = 1
+name        = "rtorrent"
+description = "BitTorrent client with no screen of its own, driven over XML-RPC"
+homepage    = "https://github.com/rakshasa/rtorrent"
+provides    = ["rtorrent"]
+
+[inputs.peer_port]
+type        = "port"
+description = "Port rTorrent takes incoming peer connections on, on every address"
+
+# rTorrent checks trackers and fetches torrents over TLS. The static build
+# comes with no CA certificates of its own, and the host build's curl only
+# recommends the package.
+[apt]
+packages = ["ca-certificates"]
+
+# No release of the builds repo has rTorrent yet, so the build is the one
+# source that installs on every release: in a container where Podman is
+# installed, and on the host where it is not. The download of that same
+# container build comes with a lock that pins it, and becomes the default.
+[source]
+default = "build"
+
+# brrito's own build of the release pair, rTorrent and its libtorrent. The
+# script has the two ways it compiles.
+#
+# The container build's curl, c-ares, OpenSSL and zlib are Alpine's packages,
+# with the static library of each and of what curl links.
+#
+# The host build takes curl, OpenSSL and zlib from the release. Their
+# packages changed names with the 64-bit time_t, so each release lists its
+# own.
+[source.build]
+script   = "build/build.sh"
+bins     = ["bin/rtorrent"]
+builders = ["container", "host"]
+
+[source.build.container]
+image    = "docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+packages = ["build-base", "pkgconf", "linux-headers", "curl-dev", "curl-static", "c-ares-dev", "nghttp2-dev", "nghttp2-static", "brotli-dev", "brotli-static", "zstd-dev", "zstd-static", "libidn2-dev", "libidn2-static", "libpsl-dev", "libpsl-static", "libunistring-dev", "libunistring-static", "openssl-dev", "openssl-libs-static", "zlib-dev", "zlib-static"]
+
+[source.build.host]
+packages = ["build-essential", "pkg-config", "libcurl4-openssl-dev", "libssl-dev", "zlib1g-dev"]
+runtime  = ["zlib1g"]
+
+[source.build.host.release.debian-12]
+runtime = ["libcurl4", "libssl3"]
+
+[source.build.host.release.debian-13]
+runtime = ["libcurl4t64", "libssl3t64"]
+
+[source.build.host.release."ubuntu-22.04"]
+runtime = ["libcurl4", "libssl3"]
+
+[source.build.host.release."ubuntu-24.04"]
+runtime = ["libcurl4t64", "libssl3t64"]
+
+[source.build.host.release."ubuntu-26.04"]
+runtime = ["libcurl4t64", "libssl3t64"]
+
+# swizzin's image, which builds the same release pair on Alpine with an
+# allocator and a curl of its own. It runs as any user, and its entrypoint is
+# rTorrent, so the arguments here are the service's.
+#
+# rTorrent keeps paths of its own: where each torrent's data is. So the
+# container sees the config directory at the path it has on the machine, as
+# qBittorrent's does, and a torrent's path means the same from either source.
+# The socket is in that directory too, so the machine has it where the
+# container made it.
+#
+# The image's home is /config, where nothing is mounted. rTorrent is told
+# where everything is and reads no home, and the variable follows the config
+# directory for what a command the owner adds may look up there.
+#
+# The session has no lock in a container. The lock names a host and a PID,
+# and rTorrent takes over one whose process is gone. In a container it is
+# the same PID at every start, so a lock that a kill or a power cut left
+# behind reads as held, by rTorrent itself, and it never starts again. The
+# unit runs one container, which is what keeps a second rTorrent off the
+# session.
+[source.image]
+image  = "ghcr.io/swizzin/rtorrent"
+config = "{{config_dir}}"
+owner  = "user"
+exec   = ["-n", "-o", "session.path.set={{config_dir}}/session", "-o", "directory.default.set={{config_dir}}/downloads", "-o", "import={{config_dir}}/rtorrent.rc", "-o", "system.daemon.set=true", "-o", "network.scgi.open_local={{config_dir}}/rpc.socket", "-o", "network.listen.port.range.set={{inputs.peer_port}}-{{inputs.peer_port}}", "-o", "network.listen.port.random.set=no", "-o", "session.use_lock.set=no"]
+
+[source.image.env]
+HOME = "{{config_dir}}"
+
+# The socket in here takes commands from whoever can connect to it, and
+# rTorrent runs any program its owner could. The directory's mode is what
+# keeps every other user of the machine out.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# rTorrent keeps a file per torrent here, and does not make the directory.
+[[dir]]
+path = "{{config_dir}}/session"
+perm = "0700"
+
+# Where a torrent's data goes unless it is told another place. It is inside
+# the config directory, as qBittorrent's is, which an instance in a
+# container sees whatever its data root is.
+[[dir]]
+path = "{{config_dir}}/downloads"
+
+# The owner's settings. brrito writes the file once and leaves it to the
+# owner, and puts nothing of the instance into it: what brrito sets is on the
+# command line. The file is in rTorrent's own syntax, which brrito has no
+# escape for.
+[[file]]
+path     = "{{config_dir}}/rtorrent.rc"
+template = "templates/rtorrent.rc"
+format   = "text"
+mode     = "seed"
+
+# -n keeps rTorrent from a config in the owner's home, and each -o is one
+# setting, taken in order.
+#
+# The session and download directories come before the config, which can
+# name them and change them. What brrito and other apps count on comes after
+# it, so the config cannot change it: no screen, since a unit has no
+# terminal, the socket, and the port, which brrito rewrites here on every
+# apply.
+#
+# rTorrent splits the value of -o at commas, so a config directory with a
+# comma in its path does not start. A socket's path is 107 bytes at most,
+# which brrito checks.
+[service]
+exec = "{{bin}}/rtorrent -n -o session.path.set={{config_dir}}/session -o directory.default.set={{config_dir}}/downloads -o import={{config_dir}}/rtorrent.rc -o system.daemon.set=true -o network.scgi.open_local={{config_dir}}/rpc.socket -o network.listen.port.range.set={{inputs.peer_port}}-{{inputs.peer_port}} -o network.listen.port.random.set=no"
+
+# rTorrent has no HTTP port. Its XML-RPC is SCGI on this socket, which
+# ruTorrent and other clients of the same owner connect to.
+[health]
+socket = "{{config_dir}}/rpc.socket"

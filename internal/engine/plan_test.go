@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/autobrr/brrito/internal/build"
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/recipe"
@@ -801,6 +802,11 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 					e, f, _ := newEngine(t)
 					e.recipes = shipped
 					e.arch = arch
+
+					// A recipe whose default is its build plans one, which
+					// nothing compiles here.
+					cache := testStateDir + "/cache"
+					e.SetBuilder(build.NewBuilder(f, store.NewStore(f, nil, testStoreDir, cache), cache+"/build", testStateDir+"/builds"), testPatchesDir)
 
 					// Debian and Ubuntu have the user from the start, for
 					// whichever web server comes.

@@ -671,6 +671,30 @@ func (l *Local) HTTPStatus(ctx context.Context, rawURL string) (int, error) {
 	return resp.StatusCode, nil
 }
 
+// DialSocket connects to the Unix socket at name and closes the connection.
+// A program that listens there is the result, and none is the error. It is
+// for an app that answers on a socket and has no port to ask.
+func (l *Local) DialSocket(ctx context.Context, name string) error {
+	dialer := net.Dialer{Timeout: probe.Timeout}
+
+	conn, err := dialer.DialContext(ctx, "unix", name)
+	if err != nil {
+		// The dialer's error names the network and the address, and so does
+		// the wrap.
+		if opErr, ok := errors.AsType[*net.OpError](err); ok {
+			err = opErr.Err
+		}
+
+		return errors.Wrap(err, "could not reach socket: %s", name)
+	}
+
+	if err := conn.Close(); err != nil {
+		return errors.Wrap(err, "could not reach socket: %s", name)
+	}
+
+	return nil
+}
+
 // PortFree reports whether nothing listens on the TCP port, on any address
 // of the machine.
 func (l *Local) PortFree(ctx context.Context, port int) (bool, error) {

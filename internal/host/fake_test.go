@@ -149,3 +149,17 @@ func TestFake_HTTPStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 }
+
+func TestFake_DialSocket(t *testing.T) {
+	f := NewFake()
+
+	const socket = "/home/alice/.config/rtorrent/rpc.socket"
+
+	require.ErrorIs(t, f.DialSocket(t.Context(), socket), syscall.ENOENT)
+
+	f.ListenSocket(socket)
+	require.NoError(t, f.DialSocket(t.Context(), socket))
+
+	f.CloseSocket(socket)
+	require.ErrorIs(t, f.DialSocket(t.Context(), socket), syscall.ENOENT)
+}

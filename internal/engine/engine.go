@@ -34,6 +34,7 @@ type machine interface {
 	DeleteUser(ctx context.Context, name string) error
 	PortFree(ctx context.Context, port int) (bool, error)
 	HTTPStatus(ctx context.Context, url string) (int, error)
+	DialSocket(ctx context.Context, name string) error
 	Run(ctx context.Context, cmd host.Command) (host.Result, error)
 
 	Stat(name string) (host.FileInfo, error)
