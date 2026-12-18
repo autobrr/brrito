@@ -263,7 +263,8 @@ func rutorrentBehind(t *testing.T, instance *incus.Instance, p proxied, rtorrent
 }
 
 // TestRutorrent puts ruTorrent in front of an rTorrent, behind nginx and
-// then behind Caddy. rTorrent is from swizzin's image, which is the one
+// then behind Caddy, and upgrades it. TestUpgrade leaves it out, since its
+// machines have no rTorrent. rTorrent is from swizzin's image, which is the one
 // source of it that compiles nothing. TestRtorrentBuild does the same with
 // the rTorrent it compiled, on every release.
 func TestRutorrent(t *testing.T) {
@@ -282,6 +283,37 @@ func TestRutorrent(t *testing.T) {
 			rutorrentBehind(t, instance, p, "rtorrent", false)
 		})
 	}
+
+	// From the version before the newest to the newest, which is another
+	// directory in the store and so another root for PHP-FPM and the route.
+	// No proxy is left by now: PHP-FPM listening is its health.
+	step(t, "upgrade", func(t *testing.T) {
+		r := shipped(t, "rutorrent")
+
+		newest, previous, ok := pins(r, prebuilt)
+		require.True(t, ok, "the lock has two versions of ruTorrent")
+
+		key := owner + "/rutorrent"
+		files := "readlink --canonicalize /var/lib/brrito/instances/" + key + "/current"
+
+		brrito(t, instance, "install", "rutorrent", "--owner", owner, "--version", previous)
+		assertUp(t, instance, "rutorrent")
+		assert.Equal(t, previous, status(t, instance, "rutorrent").Version)
+		sh(t, instance, "test -f $("+files+")/files/ruTorrent-"+previous+"/index.html")
+
+		assert.Contains(t, brrito(t, instance, "upgrade", "rutorrent"), key+" is held from "+newest+" by its version in /etc/brrito/brrito.toml\n")
+
+		brrito(t, instance, "install", "rutorrent", "--owner", owner, "--version", "latest")
+		assert.Contains(t, brrito(t, instance, "upgrade", "rutorrent"), key+" is moved from "+previous+" to "+newest+"\n")
+
+		assertUp(t, instance, "rutorrent")
+		assert.Equal(t, newest, status(t, instance, "rutorrent").Version)
+		sh(t, instance, "test -f $("+files+")/files/ruTorrent-"+newest+"/index.html")
+		assert.Contains(t, sh(t, instance, "systemctl show --property=MainPID --value brrito-rutorrent.service | xargs ps -o args= -p"), "php-fpm")
+		brrito(t, instance, "doctor")
+
+		brrito(t, instance, "remove", "rutorrent", "--purge")
+	})
 
 	step(t, "remove", func(t *testing.T) {
 		brrito(t, instance, "remove", "rtorrent", "--purge")
