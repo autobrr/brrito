@@ -29,12 +29,12 @@ func TestGenerate(t *testing.T) {
 }
 
 func TestForm_Validate(t *testing.T) {
-	for _, form := range []Form{FormPlain, FormQBittorrentPBKDF2, FormBcrypt} {
+	for _, form := range []Form{FormPlain, FormQBittorrentPBKDF2, FormBcrypt, FormDelugeSHA1} {
 		require.NoError(t, form.Validate())
 	}
 
-	require.EqualError(t, Form("md5").Validate(), "unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt")
-	require.EqualError(t, Form("").Validate(), "unknown form '': must be plain, qbittorrent-pbkdf2 or bcrypt")
+	require.EqualError(t, Form("md5").Validate(), "unknown form 'md5': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1")
+	require.EqualError(t, Form("").Validate(), "unknown form '': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1")
 }
 
 func TestNew_Plain(t *testing.T) {
@@ -155,9 +155,32 @@ func TestNew_Bcrypt(t *testing.T) {
 	require.EqualError(t, err, "a bcrypt hash takes at most 72 bytes of a value, and this one has 73")
 }
 
+// The hash is the one Deluge's own check accepts with an empty pwd_salt:
+// hashlib.sha1("".encode() + "hunter2".encode()).hexdigest().
+func TestNew_DelugeSHA1(t *testing.T) {
+	s, err := New(FormDelugeSHA1, "hunter2")
+	require.NoError(t, err)
+
+	assert.Equal(t, "f3bbbd66a63d4bf1747940578ec3d0103530e21d", s.Derived)
+	assert.Equal(t, s.Derived, s.Rendered())
+	assert.True(t, s.Valid())
+
+	// It has no salt of brrito's, so the same value gives the same file.
+	again, err := New(FormDelugeSHA1, "hunter2")
+	require.NoError(t, err)
+	assert.Equal(t, s, again)
+
+	other, err := New(FormDelugeSHA1, "pässword")
+	require.NoError(t, err)
+	assert.Equal(t, "23b74494475f5f874980b7676d511e23d886da64", other.Derived)
+
+	s.Value = "hunter3"
+	assert.False(t, s.Valid())
+}
+
 func TestNew_UnknownForm(t *testing.T) {
 	_, err := New("md5", "hunter2")
-	require.EqualError(t, err, "unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt")
+	require.EqualError(t, err, "unknown form 'md5': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1")
 }
 
 func TestEncode(t *testing.T) {
@@ -226,7 +249,7 @@ func TestDecode(t *testing.T) {
 		{
 			name:    "unknown_form",
 			data:    `{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": "md5"}}}`,
-			wantErr: "could not read secret 'x': unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt",
+			wantErr: "could not read secret 'x': unknown form 'md5': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1",
 		},
 	}
 	for _, tt := range tests {

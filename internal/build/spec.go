@@ -204,9 +204,9 @@ func lockedSources(req Request) ([]recipe.BuildSource, []string, error) {
 		return nil, nil, errors.New("the lock of %s has no build of version %s with %s", r.Name, req.Version, recipe.FormatVariants(req.Variants))
 	}
 
-	sources := locked.SourcesFor(req.Builder)
+	sources := locked.SourcesOf(req.Builder, req.Arch)
 	if len(sources) == 0 {
-		return nil, nil, errors.New("the lock of %s has no source for builder %s in version %s", r.Name, req.Builder, req.Version)
+		return nil, nil, errors.New("the lock of %s has no source for builder %s on %s in version %s", r.Name, req.Builder, req.Arch, req.Version)
 	}
 
 	slices.SortFunc(sources, func(a, b recipe.BuildSource) int { return cmp.Compare(a.Name, b.Name) })
@@ -259,6 +259,12 @@ func (s *Spec) hasSource(name string) bool {
 	return slices.ContainsFunc(s.Sources, func(src recipe.BuildSource) bool { return src.Name == name })
 }
 
+// keptAsFile reports whether a source of the build is one brrito does not
+// unpack, such as a Python wheel, which leaves a patch nothing to apply to.
+func (s *Spec) keptAsFile(name string) bool {
+	return slices.ContainsFunc(s.Sources, func(src recipe.BuildSource) bool { return src.Name == name && src.File() != "" })
+}
+
 func (s *Spec) sourceNames() string {
 	names := make([]string, 0, len(s.Sources))
 	for _, src := range s.Sources {
@@ -276,6 +282,10 @@ func (s *Spec) setRecipePatches(r *recipe.Recipe, others []string) error {
 	for _, patch := range r.Source.Build.Patches {
 		// The recipe's own checks refused a path that names no source.
 		source, _ := recipe.PatchSource(patch)
+
+		if s.keptAsFile(source) {
+			return errors.New("patch %s of recipe %s is for source %s, which is a file the build takes as it is and brrito does not unpack", patch, r.Name, source)
+		}
 
 		if s.hasSource(source) {
 			s.RecipePatches = append(s.RecipePatches, Patch{
@@ -316,6 +326,10 @@ func (s *Spec) setUserPatches(patches []Patch) error {
 
 		if !s.hasSource(patch.Source) {
 			return errors.New("patch %s is for source %s, which this build of %s on builder %s does not fetch: it fetches %s", patch.Name, patch.Source, s.App, s.Builder, s.sourceNames())
+		}
+
+		if s.keptAsFile(patch.Source) {
+			return errors.New("patch %s is for source %s, which is a file the build takes as it is and brrito does not unpack: a patch needs a source that is a tarball", patch.Name, patch.Source)
 		}
 
 		if n > 0 && patches[n-1].Source == patch.Source && patches[n-1].Name == patch.Name {

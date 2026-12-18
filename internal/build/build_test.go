@@ -451,6 +451,44 @@ func TestResolve(t *testing.T) {
 	})
 }
 
+// A source for one architecture is part of the builds for it alone, under
+// the name the other architecture's has.
+func TestResolve_SourcePerArch(t *testing.T) {
+	wheel := func(machine, arch, digit string) string {
+		return fmt.Sprintf("[[version.build.source]]\nname   = \"ext\"\nurl    = \"https://example.com/ext-1.0-cp313-cp313-manylinux_2_17_%s.whl\"\nsha256 = %q\narch   = %q\n\n",
+			machine, strings.Repeat(digit, 64), arch)
+	}
+
+	f := newFixture(t, func(files map[string]string) {
+		files["versions.lock"] = strings.Replace(files["versions.lock"], "[[version.build]]\nvariants = { tls = \"openssl\" }\n\n",
+			"[[version.build]]\nvariants = { tls = \"openssl\" }\n\n"+wheel("x86_64", "amd64", "a")+wheel("aarch64", "arm64", "b"), 1)
+	})
+
+	hashes := make(map[string]string)
+
+	for arch, machine := range map[string]string{"amd64": "x86_64", "arm64": "aarch64"} {
+		req := f.request(recipe.BuilderHost)
+		req.Arch = arch
+
+		spec := resolve(t, req)
+
+		require.Len(t, spec.Sources, 3, arch)
+		assert.Equal(t, "ext", spec.Sources[1].Name)
+		assert.Equal(t, "ext-1.0-cp313-cp313-manylinux_2_17_"+machine+".whl", spec.Sources[1].File())
+
+		hashes[arch] = spec.Hash()
+	}
+
+	assert.NotEqual(t, hashes["amd64"], hashes["arm64"])
+
+	// A wheel stays one file, which a patch has nothing to apply to.
+	req := f.request(recipe.BuilderHost)
+	req.Patches = []Patch{{Source: "ext", Name: "a.patch", Content: testPatch}}
+
+	_, err := Resolve(req)
+	require.ErrorContains(t, err, "patch a.patch is for source ext, which is a file the build takes as it is and brrito does not unpack")
+}
+
 func TestResolve_Hash(t *testing.T) {
 	base := newFixture(t, nil)
 	hash := func(f *fixture, builder string, change func(req *Request)) string {

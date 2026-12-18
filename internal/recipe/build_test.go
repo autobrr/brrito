@@ -332,6 +332,19 @@ func TestBuildSource_Compression(t *testing.T) {
 	}
 }
 
+func TestBuildSource_File(t *testing.T) {
+	tests := map[string]string{
+		"https://example.com/a-1.0.tar.gz":                                "",
+		"https://example.com/p/a-1.0-py3-none-any.whl":                    "a-1.0-py3-none-any.whl",
+		"https://example.com/p/a-1.0-py3-none-any.whl?download=1":         "a-1.0-py3-none-any.whl",
+		"https://example.com/download?file=a-1.0-py3-none-any.whl":        "",
+		"https://example.com/p/a-1.0-cp313-cp313-manylinux_2_17_i686.whl": "a-1.0-cp313-cp313-manylinux_2_17_i686.whl",
+	}
+	for url, want := range tests {
+		assert.Equal(t, want, BuildSource{URL: url}.File(), url)
+	}
+}
+
 func TestParse_Build_Accepts(t *testing.T) {
 	everyRelease := `
 [source.build.host.release.debian-13]
@@ -768,6 +781,15 @@ func TestParse_Build_Errors(t *testing.T) {
 			wantErr: "source.build patch build/patches/torrent/010-version.patch holds no unified diff",
 		},
 		{
+			name: "patch_of_a_wheel",
+			edits: []func(*testing.T, map[string]string){
+				setPatches(`patches  = ["build/patches/cffi/010-fix.patch"]`),
+				func(_ *testing.T, files map[string]string) { files["build/patches/cffi/010-fix.patch"] = testPatch },
+				edit("versions.lock", "builder = \"container\"\n", "builder = \"container\"\n\n[[version.build.source]]\n"+archSource("amd64")+"\n[[version.build.source]]\n"+archSource("arm64")),
+			},
+			wantErr: "versions.lock: source.build patch build/patches/cffi/010-fix.patch is for source cffi, which is a file a build takes as it is and brrito does not unpack",
+		},
+		{
 			name: "patch_of_a_source_no_build_has",
 			edits: []func(*testing.T, map[string]string){
 				setPatches(`patches  = ["build/patches/boost/010-fix.patch"]`),
@@ -1135,6 +1157,45 @@ func TestParse_Build_LockErrors(t *testing.T) {
 			to:      `builder = "docker"`,
 			wantErr: "source qtbase builder 'docker' is not one source.build lists: container, host",
 		},
+		{
+			name:    "source_unknown_arch",
+			from:    `builder = "container"`,
+			to:      `arch = "riscv64"`,
+			wantErr: "source qtbase has unknown architecture 'riscv64': must be amd64 or arm64",
+		},
+		{
+			name:    "source_for_one_arch_alone",
+			from:    `builder = "container"`,
+			to:      `arch = "arm64"`,
+			wantErr: "build libtorrent=2.1: lists source qtbase for arm64 and not for amd64",
+		},
+		{
+			name:    "source_twice_for_an_arch",
+			from:    "builder = \"container\"\n",
+			to:      "arch = \"arm64\"\n\n[[version.build.source]]\n" + archSource("amd64") + "\n[[version.build.source]]\n" + archSource("amd64"),
+			wantErr: "build libtorrent=2.1: lists source cffi twice",
+		},
+		{
+			name:    "source_for_an_arch_and_for_all",
+			from:    "builder = \"container\"\n",
+			to:      "\n[[version.build.source]]\n" + archSource("arm64") + "\n[[version.build.source]]\n" + strings.ReplaceAll(archSource("amd64"), "arch   = \"amd64\"\n", ""),
+			wantErr: "build libtorrent=2.1: lists source cffi twice",
+		},
+		{
+			// Each builder takes its own list, so a name that is the host's
+			// on one architecture and the container's on the other is on
+			// neither for both.
+			name:    "source_for_an_arch_on_another_builder",
+			from:    "builder = \"container\"\n",
+			to:      "builder = \"container\"\n\n[[version.build.source]]\n" + archSource("amd64") + "builder = \"host\"\n\n[[version.build.source]]\n" + archSource("arm64") + "builder = \"container\"\n",
+			wantErr: "build libtorrent=2.1: lists source cffi for amd64 and not for arm64 on the host builder",
+		},
+		{
+			name:    "source_a_wheel_with_a_space",
+			from:    "qtbase-everywhere-src-6.10.2.tar.xz",
+			to:      "qt%20base-6.10.2-py3-none-any.whl",
+			wantErr: "names a wheel with more than letters, digits and . _ - in its name",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1144,6 +1205,41 @@ func TestParse_Build_LockErrors(t *testing.T) {
 			_, err := Parse(toFS(files))
 			assert.ErrorContains(t, err, tt.wantErr)
 		})
+	}
+}
+
+// archSource is a wheel for one architecture, as a lock lists it.
+func archSource(arch string) string {
+	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[arch]
+
+	return "name   = \"cffi\"\nurl    = \"https://files.pythonhosted.org/packages/aa/bb/cffi-2.1.1-cp313-cp313-manylinux_2_17_" + machine + ".whl\"\nsha256 = \"4444444444444444444444444444444444444444444444444444444444444444\"\narch   = \"" + arch + "\"\n"
+}
+
+// A source with compiled code is listed once per architecture under one
+// name, and a build takes its own. A wheel is a source too.
+func TestParse_Build_SourcePerArch(t *testing.T) {
+	files := newBuildFS()
+	edit("versions.lock", "builder = \"container\"\n",
+		"builder = \"container\"\n\n[[version.build.source]]\n"+archSource("amd64")+"\n[[version.build.source]]\n"+archSource("arm64")+
+			"\n[[version.build.source]]\nname   = \"attrs\"\nurl    = \"https://files.pythonhosted.org/packages/cc/dd/attrs-26.1.0-py3-none-any.whl\"\nsha256 = \"5555555555555555555555555555555555555555555555555555555555555555\"\n")(t, files)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+
+	newest, ok := got.Lock.Find("5.3.1")
+	require.True(t, ok)
+
+	build, ok := newest.Build(map[string]string{"libtorrent": "2.1"})
+	require.True(t, ok)
+
+	assert.Equal(t, []string{"torrent", "libtorrent", "cffi", "cffi", "attrs"}, sourceNames(build.SourcesFor(BuilderHost)))
+
+	for arch, machine := range map[string]string{"amd64": "x86_64", "arm64": "aarch64"} {
+		sources := build.SourcesOf(BuilderHost, arch)
+		require.Equal(t, []string{"torrent", "libtorrent", "cffi", "attrs"}, sourceNames(sources), arch)
+		assert.Equal(t, "cffi-2.1.1-cp313-cp313-manylinux_2_17_"+machine+".whl", sources[2].File())
+		assert.Equal(t, "attrs-26.1.0-py3-none-any.whl", sources[3].File())
+		assert.Empty(t, sources[0].File(), "a tarball is unpacked, and keeps no name")
 	}
 }
 
