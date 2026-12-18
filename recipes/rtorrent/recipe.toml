@@ -105,6 +105,26 @@ perm = "0700"
 [[dir]]
 path = "{{config_dir}}/downloads"
 
+# ruTorrent's profile, for an instance of it that drives this rTorrent: its
+# settings, the .torrent files it was given and the tracker logins of its
+# loginmgr plugin. It is here and not with ruTorrent because rTorrent runs
+# scripts of ruTorrent's plugins itself, which read and write the profile,
+# and this is the one directory both know. ruTorrent makes settings and tmp
+# itself and expects torrents to be there. The directories stay empty on a
+# machine without ruTorrent.
+[[dir]]
+path = "{{config_dir}}/rutorrent"
+perm = "0700"
+
+[[dir]]
+path = "{{config_dir}}/rutorrent/torrents"
+perm = "0700"
+
+# Settings PHP reads beside the machine's own, for the scripts rTorrent runs.
+[[dir]]
+path = "{{config_dir}}/php"
+perm = "0700"
+
 # The owner's settings. brrito writes the file once and leaves it to the
 # owner, and puts nothing of the instance into it: what brrito sets is on the
 # command line. The file is in rTorrent's own syntax, which brrito has no
@@ -114,6 +134,13 @@ path     = "{{config_dir}}/rtorrent.rc"
 template = "templates/rtorrent.rc"
 format   = "text"
 mode     = "seed"
+
+[[file]]
+path     = "{{config_dir}}/php/environment.ini"
+template = "templates/environment.ini"
+format   = "text"
+mode     = "managed"
+perm     = "0600"
 
 # -n keeps rTorrent from a config in the owner's home, and each -o is one
 # setting, taken in order.
@@ -129,6 +156,26 @@ mode     = "seed"
 # which brrito checks.
 [service]
 exec = "{{bin}}/rtorrent -n -o session.path.set={{config_dir}}/session -o directory.default.set={{config_dir}}/downloads -o import={{config_dir}}/rtorrent.rc -o system.daemon.set=true -o network.scgi.open_local={{config_dir}}/rpc.socket -o network.listen.port.range.set={{inputs.peer_port}}-{{inputs.peer_port}} -o network.listen.port.random.set=no"
+
+# For ruTorrent, and of no effect without it. rTorrent runs scripts of
+# ruTorrent's plugins with PHP's command line: when a torrent finishes or is
+# erased, and on a schedule for feeds, ratio rules and traffic counts. Each
+# reads ruTorrent's config.php, which is root's, the same for every instance,
+# and takes what differs from the environment. So the settings ruTorrent's
+# own unit has are here too, where its scripts inherit them, and PHP reads
+# environment.ini to hand them on.
+#
+# An rTorrent from the image has no PHP in its container and gets none of
+# this: ruTorrent drives it, and the plugins that need rTorrent to run a
+# script say so and stay off.
+[service.env]
+PHP_INI_SCAN_DIR  = ":{{config_dir}}/php"
+RU_LOG_FILE       = "{{config_dir}}/rutorrent/errors.log"
+RU_PROFILE_MASK   = "0700"
+RU_PROFILE_PATH   = "{{config_dir}}/rutorrent"
+RU_SCGI_HOST      = "unix://{{config_dir}}/rpc.socket"
+RU_SCGI_PORT      = "0"
+RU_TEMP_DIRECTORY = "{{config_dir}}/rutorrent/tmp"
 
 # rTorrent has no HTTP port. Its XML-RPC is SCGI on this socket, which
 # ruTorrent and other clients of the same owner connect to.
