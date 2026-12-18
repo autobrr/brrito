@@ -39,16 +39,20 @@ build() {
 }
 
 static=""
+zlib=""
 
 if [ "$BRRITO_BUILDER" = container ]; then
 	# The linker takes the static library of everything, the C library too.
-	static="-DCMAKE_EXE_LINKER_FLAGS=-static -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON"
+	# libtorrent links no zlib of its own, so Qt and qBittorrent alone are
+	# told which one.
+	static="-DCMAKE_EXE_LINKER_FLAGS=-static -DOPENSSL_USE_STATIC_LIBS=ON"
+	zlib="-DZLIB_USE_STATIC_LIBS=ON"
 
 	# Qt without what a program with no window has no use for: qBittorrent
 	# links its core, network, SQL and XML modules. SQLite and PCRE2 are
 	# the copies in Qt's own tree.
 	# shellcheck disable=SC2086 # static is a list of words
-	configure "$BRRITO_SRC_QTBASE" "$work/qtbase" $static \
+	configure "$BRRITO_SRC_QTBASE" "$work/qtbase" $static $zlib \
 		-DQT_BUILD_EXAMPLES=OFF \
 		-DQT_BUILD_TESTS=OFF \
 		-DFEATURE_gui=OFF \
@@ -72,7 +76,7 @@ if [ "$BRRITO_BUILDER" = container ]; then
 
 	# Of Qt's tools qBittorrent's build runs lrelease, on its translations.
 	# shellcheck disable=SC2086
-	configure "$BRRITO_SRC_QTTOOLS" "$work/qttools" $static \
+	configure "$BRRITO_SRC_QTTOOLS" "$work/qttools" $static $zlib \
 		-DQT_BUILD_EXAMPLES=OFF \
 		-DQT_BUILD_TESTS=OFF \
 		-DFEATURE_linguist=ON \
@@ -105,11 +109,11 @@ if [ "$BRRITO_BUILDER" = container ]; then
 fi
 
 # shellcheck disable=SC2086
-configure "$BRRITO_SRC_QBITTORRENT" "$work/qbittorrent" $static \
-	-DCMAKE_INSTALL_PREFIX="$BRRITO_OUT" \
+configure "$BRRITO_SRC_QBITTORRENT" "$work/qbittorrent" $static $zlib \
 	-DGUI=OFF \
 	-DSTACKTRACE="$stacktrace"
 build "$work/qbittorrent"
 
+# The program is all an instance runs: no man page, and no desktop files.
 install -D -m 0755 "$work/qbittorrent/qbittorrent-nox" "$BRRITO_OUT/bin/qbittorrent-nox"
 strip "$BRRITO_OUT/bin/qbittorrent-nox"

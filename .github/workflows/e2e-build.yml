@@ -57,4 +57,11 @@ jobs:
           E2E_BUILDER: container
           E2E_TIMEOUT: 90m
         # The new group only applies to a new login, and sg starts one.
-        run: sg incus-admin -c "make e2e"
+        run: |
+          set -o pipefail
+          sg incus-admin -c "make e2e" | tee e2e.out
+      # The test skips where its builder does not run, so a run that built
+      # nothing would pass. The step looks for the last build's pass.
+      - name: the build ran
+        run: |
+          grep --quiet -- "--- PASS: TestQbittorrentBuild/upgrade " e2e.out

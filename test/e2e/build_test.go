@@ -136,7 +136,7 @@ func buildMachine(t *testing.T, builder string) *incus.Instance {
 //
 // BRRITO_E2E_BUILDER names the builder, host unless set. The two builds of
 // qBittorrent take about twenty minutes on the host on four CPUs, and
-// about twice that in a container, which compiles Qt as well.
+// more than twice that in a container, which compiles Qt as well.
 func TestQbittorrentBuild(t *testing.T) {
 	builder := cmp.Or(os.Getenv(envBuilder), recipe.BuilderHost)
 	require.Contains(t, []string{recipe.BuilderHost, recipe.BuilderContainer}, builder, "%s names no builder", envBuilder)

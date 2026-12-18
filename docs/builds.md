@@ -1,6 +1,6 @@
 # Building from source
 
-brrito can compile an app on your machine instead of downloading it. The reason to do that is a patch of your own. Without one, the download is the same app in seconds.
+brrito can compile an app on your machine instead of downloading it. The reason to do that is a patch of your own. Without one, the download is the same version in seconds.
 
 qBittorrent is the one app with a build so far. The download stays its default, and a build is a choice per instance.
 
@@ -8,7 +8,7 @@ qBittorrent is the one app with a build so far. The download stays its default, 
 sudo brrito install qbittorrent --name qbittorrent-racing --source build
 ```
 
-- The sources are the ones the recipe pins by sha256: qBittorrent, libtorrent and, in a container, Qt. brrito fetches nothing else, and the compile itself runs with no network.
+- The sources are the ones the recipe pins by sha256: qBittorrent, libtorrent and, in a container, Qt. brrito fetches no other source. The compiler and the remaining libraries are packages of the builder, and the compile itself runs with no network.
 - The build comes first. Nothing of the instance changes until the program is in brrito's store, so a build that fails leaves a running app as it was.
 - A built instance runs natively under systemd, like one from the download, with the same config, ports, `status`, `logs`, `doctor`, `repair` and `remove`.
 - An instance stays on the source it was installed from. To move one from the download to a build, remove it without `--purge` and install it again with `--source build`. It keeps its config and its torrents.
@@ -51,13 +51,13 @@ brrito installs the build packages with `apt`, runs the build as a temporary sys
 - Ubuntu 26.04 ships Boost 1.90, which libtorrent 1.2 does not compile against. Use the container builder for `--set libtorrent=1.2` there.
 - The program is linked to the libraries of the release it was built on, and belongs to that release.
 
-**In an LXC or Incus container** systemd often cannot shut the unit off from the network. brrito checks before it compiles and refuses to build rather than build with a network:
+**In an LXC or Incus container** systemd often cannot shut the unit off from the network. brrito checks when the unit starts, which is after `apt` installed the build packages and before anything compiles, and refuses to build rather than build with a network:
 
 ```text
 systemd on this machine does not shut the host builder in, as in a container that leaves parts of a unit's sandbox out, and brrito never builds with the network
 ```
 
-Use the container builder there.
+Use the container builder there. `apt autoremove` removes the build packages the try installed.
 
 ## Patches
 
@@ -81,7 +81,7 @@ Two instances with the same version, builder and patches share one build.
 
 ### When a patch no longer applies
 
-brrito applies patches before it installs a compiler or compiles anything, so a patch that fails costs seconds:
+brrito applies patches before it installs a compiler or compiles anything, so a patch that fails costs a minute at most:
 
 ```text
 Error: could not apply instance: ze0s/qbittorrent-racing: could not build qbittorrent 5.3.1, the log is /var/lib/brrito/builds/qbittorrent/5.3.1-1ac778b5f830.log: patch version.patch does not apply to source qbittorrent: Hunk #1 FAILED at 133. 1 out of 1 hunk FAILED
@@ -95,7 +95,9 @@ The instance keeps running the version it ran. A hunk may move to other lines, b
 
 If a patch does not apply to the newer version, the upgrade of that instance fails as above, the app runs on, and the other apps still upgrade. Fix the patch against the new source and run `sudo brrito upgrade <name>` again.
 
-## Disk space
+## Memory and disk space
+
+A build runs one compiler per CPU, and the larger files of libtorrent and qBittorrent take over a gigabyte each to compile. A machine with many CPUs and little memory can run out during a build.
 
 - The store keeps every build, also the ones an instance moved away from, in `/opt/brrito/store`. A qBittorrent build is 20 to 40 MB.
 - Source tarballs stay in `/var/lib/brrito/cache/sources`, about 80 MB for a container build of qBittorrent, so the next build fetches nothing.

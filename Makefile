@@ -16,7 +16,7 @@ E2E_RUNTIME ?=
 E2E_TIMEOUT ?= $(if $(E2E_RUNTIME),$(if $(filter build,$(E2E_RUNTIME)),60m,30m),120m)
 # The builder a test that compiles an app uses, host or container. The host
 # builder needs a machine whose systemd shuts a unit in, which is a virtual
-# machine: E2E_VM=1. The container builder takes about twice as long.
+# machine: E2E_VM=1. The container builder takes more than twice as long.
 E2E_BUILDER ?=
 
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
