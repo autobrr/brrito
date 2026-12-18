@@ -429,11 +429,24 @@ func TestRtorrentBuild(t *testing.T) {
 	step(t, "killed", func(t *testing.T) {
 		// A killed rTorrent leaves its socket and its session's lock
 		// behind, and the next start has to get past both.
-		sh(t, instance, "systemctl kill --signal KILL brrito-rtorrent.service")
+		//
+		// The kill is of the main process alone, as a crash or the kernel
+		// out of memory is. systemctl kill also signals the rest of the
+		// unit, and systemd 255 on Ubuntu 24.04 fails there with "Invalid
+		// argument" when a thread of the process it just killed is still
+		// listed.
+		const run = "systemctl show brrito-rtorrent.service --value --property=InvocationID"
+
+		before := sh(t, instance, run)
+		pid := sh(t, instance, "systemctl show brrito-rtorrent.service --value --property=MainPID")
+		require.NotEqual(t, "0", pid)
+
+		sh(t, instance, "kill -KILL "+pid)
 		sh(t, instance, "test -S "+rtorrentSocket("rtorrent")+" && test -f "+ownerHome+"/.config/rtorrent/session/rtorrent.lock")
 
 		answers(t, instance, "rtorrent")
 		assertUp(t, instance, "rtorrent")
+		assert.NotEqual(t, before, sh(t, instance, run), "systemd did not start rTorrent again")
 	})
 
 	step(t, "remove", func(t *testing.T) {
