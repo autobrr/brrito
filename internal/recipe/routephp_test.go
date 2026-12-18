@@ -8,17 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The health check of the test recipe, which asks the port a PHP route has
-// PHP-FPM on.
-const testHealth = "[health]\nhttp = \"/api/healthz/liveness\"\nport = \"{{inputs.port}}\"\n"
+// The route of the test recipe as routed adds it, with the port that a
+// route which serves a directory does not have.
+const testRoutePort = "[route]\nport = \"{{inputs.port}}\"\n"
 
 // routedPHP returns the test recipe with a route that serves a directory,
-// and edits made to its recipe.toml after that. It has no health check: the
-// route's port speaks FastCGI.
+// and edits made to its recipe.toml after that.
 func routedPHP(t *testing.T, edits ...string) map[string]string {
 	t.Helper()
 
-	files := routed(t, append([]string{testHealth, ""}, edits...)...)
+	files := routed(t, append([]string{testRoutePort, "[route]\n"}, edits...)...)
 	files["recipe.toml"] += "\n[route.php]\nroot = \"{{files}}/www\"\n"
 
 	return files
@@ -27,11 +26,15 @@ func routedPHP(t *testing.T, edits ...string) map[string]string {
 func TestParse_RoutePHP(t *testing.T) {
 	got, err := Parse(toFS(routedPHP(t)))
 	require.NoError(t, err)
-	assert.Equal(t, &Route{Port: "{{inputs.port}}", PHP: &RoutePHP{Root: "{{files}}/www"}}, got.Route)
+	assert.Equal(t, &Route{PHP: &RoutePHP{Root: "{{files}}/www"}}, got.Route)
 
 	// Its login, and the paths that skip it, are any route's.
 	assert.Equal(t, []string{CapabilityProxy}, got.Needs(""))
 	assert.Contains(t, got.Variables(), VarBaseURL)
+
+	// PHP-FPM is told where to listen, and whom to let in.
+	assert.Contains(t, got.Variables(), VarPHPSocket)
+	assert.Contains(t, got.Variables(), VarProxyUser)
 
 	files := routedPHP(t, "[route]\n", "[route]\nskip_auth = [\"/api\", \"/rss.php\"]\n")
 	files["recipe.toml"] += "deny = [\"/conf\", \"/share/users\"]\n"
@@ -45,10 +48,12 @@ func TestParse_RoutePHP(t *testing.T) {
 	got, err = Parse(toFS(routed(t)))
 	require.NoError(t, err)
 	assert.Nil(t, got.Route.PHP)
+	assert.NotContains(t, got.Variables(), VarPHPSocket)
+	assert.NotContains(t, got.Variables(), VarProxyUser)
 }
 
 func TestParse_RoutePHP_Root(t *testing.T) {
-	for _, root := range []string{"{{files}}", "{{ files }}/www", "{{files}}/www/public_html", "{{config_dir}}/www", "{{files}}/ruTorrent-5.3.29"} {
+	for _, root := range []string{"{{files}}", "{{ files }}/www", "{{files}}/www/public_html", "{{files}}/ruTorrent-5.3.29"} {
 		files := routedPHP(t)
 		files["recipe.toml"] = strings.Replace(files["recipe.toml"], `root = "{{files}}/www"`, `root = "`+root+`"`, 1)
 
@@ -75,6 +80,8 @@ func TestParse_RoutePHP_Root(t *testing.T) {
 		"{{files}}{{inputs.host}}",
 		"{{inputs.host}}",
 		"{{home}}/www",
+		// The owner writes there, and a proxy follows a link.
+		"{{config_dir}}/www",
 		"{{bin}}",
 		"{{base_url}}/www",
 		"{{instance}}",
@@ -84,7 +91,7 @@ func TestParse_RoutePHP_Root(t *testing.T) {
 		files["recipe.toml"] = strings.Replace(files["recipe.toml"], `root = "{{files}}/www"`, `root = "`+root+`"`, 1)
 
 		_, err := Parse(toFS(files))
-		require.ErrorContains(t, err, "route.php root '"+root+"' must be {{files}} or {{config_dir}} and a plain path below it, such as {{files}}/www", root)
+		require.ErrorContains(t, err, "route.php root '"+root+"' must be {{files}} and a plain path below it, such as {{files}}/www", root)
 	}
 
 	// No table means no root.
@@ -106,6 +113,21 @@ func TestParse_RoutePHP_Errors(t *testing.T) {
 			name:    "strip",
 			edits:   []string{"[route]\n", "[route]\nstrip = true\n"},
 			wantErr: "route.php does not go with strip",
+		},
+		{
+			name:    "a_port",
+			edits:   []string{"[route]\n", testRoutePort},
+			wantErr: "route.php does not go with a route port: PHP-FPM listens on {{php_socket}}",
+		},
+		{
+			name:    "skip_a_script_in_another_case",
+			edits:   []string{"[route]\n", "[route]\nskip_auth = [\"/Rss.PHP\"]\n"},
+			wantErr: "route skip_auth '/Rss.PHP' names a script, whose name ends in .php in lower case",
+		},
+		{
+			name:    "the_proxy_user_in_a_path",
+			edits:   []string{`path = "{{config_dir}}/logs"`, `path = "{{config_dir}}/{{proxy_user}}"`},
+			wantErr: "path uses {{proxy_user}}, which changes when a proxy comes or goes",
 		},
 		{
 			name:    "deny_with_a_slash_after",
@@ -169,31 +191,24 @@ func TestParse_RoutePHP_Errors(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// The engine asks an app's health over HTTP, and the port of a PHP route
-// is PHP-FPM's, which speaks FastCGI.
-func TestParse_RoutePHP_Health(t *testing.T) {
-	files := routed(t)
-	files["recipe.toml"] += "\n[route.php]\nroot = \"{{files}}/www\"\n"
+// PHP-FPM is told of its socket and of the proxy's user where the app is
+// told anything, and a recipe without such a route has neither.
+func TestParse_RoutePHP_Socket(t *testing.T) {
+	env := "AUTOBRR__PORT = \"{{inputs.port}}\"\n"
+	told := env + "PHP_SOCKET = \"{{php_socket}}\"\nPHP_PROXY = \"{{proxy_user}}\"\n"
 
-	_, err := Parse(toFS(files))
-	require.ErrorContains(t, err, "health asks the route's port over HTTP, and with route.php that port speaks FastCGI")
-
-	// A health check on a port of the app's own is another matter.
-	files = routedPHP(t,
-		"[inputs.api_key]\n", "[inputs.status_port]\ntype = \"port\"\n\n[inputs.api_key]\n",
-		"[route]\n", "[health]\nhttp = \"/status\"\nport = \"{{inputs.status_port}}\"\n\n[route]\n",
-	)
-
-	_, err = Parse(toFS(files))
+	_, err := Parse(toFS(routedPHP(t, env, told)))
 	require.NoError(t, err)
+
+	_, err = Parse(toFS(routed(t, env, told)))
+	require.ErrorContains(t, err, "unknown variable 'proxy_user'")
 }
 
 // The proxy and PHP-FPM name each script by its path on the machine, which
 // a container does not have.
 func TestParse_RoutePHP_Image(t *testing.T) {
 	files := newImageFS(t)
-	files["recipe.toml"] = strings.Replace(files["recipe.toml"], testHealth, "", 1)
-	files["recipe.toml"] += "\n[route]\nport = \"{{inputs.port}}\"\n\n[route.php]\nroot = \"{{config_dir}}/www\"\n"
+	files["recipe.toml"] += "\n[route]\n\n[route.php]\nroot = \"{{files}}/www\"\n"
 
 	_, err := Parse(toFS(files))
 	require.ErrorContains(t, err, "route.php does not go with source.image")

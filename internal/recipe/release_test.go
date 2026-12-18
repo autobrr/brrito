@@ -138,6 +138,16 @@ func TestParse_Release_Errors(t *testing.T) {
 			wantErr: "release debian-13 sets php to '8.4 --daemonize': a value is a version or a part of a name",
 		},
 		{
+			name:    "a_value_that_reads_as_an_option",
+			edits:   []string{`{ php = "8.4", libicu = "76" }`, `{ php = "-8.4", libicu = "76" }`},
+			wantErr: "release debian-13 sets php to '-8.4': a value is a version or a part of a name",
+		},
+		{
+			name:    "a_value_that_is_a_way_up",
+			edits:   []string{`{ php = "8.4", libicu = "76" }`, `{ php = "8..4", libicu = "76" }`},
+			wantErr: "release debian-13 sets php to '8..4'",
+		},
+		{
 			name:    "a_value_with_a_path",
 			edits:   []string{`{ php = "8.4", libicu = "76" }`, `{ php = "../../bin/sh", libicu = "76" }`},
 			wantErr: "release debian-13 sets php to '../../bin/sh'",

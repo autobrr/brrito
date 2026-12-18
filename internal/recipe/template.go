@@ -36,6 +36,18 @@ const (
 	// for an app that wants its base URL so. It is empty when no proxy
 	// serves the instance, where {{base_url}}/ is a lone slash.
 	VarRoutePath = "route_path"
+	// VarPHPSocket is the Unix socket the proxy hands the .php files of the
+	// instance's route to, which the app has its PHP-FPM listen on. Only a
+	// recipe with route.php has it. It is in a directory in /run that
+	// systemd makes for the unit, the owner's, which anyone passes through
+	// and no one else lists. A port on loopback would let every user of the
+	// machine run a script as the owner, since FastCGI has no login.
+	VarPHPSocket = "php_socket"
+	// VarProxyUser is the user the proxy runs as, whom PHP-FPM lets open
+	// the socket beside its owner, as with listen.acl_users. It is empty
+	// when no proxy serves the instance. Only a recipe with route.php has
+	// it.
+	VarProxyUser = "proxy_user"
 	// VarDataRoot is the directory an instance in a container sees its
 	// owner's data in, at the path it has on the machine. Only what the
 	// container starts with has it: its arguments and its environment.

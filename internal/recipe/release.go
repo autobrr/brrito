@@ -18,8 +18,9 @@ var (
 	rxpReleaseValueName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	// A release's value is a version or a part of a name, such as the 8.4 of
 	// php-fpm8.4. It means nothing special to a unit file, a command line or
-	// a config file of any format, so it goes into each as it is.
-	rxpReleaseValue = regexp.MustCompile(`^[A-Za-z0-9._+~-]+$`)
+	// a config file of any format, so it goes into each as it is. It starts
+	// with a letter or a digit, so it is no option of a command by itself.
+	rxpReleaseValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]*$`)
 )
 
 // VarRelease is the name of the variable that holds a value of the machine's
@@ -95,8 +96,8 @@ func checkReleaseValues(release string, values map[string]string, names []string
 			return errors.New("release %s sets '%s', which %s does not: every release sets the same values", release, name, Releases[0])
 		}
 
-		if !rxpReleaseValue.MatchString(values[name]) {
-			return errors.New("release %s sets %s to '%s': a value is a version or a part of a name, of letters, digits and . _ + ~ -", release, name, values[name])
+		if !rxpReleaseValue.MatchString(values[name]) || strings.Contains(values[name], "..") {
+			return errors.New("release %s sets %s to '%s': a value is a version or a part of a name, which starts with a letter or a digit, has no two dots in a row, and is made of letters, digits and . _ + ~ -", release, name, values[name])
 		}
 	}
 

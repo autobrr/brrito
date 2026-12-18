@@ -34,11 +34,13 @@ func (r Route) caddyDenied() string {
 //
 // The base URL is taken off the path, which then names a file in the
 // directory, and Caddy never serves one outside it. A directory is asked
-// for its index.php. A script runs when the path ends in .php, holds .php
+// for its index.php, after a redirect to its path with the slash where the
+// path came without. A script runs when the path ends in .php, holds .php
 // nowhere else in any case, and names a file: Caddy splits the path at the
 // first .php to find the script, and the path then has one place to split
-// at, its end. Any other path that ends in .php, in any case, is a 404, as
-// a file named so would be sent as it is, source and all.
+// at, its end. Any other path that ends in .php, in any case and with
+// space after it, is a 404, as a file named so would be sent as it is,
+// source and all.
 //
 // PHP is told its base URL in SCRIPT_NAME, where Caddy would name the path
 // without it. Caddy names the user of its login to PHP by itself, which
@@ -56,6 +58,12 @@ func (r Route) caddyPHP(indent string, ordered bool) string {
 		"uri strip_prefix " + base,
 		"root * " + r.PHP.Root,
 		"",
+		"@directory {",
+		"\tnot path */",
+		"\tfile {path}/index.php",
+		"}",
+		"redir @directory {http.request.orig_uri.path}/{?query} 301",
+		"",
 		"@index {",
 		"\tpath */",
 		"\tfile {path}index.php",
@@ -64,10 +72,10 @@ func (r Route) caddyPHP(indent string, ordered bool) string {
 		"",
 		"@script {",
 		`	path_regexp \.php$`,
-		`	not path_regexp (?i)\.php.`,
+		`	not path_regexp (?is)\.php.`,
 		"\tfile {path}",
 		"}",
-		"reverse_proxy @script 127.0.0.1:" + r.Port + " {",
+		"reverse_proxy @script unix/" + r.PHP.Socket + " {",
 		"\ttransport fastcgi {",
 		"\t\tsplit .php",
 		"\t\tenv SCRIPT_NAME " + base + "{path}",
@@ -80,7 +88,7 @@ func (r Route) caddyPHP(indent string, ordered bool) string {
 		"\tflush_interval -1",
 		"}",
 		"",
-		"@php path *.php",
+		`@php path_regexp (?i)\.php\s*$`,
 		"respond @php 404",
 		"",
 		"file_server {",

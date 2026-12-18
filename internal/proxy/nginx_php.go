@@ -19,15 +19,31 @@ const nginxScriptLogin = `
     fastcgi_param HTTP_AUTHORIZATION "";
 `
 
+// nginxAuthorization is the variable that holds what PHP gets of the
+// Authorization header on a path without the login.
+const nginxAuthorization = "$brrito_authorization"
+
+// nginxSetAuthorization sets nginxAuthorization, for the whole server. A browser
+// that holds the proxy's login sends it to a path without the login too,
+// and the app has no use for it. Any other credentials are for the app.
+//
+// It stands in the server and in no location. An if in a location has
+// nginx serve the request from a location of the if's own, which drops
+// try_files, and PHP-FPM would then be asked for a script that is no file.
+// In the server it only sets the variable, before a location is picked.
+// Each route that needs it writes it, and they all write the same.
+const nginxSetAuthorization = `
+set ` + nginxAuthorization + ` $http_authorization;
+if ($http_authorization ~* "^basic ") {
+    set ` + nginxAuthorization + ` "";
+}
+`
+
 // What PHP gets of the Authorization header on a path without the login.
 const nginxScriptNoLogin = `
-    # A browser that holds the proxy's login sends it here too, and the
-    # app has no use for it. Any other credentials are for the app.
-    set $brrito_authorization $http_authorization;
-    if ($http_authorization ~* "^basic ") {
-        set $brrito_authorization "";
-    }
-    fastcgi_param HTTP_AUTHORIZATION $brrito_authorization;
+    # The proxy's login is kept from the app, and any other credentials
+    # are for it.
+    fastcgi_param HTTP_AUTHORIZATION ` + nginxAuthorization + `;
 `
 
 // nginxScriptName is the variable that holds the path of a script inside
@@ -51,6 +67,11 @@ func (r Route) nginxPHP() string {
 
 	b.WriteString(nginxHeader)
 
+	skips := r.BasicAuth && len(r.SkipAuth) > 0
+	if skips {
+		b.WriteString(nginxSetAuthorization)
+	}
+
 	// nginx sends a path without its slash on by itself only where it
 	// hands the request to another server.
 	b.WriteString("\nlocation = " + base + " {\n    return 301 " + base + "/$is_args$args;\n}\n")
@@ -67,7 +88,7 @@ func (r Route) nginxPHP() string {
 		b.WriteString("\nlocation " + base + path + "/ {\n    return 404;\n}\n")
 	}
 
-	if !r.BasicAuth {
+	if !skips {
 		return b.String()
 	}
 
@@ -92,7 +113,8 @@ func (r Route) nginxPHP() string {
 // The patterns come in the order nginx tries them. A part of the path that
 // starts with a dot is refused first. Then a path that ends in .php runs,
 // and one that ends in it in any other case is refused, since a file named
-// so would be sent as it is, source and all.
+// so would be sent as it is, source and all. The path that runs ends at \z,
+// as a $ also matches ahead of a line break at the end of the path.
 func (r Route) nginxTree(b *strings.Builder, path, refuse, login, authorization string) {
 	base := BaseURL(r.Instance)
 
@@ -109,7 +131,7 @@ func (r Route) nginxTree(b *strings.Builder, path, refuse, login, authorization 
         return 404;
     }
 
-    location ~ ^` + regexp.QuoteMeta(base) + `/(?<` + nginxScriptName[1:] + `>.+\.php)$ {
+    location ~ ^` + regexp.QuoteMeta(base) + `/(?<` + nginxScriptName[1:] + `>.+\.php)\z {
 `)
 	b.WriteString(indent(refuse + r.nginxScript(nginxScriptName, authorization)))
 	b.WriteString(`    }
@@ -148,9 +170,10 @@ func (r Route) nginxFile(b *strings.Builder, path, refuse string) {
 //
 // The parameters are the ones nginx ships as fastcgi_params, written out
 // since that file differs from one release to the next. PHP gets the Host
-// the client named, as the app of any other route does. The Proxy header
-// is kept from it, as an HTTP client in PHP would take it for the proxy to
-// send its own requests through.
+// the client named, and the client's address after what X-Forwarded-For
+// came with, as the app of any other route does. The Proxy header is kept
+// from it, as an HTTP client in PHP would take it for the proxy to send its
+// own requests through.
 func (r Route) nginxScript(script, authorization string) string {
 	var (
 		name = BaseURL(r.Instance) + "/" + script
@@ -160,7 +183,7 @@ func (r Route) nginxScript(script, authorization string) string {
 	return `    root ` + r.PHP.Root + `;
     try_files /` + script + ` =404;
 
-    fastcgi_pass 127.0.0.1:` + r.Port + `;
+    fastcgi_pass unix:` + r.PHP.Socket + `;
 
     fastcgi_param SCRIPT_FILENAME ` + file + `;
     fastcgi_param SCRIPT_NAME ` + name + `;
@@ -183,6 +206,7 @@ func (r Route) nginxScript(script, authorization string) string {
     fastcgi_param SERVER_NAME $host;
     fastcgi_param REDIRECT_STATUS 200;
     fastcgi_param HTTP_PROXY "";
+    fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
 ` + authorization + `
     # A script that sends a file or events sends them as they come, over
     # a connection that can stay quiet for a long time.

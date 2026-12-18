@@ -24,6 +24,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/internal/store"
 	"github.com/autobrr/brrito/recipes"
@@ -40,6 +41,7 @@ const envRoutePHP = "BRRITO_TEST_ROUTE_PHP"
 
 const (
 	phpOwner    = "brrito-php"
+	phpOther    = "brrito-other"
 	phpUser     = "brrito"
 	phpPassword = "route-php-e2e-password"
 )
@@ -53,11 +55,6 @@ schema      = 1
 name        = "phpdemo"
 description = "A PHP app for the test of the PHP route"
 homepage    = "https://example.com"
-
-[inputs.port]
-type        = "port"
-description = "Port PHP-FPM listens on"
-default     = 9741
 
 [release]
 "debian-12"    = { php = "8.2" }
@@ -88,11 +85,11 @@ exec   = "{{bin}}/phpdemo-fpm {{release.php}} {{files}}/fpm.conf"
 notify = true
 
 [service.env]
-PHPDEMO_PORT = "{{inputs.port}}"
-PHPDEMO_LOG  = "{{config_dir}}/fpm.log"
+PHPDEMO_SOCKET = "{{php_socket}}"
+PHPDEMO_PROXY  = "{{proxy_user}}"
+PHPDEMO_LOG    = "{{config_dir}}/fpm.log"
 
 [route]
-port      = "{{inputs.port}}"
 skip_auth = ["/api"]
 
 [route.php]
@@ -122,7 +119,7 @@ sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
 const phpServer = `<?php
 header('Content-Type: application/json');
 $told = [];
-foreach (['SCRIPT_NAME', 'SCRIPT_FILENAME', 'REQUEST_URI', 'DOCUMENT_ROOT', 'PATH_INFO', 'HTTP_AUTHORIZATION', 'PHP_AUTH_USER', 'REMOTE_USER', 'HTTP_PROXY', 'QUERY_STRING'] as $name) {
+foreach (['SCRIPT_NAME', 'SCRIPT_FILENAME', 'REQUEST_URI', 'DOCUMENT_ROOT', 'PATH_INFO', 'HTTP_AUTHORIZATION', 'PHP_AUTH_USER', 'REMOTE_USER', 'HTTP_PROXY', 'HTTP_X_FORWARDED_FOR', 'QUERY_STRING'] as $name) {
     $told[$name] = $_SERVER[$name] ?? '';
 }
 $told['user'] = posix_getpwuid(posix_geteuid())['name'];
@@ -132,6 +129,10 @@ echo json_encode($told);
 
 // phpFiles is the download: PHP-FPM's start and config beside the tree the
 // proxy serves, and files outside that tree which no path may reach.
+//
+// PHP-FPM runs a file of any name here, where it comes set to refuse one
+// that does not end in .php. What the route keeps from running is then the
+// proxy's doing alone, as the route promises.
 var phpFiles = map[string]string{
 	// The program's name carries PHP's version, which the recipe passes.
 	"phpdemo-fpm": "#!/bin/sh\nexec \"/usr/sbin/php-fpm$1\" --nodaemonize --fpm-config \"$2\"\n",
@@ -139,7 +140,10 @@ var phpFiles = map[string]string{
 error_log = ${PHPDEMO_LOG}
 
 [www]
-listen = 127.0.0.1:${PHPDEMO_PORT}
+listen = ${PHPDEMO_SOCKET}
+listen.mode = 0600
+listen.acl_users = ${PHPDEMO_PROXY}
+security.limit_extensions =
 pm = static
 pm.max_children = 2
 `,
@@ -163,6 +167,7 @@ pm.max_children = 2
 	"www/uploads/note.txt":   "an upload\n",
 	"www/api/server.php":     phpServer,
 	"www/api/data.txt":       "api data\n",
+	"www/api/photo.jpg":      "<?php echo 'an api picture ran';\n",
 	"www/api/.token":         "a hidden file of the api\n",
 	"www/old.php.d/page.php": "<?php echo 'nested ran';\n",
 }
@@ -234,6 +239,16 @@ func phpCatalog(t *testing.T) *catalog.Catalog {
 	require.NoError(t, err)
 
 	return c
+}
+
+// phpProxy returns the recipe of the proxy the test runs behind.
+func phpProxy(t *testing.T, e *Engine, name string) *recipe.Recipe {
+	t.Helper()
+
+	r, err := e.recipes.FindByName(name)
+	require.NoError(t, err)
+
+	return r
 }
 
 // phpAsk sends one request to the proxy on port 80 with its path as it is
@@ -375,6 +390,45 @@ func TestRoutePHP_Local(t *testing.T) {
 		assert.Empty(t, told["PHP_AUTH_USER"])
 		assert.Empty(t, told["REMOTE_USER"])
 		assert.Empty(t, told["HTTP_PROXY"], "a Proxy header would steer the requests PHP makes itself")
+
+		// The address the proxy saw is the last, whatever the client claims.
+		told = phpTold(t, http.MethodGet, "/phpdemo/server.php", true, "X-Forwarded-For: 192.0.2.1")
+		assert.Regexp(t, `(^|, )127\.0\.0\.1$`, told["HTTP_X_FORWARDED_FOR"])
+	})
+
+	// FastCGI has no login: whoever reaches PHP-FPM names the file it runs,
+	// as the owner.
+	t.Run("only_the_owner_and_the_proxy_reach_php", func(t *testing.T) {
+		socket := "/run/brrito-phpdemo/php.sock"
+
+		info, err := os.Stat(filepath.Dir(socket))
+		require.NoError(t, err)
+		assert.Equal(t, fs.FileMode(0o711), info.Mode().Perm())
+
+		p, err := provider(phpProxy(t, e, proxy))
+		require.NoError(t, err)
+
+		if _, err := h.LookupUser(phpOther); err != nil {
+			out, err := exec.CommandContext(ctx, "useradd", phpOther).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+		}
+
+		// A shell cannot open a socket as a file, and is told so only
+		// after the kernel let the user write to it, which is what it
+		// takes to connect.
+		for user, opens := range map[string]bool{phpOwner: true, p.User(): true, phpOther: false, "nobody": false} {
+			out, _ := exec.CommandContext(ctx, "runuser", "-u", user, "--", "sh", "-c", `: >>"$0"`, socket).CombinedOutput()
+
+			if opens {
+				assert.Contains(t, string(out), "No such device or address", user)
+			} else {
+				assert.Contains(t, string(out), "Permission denied", user)
+			}
+		}
+
+		info, err = os.Stat(socket)
+		require.NoError(t, err)
+		assert.NotZero(t, info.Mode()&fs.ModeSocket)
 	})
 
 	t.Run("a_file_is_sent_as_it_is", func(t *testing.T) {
@@ -393,8 +447,11 @@ func TestRoutePHP_Local(t *testing.T) {
 			assert.Equal(t, "<?php echo 'a picture ran';\n", body, path)
 		}
 
-		code, _ = phpAsk(t, http.MethodGet, "/phpdemo", true)
-		assert.Equal(t, http.StatusMovedPermanently, code)
+		// A directory asked for without its slash is sent on to it.
+		for _, path := range []string{"/phpdemo", "/phpdemo/app"} {
+			code, _ = phpAsk(t, http.MethodGet, path, true)
+			assert.Equal(t, http.StatusMovedPermanently, code, path)
+		}
 
 		code, _ = phpAsk(t, http.MethodGet, "/phpdemo/missing.txt", true)
 		assert.Equal(t, http.StatusNotFound, code)
@@ -409,6 +466,8 @@ func TestRoutePHP_Local(t *testing.T) {
 			"/phpdemo/photo.jpg/x.php",
 			"/phpdemo/photo.jpg/.php",
 			"/phpdemo/photo.jpg%00.php",
+			"/phpdemo/photo.jpg%0a.php",
+			"/phpdemo/index.php%0a",
 			"/phpdemo/photo.php.jpg/x.php",
 			// No path info, and no index.php for a path that names no file.
 			"/phpdemo/index.php/extra",
@@ -507,6 +566,8 @@ func TestRoutePHP_Local(t *testing.T) {
 			"/phpdemo/api/..%2fserver.php":       http.StatusUnauthorized,
 			"/phpdemo/api/%2e%2e/static.txt":     http.StatusUnauthorized,
 			"/phpdemo/api/photo.jpg/x.php":       http.StatusNotFound,
+			"/phpdemo/api/data.txt/x.php":        http.StatusNotFound,
+			"/phpdemo/api/photo.jpg%0a.php":      http.StatusNotFound,
 			"/phpdemo/api/server.php/x.php":      http.StatusNotFound,
 			"/phpdemo/api/missing.php":           http.StatusNotFound,
 			"/phpdemo/api/.token":                http.StatusNotFound,
@@ -514,15 +575,25 @@ func TestRoutePHP_Local(t *testing.T) {
 			"/phpdemo/api/../../outside.txt":     http.StatusNotFound,
 			"/phpdemo/api/..%2f..%2foutside.php": http.StatusNotFound,
 		} {
-			code, body := phpAsk(t, http.MethodGet, path, false)
-			if want == http.StatusNotFound {
-				assert.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, code, "%s: %s", path, body)
-			} else {
-				assert.Equal(t, want, code, "%s: %s", path, body)
-			}
+			// A login a browser holds, right or wrong, changes nothing of
+			// what a path without the login runs.
+			for _, headers := range [][]string{nil, {"Authorization: Basic eDp5"}, {"Authorization: Bearer key-of-the-app"}} {
+				code, body := phpAsk(t, http.MethodGet, path, false, headers...)
+				if want == http.StatusNotFound {
+					assert.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, code, "%s %v: %s", path, headers, body)
+					assert.NotContains(t, body, "File not found", "%s %v: PHP-FPM was asked", path, headers)
+				} else {
+					assert.Equal(t, want, code, "%s %v: %s", path, headers, body)
+				}
 
-			assert.NotContains(t, body, "SCRIPT_NAME", path)
+				assert.NotContains(t, body, "SCRIPT_NAME", "%s %v", path, headers)
+				assert.NotContains(t, body, " ran", "%s %v", path, headers)
+			}
 		}
+
+		code, body = phpAsk(t, http.MethodGet, "/phpdemo/api/photo.jpg", false, "Authorization: Basic eDp5")
+		assert.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "<?php echo 'an api picture ran';\n", body, "a file that holds PHP under another name is a file")
 	})
 
 	t.Run("the_login_goes", func(t *testing.T) {

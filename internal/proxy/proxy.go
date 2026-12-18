@@ -83,13 +83,17 @@ type Route struct {
 	// front of, such as /api for an API that takes a key of the app's.
 	SkipAuth []string
 	// PHP has the proxy serve a directory itself, in place of handing
-	// every request to the app. Port is then where the app's PHP-FPM
-	// listens for FastCGI.
+	// every request to the app. The route then has no port.
 	PHP *PHP
 }
 
 // PHP is a directory the proxy serves for a route: its files as they are,
 // and each .php file among them through PHP-FPM.
+//
+// PHP-FPM listens on a Unix socket, which the app opens to its owner and
+// the proxy's user alone. FastCGI has no login, and whoever reaches PHP-FPM
+// names the file it runs, so a port on loopback would let every user of the
+// machine run a script as the owner.
 //
 // Every kind of proxy holds to the same rules, whatever PHP-FPM is set to.
 // A script runs when the path names a file in the directory that ends in
@@ -101,6 +105,8 @@ type Route struct {
 type PHP struct {
 	// Root is the directory, as a whole path.
 	Root string
+	// Socket is the Unix socket PHP-FPM listens on, as a whole path.
+	Socket string
 	// Deny lists the paths under the route that answer 404 for everyone,
 	// with what is under them.
 	Deny []string
@@ -144,6 +150,10 @@ func (p *PHP) check() error {
 		return errors.New("directory '%s' must be a whole path of letters, digits and . _ @ + -, with no . or .. part", p.Root)
 	}
 
+	if !rxpRoot.MatchString(p.Socket) || strings.Contains(p.Socket, "..") {
+		return errors.New("socket '%s' must be a whole path of letters, digits and . _ @ + -, with no .. in it", p.Socket)
+	}
+
 	return checkPaths("deny", p.Deny)
 }
 
@@ -155,16 +165,26 @@ func (r Route) check() error {
 		return errors.New("could not write route: instance name '%s' is not safe in a path", r.Instance)
 	}
 
-	if port, err := strconv.Atoi(r.Port); err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != r.Port {
-		return errors.New("could not write route of %s: '%s' is no port", r.Instance, r.Port)
-	}
-
 	if err := checkPaths("skip_auth", r.SkipAuth); err != nil {
 		return errors.Wrap(err, "could not write route of %s", r.Instance)
 	}
 
 	if r.PHP == nil {
+		if port, err := strconv.Atoi(r.Port); err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != r.Port {
+			return errors.New("could not write route of %s: '%s' is no port", r.Instance, r.Port)
+		}
+
 		return nil
+	}
+
+	return r.checkPHP()
+}
+
+// checkPHP reports whether a route that serves a directory can go into a
+// proxy's config.
+func (r Route) checkPHP() error {
+	if r.Port != "" {
+		return errors.New("could not write route of %s: a route that serves a directory has a socket and no port", r.Instance)
 	}
 
 	if r.Strip {
@@ -176,8 +196,13 @@ func (r Route) check() error {
 	}
 
 	// A proxy picks the longest path, so a path without the login inside
-	// one that is denied would be served.
+	// one that is denied would be served. One that names a script in
+	// another case than .php would be sent as it is, source and all.
 	for _, skip := range r.SkipAuth {
+		if strings.HasSuffix(strings.ToLower(skip), ".php") && !strings.HasSuffix(skip, ".php") {
+			return errors.New("could not write route of %s: skip_auth path '%s' names a script, whose name ends in .php in lower case", r.Instance, skip)
+		}
+
 		for _, deny := range r.PHP.Deny {
 			if skip == deny || strings.HasPrefix(skip, deny+"/") {
 				return errors.New("could not write route of %s: skip_auth path '%s' is under '%s', which is denied", r.Instance, skip, deny)

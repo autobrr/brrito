@@ -519,8 +519,8 @@ var rxpBaseURLPrefix = regexp.MustCompile(`^\{\{\s*` + VarBaseURL + `\s*\}\}`)
 // The proxy serves the instance under /<instance>/, and the app is told so
 // through {{base_url}}.
 type Route struct {
-	// Port is the app's port, as one port input. With php, it is the port
-	// the app's PHP-FPM listens on.
+	// Port is the app's port, as one port input. A route with php has
+	// none: its PHP-FPM listens on {{php_socket}}.
 	Port string `toml:"port"`
 	// Strip has the proxy take the base URL off the path before the app
 	// gets the request. It is for an app that writes its links under its
@@ -557,11 +557,12 @@ type Route struct {
 // its base URL in SCRIPT_NAME and REQUEST_URI, which keep it. The proxy's
 // login never reaches the app: not the Authorization header, and no
 // REMOTE_USER.
+//
+// The app runs PHP-FPM itself, as its service, and has it listen on
+// {{php_socket}} and let {{proxy_user}} open it. The route has no port.
 type RoutePHP struct {
 	// Root is the directory the proxy serves: {{files}}, the download as it
-	// was unpacked, or {{config_dir}}, and a plain path below it, such as
-	// {{files}}/www. The user the proxy runs as has to be able to read it,
-	// which the download lets anyone do, and a home often does not.
+	// was unpacked, and a plain path below it, such as {{files}}/www.
 	Root string `toml:"root"`
 	// Deny lists the paths under the route that the proxy answers with a
 	// 404, with or without a login, such as /conf. It is for what sits in
@@ -821,6 +822,10 @@ func (r *Recipe) Variables() []string {
 
 	if r.Route != nil {
 		names = append(names, VarBaseURL, VarRoutePath)
+
+		if r.Route.PHP != nil {
+			names = append(names, VarPHPSocket, VarProxyUser)
+		}
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(r.Inputs)) {
@@ -1836,18 +1841,8 @@ func (r *Recipe) validateRoute() error {
 		return errors.New("variant '%s' has the name of the setting every app with a route takes", SetBasicAuth)
 	}
 
-	name, ok := inputOf(r.Route.Port)
-	if !ok {
-		return errors.New("route port '%s' must be one port input, such as {{inputs.port}}", r.Route.Port)
-	}
-
-	input, ok := r.Inputs[name]
-	if !ok {
-		return errors.New("route port uses input '%s', which the recipe does not declare", name)
-	}
-
-	if input.Type != InputTypePort {
-		return errors.New("route port uses input '%s', which is a %s and not a port", name, input.Type)
+	if err := r.validateRoutePort(); err != nil {
+		return err
 	}
 
 	if err := r.Route.validateSkipAuth(); err != nil {
@@ -1869,6 +1864,34 @@ func (r *Recipe) validateRoute() error {
 		if name, ok := routeVariable(names); ok {
 			return errors.New("file '%s' is seeded and uses {{%s}}, which changes after the file is written: set it in %s or in a managed file", file.Path, name, r.envTable())
 		}
+	}
+
+	return nil
+}
+
+// validateRoutePort checks the port the proxy reaches the app at. A route
+// that serves a directory has none.
+func (r *Recipe) validateRoutePort() error {
+	if r.Route.PHP != nil {
+		if r.Route.Port != "" {
+			return errors.New("route.php does not go with a route port: PHP-FPM listens on {{%s}}, which only the owner and the proxy open, where a port is open to every user of the machine", VarPHPSocket)
+		}
+
+		return nil
+	}
+
+	name, ok := inputOf(r.Route.Port)
+	if !ok {
+		return errors.New("route port '%s' must be one port input, such as {{inputs.port}}", r.Route.Port)
+	}
+
+	input, ok := r.Inputs[name]
+	if !ok {
+		return errors.New("route port uses input '%s', which the recipe does not declare", name)
+	}
+
+	if input.Type != InputTypePort {
+		return errors.New("route port uses input '%s', which is a %s and not a port", name, input.Type)
 	}
 
 	return nil
@@ -1897,11 +1920,12 @@ func (r *Route) validateSkipAuth() error {
 // rxpRouteRoot matches the directory a PHP route serves: one variable, and
 // plain parts below it. Each part starts with a letter or a digit, so none
 // is a .. that leads out of the directory the variable names.
+//
+// The variable is the download as it was unpacked, which is root's and
+// holds no link that leads out of it. A proxy follows a link, so in a
+// directory the owner writes, one would have the proxy send any file its
+// own user reads, such as the logins.
 var rxpRouteRoot = regexp.MustCompile(`^\{\{\s*([a-z_]+)\s*\}\}((?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*)$`)
-
-// routeRoots are the variables the directory of a PHP route starts at: the
-// download as it was unpacked, and the instance's config directory.
-var routeRoots = []string{VarFiles, VarConfigDir}
 
 // validateRoutePHP checks a route that serves a directory and hands its
 // .php files to PHP-FPM.
@@ -1922,14 +1946,17 @@ func (r *Recipe) validateRoutePHP() error {
 		return errors.New("route.php does not go with strip: the proxy serves the directory itself, and PHP is told the base URL")
 	}
 
-	// The engine asks over HTTP, and the route's port speaks FastCGI.
-	if r.Health != nil && r.Health.Port == r.Route.Port {
-		return errors.New("health asks the route's port over HTTP, and with route.php that port speaks FastCGI: leave the health check out, and have the service tell systemd when it is ready with notify")
+	match := rxpRouteRoot.FindStringSubmatch(php.Root)
+	if match == nil || match[1] != VarFiles {
+		return errors.New("route.php root '%s' must be {{%s}} and a plain path below it, such as {{%s}}/www", php.Root, VarFiles, VarFiles)
 	}
 
-	match := rxpRouteRoot.FindStringSubmatch(php.Root)
-	if match == nil || !slices.Contains(routeRoots, match[1]) {
-		return errors.New("route.php root '%s' must be {{%s}} or {{%s}} and a plain path below it, such as {{%s}}/www", php.Root, VarFiles, VarConfigDir, VarFiles)
+	// A proxy sends a file as it is unless its name ends in .php as
+	// written, and here it would send it to anyone.
+	for _, skip := range r.Route.SkipAuth {
+		if strings.HasSuffix(strings.ToLower(skip), ".php") && !strings.HasSuffix(skip, ".php") {
+			return errors.New("route skip_auth '%s' names a script, whose name ends in .php in lower case", skip)
+		}
 	}
 
 	if err := r.validateText(php.Root); err != nil {
@@ -2330,7 +2357,7 @@ func (r *Recipe) validatePath(text string) error {
 // which changes when a proxy comes or goes.
 func routeVariable(names []string) (string, bool) {
 	for _, name := range names {
-		if name == VarBaseURL || name == VarRoutePath {
+		if name == VarBaseURL || name == VarRoutePath || name == VarProxyUser {
 			return name, true
 		}
 	}

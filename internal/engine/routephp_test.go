@@ -78,12 +78,18 @@ func TestInstall_RoutePHP(t *testing.T) {
 
 			assert.Contains(t, read(t, f, phpUnit), "ExecStart="+phpLink+"/bin/phpdemo-fpm "+tt.php+" "+phpLink+"/files/fpm.conf\n")
 
+			// PHP-FPM gets a directory of the unit's for its socket, and is
+			// told who the proxy runs as.
+			unit := read(t, f, phpUnit)
+			assert.Contains(t, unit, "RuntimeDirectory=brrito-phpdemo\nRuntimeDirectoryMode=0711\n")
+			assert.Contains(t, unit, `Environment="PHPDEMO_SOCKET=/run/brrito-phpdemo/php.sock"`+"\n")
+			assert.Contains(t, unit, `Environment="PHPDEMO_PROXY=`+proxy.Nginx{}.User()+`"`+"\n")
+
 			want, err := proxy.Nginx{}.Route(proxy.Route{
 				Instance:  "phpdemo",
-				Port:      "9741",
 				BasicAuth: true,
 				SkipAuth:  []string{"/api"},
-				PHP:       &proxy.PHP{Root: phpLink + "/files/www", Deny: []string{"/conf", "/uploads"}},
+				PHP:       &proxy.PHP{Root: phpLink + "/files/www", Socket: "/run/brrito-phpdemo/php.sock", Deny: []string{"/conf", "/uploads"}},
 			})
 			require.NoError(t, err)
 			assert.Equal(t, want.Content, read(t, f, phpRoute))
@@ -149,4 +155,23 @@ func TestInstall_NoRelease(t *testing.T) {
 
 	_, err := e.Install(t.Context(), appRequest)
 	require.NoError(t, err)
+}
+
+// An app whose proxy leaves is told of no proxy's user, and keeps the socket
+// to its owner.
+func TestRemove_RoutePHP_Proxy(t *testing.T) {
+	e, f := newPHPEngine(t, debian12)
+
+	_, err := e.Install(t.Context(), phpRequest)
+	require.NoError(t, err)
+	require.Contains(t, read(t, f, phpUnit), "PHPDEMO_PROXY=")
+
+	require.NoError(t, e.Remove(t.Context(), gateKey, false))
+
+	unit := read(t, f, phpUnit)
+	assert.NotContains(t, unit, "PHPDEMO_PROXY")
+	assert.Contains(t, unit, `Environment="PHPDEMO_SOCKET=/run/brrito-phpdemo/php.sock"`+"\n")
+
+	_, err = f.Lstat(phpRoute)
+	require.Error(t, err)
 }

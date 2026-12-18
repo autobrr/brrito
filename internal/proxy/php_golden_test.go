@@ -5,6 +5,11 @@ package proxy
 const (
 	nginxPHPGolden = `# Written by brrito, which writes it again on every apply. A change made here is lost.
 
+set $brrito_authorization $http_authorization;
+if ($http_authorization ~* "^basic ") {
+    set $brrito_authorization "";
+}
+
 location = /rutorrent {
     return 301 /rutorrent/$is_args$args;
 }
@@ -23,11 +28,11 @@ location /rutorrent/ {
         return 404;
     }
 
-    location ~ ^/rutorrent/(?<brrito_script>.+\.php)$ {
+    location ~ ^/rutorrent/(?<brrito_script>.+\.php)\z {
         root /var/lib/brrito/instances/ze0s/rutorrent/current/files/www;
         try_files /$brrito_script =404;
 
-        fastcgi_pass 127.0.0.1:9741;
+        fastcgi_pass unix:/run/brrito-rutorrent/php.sock;
 
         fastcgi_param SCRIPT_FILENAME /var/lib/brrito/instances/ze0s/rutorrent/current/files/www/$brrito_script;
         fastcgi_param SCRIPT_NAME /rutorrent/$brrito_script;
@@ -50,6 +55,7 @@ location /rutorrent/ {
         fastcgi_param SERVER_NAME $host;
         fastcgi_param REDIRECT_STATUS 200;
         fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
 
         # The login is the proxy's, and the app has no use for it.
         fastcgi_param HTTP_AUTHORIZATION "";
@@ -100,7 +106,7 @@ location /rutorrent/api/ {
         return 404;
     }
 
-    location ~ ^/rutorrent/(?<brrito_script>.+\.php)$ {
+    location ~ ^/rutorrent/(?<brrito_script>.+\.php)\z {
         # The path is as the client wrote it, and not one that only reads
         # as this one once nginx has tidied it.
         if ($request_uri !~ "^/rutorrent/api(/|\?|$)") {
@@ -110,7 +116,7 @@ location /rutorrent/api/ {
         root /var/lib/brrito/instances/ze0s/rutorrent/current/files/www;
         try_files /$brrito_script =404;
 
-        fastcgi_pass 127.0.0.1:9741;
+        fastcgi_pass unix:/run/brrito-rutorrent/php.sock;
 
         fastcgi_param SCRIPT_FILENAME /var/lib/brrito/instances/ze0s/rutorrent/current/files/www/$brrito_script;
         fastcgi_param SCRIPT_NAME /rutorrent/$brrito_script;
@@ -133,13 +139,10 @@ location /rutorrent/api/ {
         fastcgi_param SERVER_NAME $host;
         fastcgi_param REDIRECT_STATUS 200;
         fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
 
-        # A browser that holds the proxy's login sends it here too, and the
-        # app has no use for it. Any other credentials are for the app.
-        set $brrito_authorization $http_authorization;
-        if ($http_authorization ~* "^basic ") {
-            set $brrito_authorization "";
-        }
+        # The proxy's login is kept from the app, and any other credentials
+        # are for it.
         fastcgi_param HTTP_AUTHORIZATION $brrito_authorization;
 
         # A script that sends a file or events sends them as they come, over
@@ -163,7 +166,7 @@ location = /rutorrent/rss.php {
     root /var/lib/brrito/instances/ze0s/rutorrent/current/files/www;
     try_files /rss.php =404;
 
-    fastcgi_pass 127.0.0.1:9741;
+    fastcgi_pass unix:/run/brrito-rutorrent/php.sock;
 
     fastcgi_param SCRIPT_FILENAME /var/lib/brrito/instances/ze0s/rutorrent/current/files/www/rss.php;
     fastcgi_param SCRIPT_NAME /rutorrent/rss.php;
@@ -186,13 +189,10 @@ location = /rutorrent/rss.php {
     fastcgi_param SERVER_NAME $host;
     fastcgi_param REDIRECT_STATUS 200;
     fastcgi_param HTTP_PROXY "";
+    fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
 
-    # A browser that holds the proxy's login sends it here too, and the
-    # app has no use for it. Any other credentials are for the app.
-    set $brrito_authorization $http_authorization;
-    if ($http_authorization ~* "^basic ") {
-        set $brrito_authorization "";
-    }
+    # The proxy's login is kept from the app, and any other credentials
+    # are for it.
     fastcgi_param HTTP_AUTHORIZATION $brrito_authorization;
 
     # A script that sends a file or events sends them as they come, over
@@ -218,7 +218,7 @@ location /rutorrent/rss.php/ {
         return 404;
     }
 
-    location ~ ^/rutorrent/(?<brrito_script>.+\.php)$ {
+    location ~ ^/rutorrent/(?<brrito_script>.+\.php)\z {
         # The path is as the client wrote it, and not one that only reads
         # as this one once nginx has tidied it.
         if ($request_uri !~ "^/rutorrent/rss\.php(/|\?|$)") {
@@ -228,7 +228,7 @@ location /rutorrent/rss.php/ {
         root /var/lib/brrito/instances/ze0s/rutorrent/current/files/www;
         try_files /$brrito_script =404;
 
-        fastcgi_pass 127.0.0.1:9741;
+        fastcgi_pass unix:/run/brrito-rutorrent/php.sock;
 
         fastcgi_param SCRIPT_FILENAME /var/lib/brrito/instances/ze0s/rutorrent/current/files/www/$brrito_script;
         fastcgi_param SCRIPT_NAME /rutorrent/$brrito_script;
@@ -251,13 +251,10 @@ location /rutorrent/rss.php/ {
         fastcgi_param SERVER_NAME $host;
         fastcgi_param REDIRECT_STATUS 200;
         fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
 
-        # A browser that holds the proxy's login sends it here too, and the
-        # app has no use for it. Any other credentials are for the app.
-        set $brrito_authorization $http_authorization;
-        if ($http_authorization ~* "^basic ") {
-            set $brrito_authorization "";
-        }
+        # The proxy's login is kept from the app, and any other credentials
+        # are for it.
         fastcgi_param HTTP_AUTHORIZATION $brrito_authorization;
 
         # A script that sends a file or events sends them as they come, over
@@ -302,6 +299,12 @@ handle /rutorrent/* {
 					uri strip_prefix /rutorrent
 					root * /var/lib/brrito/instances/ze0s/rutorrent/current/files/www
 
+					@directory {
+						not path */
+						file {path}/index.php
+					}
+					redir @directory {http.request.orig_uri.path}/{?query} 301
+
 					@index {
 						path */
 						file {path}index.php
@@ -310,10 +313,10 @@ handle /rutorrent/* {
 
 					@script {
 						path_regexp \.php$
-						not path_regexp (?i)\.php.
+						not path_regexp (?is)\.php.
 						file {path}
 					}
-					reverse_proxy @script 127.0.0.1:9741 {
+					reverse_proxy @script unix//run/brrito-rutorrent/php.sock {
 						transport fastcgi {
 							split .php
 							env SCRIPT_NAME /rutorrent{path}
@@ -326,7 +329,7 @@ handle /rutorrent/* {
 						flush_interval -1
 					}
 
-					@php path *.php
+					@php path_regexp (?i)\.php\s*$
 					respond @php 404
 
 					file_server {
@@ -354,6 +357,12 @@ handle /rutorrent/* {
 					uri strip_prefix /rutorrent
 					root * /var/lib/brrito/instances/ze0s/rutorrent/current/files/www
 
+					@directory {
+						not path */
+						file {path}/index.php
+					}
+					redir @directory {http.request.orig_uri.path}/{?query} 301
+
 					@index {
 						path */
 						file {path}index.php
@@ -362,10 +371,10 @@ handle /rutorrent/* {
 
 					@script {
 						path_regexp \.php$
-						not path_regexp (?i)\.php.
+						not path_regexp (?is)\.php.
 						file {path}
 					}
-					reverse_proxy @script 127.0.0.1:9741 {
+					reverse_proxy @script unix//run/brrito-rutorrent/php.sock {
 						transport fastcgi {
 							split .php
 							env SCRIPT_NAME /rutorrent{path}
@@ -378,7 +387,7 @@ handle /rutorrent/* {
 						flush_interval -1
 					}
 
-					@php path *.php
+					@php path_regexp (?i)\.php\s*$
 					respond @php 404
 
 					file_server {
@@ -399,6 +408,12 @@ handle /rutorrent/* {
 			uri strip_prefix /rutorrent
 			root * /var/lib/brrito/instances/ze0s/rutorrent/current/files/www
 
+			@directory {
+				not path */
+				file {path}/index.php
+			}
+			redir @directory {http.request.orig_uri.path}/{?query} 301
+
 			@index {
 				path */
 				file {path}index.php
@@ -407,10 +422,10 @@ handle /rutorrent/* {
 
 			@script {
 				path_regexp \.php$
-				not path_regexp (?i)\.php.
+				not path_regexp (?is)\.php.
 				file {path}
 			}
-			reverse_proxy @script 127.0.0.1:9741 {
+			reverse_proxy @script unix//run/brrito-rutorrent/php.sock {
 				transport fastcgi {
 					split .php
 					env SCRIPT_NAME /rutorrent{path}
@@ -423,7 +438,7 @@ handle /rutorrent/* {
 				flush_interval -1
 			}
 
-			@php path *.php
+			@php path_regexp (?i)\.php\s*$
 			respond @php 404
 
 			file_server {

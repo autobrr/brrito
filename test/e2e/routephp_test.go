@@ -37,12 +37,15 @@ func routePHP(t *testing.T, proxy string) {
 	output := sh(t, instance, "BRRITO_TEST_ROUTE_PHP="+proxy+" "+engineSuitePath+" -test.run '^TestRoutePHP_Local$' -test.v")
 	t.Log(output)
 	ranOnMachine(t, output,
+		"TestRoutePHP_Local/the_release_names_the_program",
 		"TestRoutePHP_Local/a_script_runs_as_the_owner",
+		"TestRoutePHP_Local/only_the_owner_and_the_proxy_reach_php",
 		"TestRoutePHP_Local/a_file_is_sent_as_it_is",
 		"TestRoutePHP_Local/nothing_else_runs_or_is_read",
 		"TestRoutePHP_Local/the_login_is_in_front",
 		"TestRoutePHP_Local/a_path_skips_the_login",
 		"TestRoutePHP_Local/the_login_goes",
+		"TestRoutePHP_Local/nothing_is_left_to_change",
 		"TestRoutePHP_Local/the_route_goes_with_the_app",
 	)
 }

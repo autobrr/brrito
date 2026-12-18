@@ -406,6 +406,32 @@ func (i *instance) setRoute() {
 	i.values[recipe.VarBaseURL] = i.baseURL()
 	i.values[recipe.VarRoutePath] = i.routePath()
 	i.inputs[recipe.SetBasicAuth] = i.basicAuth
+
+	if i.recipe.Route.PHP == nil {
+		return
+	}
+
+	i.values[recipe.VarPHPSocket] = i.phpSocket()
+	i.values[recipe.VarProxyUser] = ""
+
+	// A recipe that parses names a kind of proxy this brrito knows.
+	if i.proxy != nil {
+		if p, err := provider(i.proxy); err == nil {
+			i.values[recipe.VarProxyUser] = p.User()
+		}
+	}
+}
+
+// phpSocket is where the PHP-FPM of an instance whose route serves a
+// directory listens, in the directory systemd makes for its unit.
+func (i *instance) phpSocket() string {
+	return filepath.Join(i.runtimeDir(), "php.sock")
+}
+
+// runtimeDir is the directory in /run that systemd makes for the unit of an
+// instance that has one, named as the unit is.
+func (i *instance) runtimeDir() string {
+	return "/run/" + strings.TrimSuffix(unitName(i.key), ".service")
 }
 
 // resolveLogin picks the inputs of an app of the machine, which only a
@@ -464,11 +490,6 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 		return nil, nil
 	}
 
-	port, err := recipe.Render(i.recipe.Route.Port, i.values)
-	if err != nil {
-		return nil, errors.Wrap(err, "could not render route port of recipe: %s", i.recipe.Name)
-	}
-
 	serving, err := e.serving(i.proxy)
 	if err != nil {
 		return nil, err
@@ -476,7 +497,6 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 
 	route := proxy.Route{
 		Instance:  i.key.Name,
-		Port:      port,
 		BasicAuth: i.basicAuth == "true",
 		Strip:     i.recipe.Route.Strip,
 		SkipAuth:  i.recipe.Route.SkipAuth,
@@ -488,7 +508,9 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 			return nil, errors.Wrap(err, "could not render route.php root of recipe: %s", i.recipe.Name)
 		}
 
-		route.PHP = &proxy.PHP{Root: root, Deny: php.Deny}
+		route.PHP = &proxy.PHP{Root: root, Socket: i.phpSocket(), Deny: php.Deny}
+	} else if route.Port, err = recipe.Render(i.recipe.Route.Port, i.values); err != nil {
+		return nil, errors.Wrap(err, "could not render route port of recipe: %s", i.recipe.Name)
 	}
 
 	file, err := serving.Route(route)
