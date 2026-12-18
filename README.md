@@ -75,6 +75,7 @@ Full documentation lives in [docs/](docs/README.md):
   - [nginx](docs/nginx.md): Let's Encrypt, renewal, config files, removal
   - [Caddy](docs/caddy.md): system user, automatic HTTPS, Caddyfile
 - [Containers and Podman](docs/containers.md): Podman setup, `--source image`, mounts, networking, caveats
+- [Building from source](docs/builds.md): `--source build`, builders, your own patches
 - [Configuration (`brrito.toml`)](docs/config.md): declarative config file, `brrito apply`, permissions
 - [Exit status](docs/exit-status.md): exit codes for scripts
 

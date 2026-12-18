@@ -83,6 +83,8 @@ sudo brrito install qbittorrent --name qbittorrent-racing --url /root/qbittorren
 
 The instance stays on that build until `--url` points to another build or `--version` selects a recipe-pinned version. `brrito upgrade` leaves `--url` instances alone.
 
+To have brrito compile the app with your patches instead, see [Building from source](builds.md).
+
 ## Failure handling and rollback
 
 If an install fails, brrito reverts everything it changed, except that any `apt` package it installed is left on the system and marked as automatically installed.

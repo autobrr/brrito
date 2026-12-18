@@ -34,10 +34,14 @@ The e2e suite in `test/e2e` runs brrito on real machines. Each test launches a t
 | `make e2e` | Run the suite on Debian 13 and Ubuntu 24.04 system containers |
 | `make e2e E2E_IMAGES=images:debian/12` | Run it on another image |
 | `make e2e E2E_VM=1` | Run it in virtual machines, which needs QEMU on the host |
-| `make e2e E2E_RUNTIME=container` | Run only the tests that run apps in containers. `native` runs the others |
+| `make e2e E2E_RUNTIME=container` | Run only the tests that run apps in containers. `native` runs the ones that do not, and `build` the ones that compile an app |
+| `make e2e E2E_RUNTIME=build E2E_VM=1 E2E_IMAGES=images:debian/13` | Compile qBittorrent on the host builder, which takes a virtual machine |
+| `make e2e E2E_RUNTIME=build E2E_BUILDER=container E2E_IMAGES=images:debian/13` | Compile it on the container builder, in a system container |
 | `make e2e-clean` | Delete instances an interrupted run left behind |
 
 An app that has an image is tested from its release and from its image, as the subtests `prebuilt` and `image` of one test. The second runs Podman in the instance, which a system container may only with `security.nesting`. The suite sets it. Debian 12 and Ubuntu 22.04 have no Podman that brrito can use, so the `image` subtests skip there.
+
+`TestQbittorrentBuild` compiles qBittorrent twice, with a patch, and takes about 20 minutes on the host builder on four CPUs and about 50 on the container builder. The host builder runs its script in a systemd unit with no network, and systemd in a system container leaves part of that sandbox out on most releases, where brrito refuses to build. So the host builder is tested in a virtual machine, on Debian 13 and Ubuntu 26.04, the releases whose Qt is new enough. In a system container the test checks the refusal and stops. CI runs the host builder on every pull request and the container builder once a week.
 
 A test that installs an app downloads its release or pulls its image, so instances need a way out to the internet. On a host that also runs Docker they have none until Docker's firewall rules let them through, which the Incus docs [describe](https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker).
 

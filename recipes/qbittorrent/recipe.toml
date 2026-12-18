@@ -37,6 +37,34 @@ default = "prebuilt"
 format = "binary"
 bins   = ["qbittorrent-nox"]
 
+# brrito's own build, for an instance that takes patches: other flags and
+# other library versions than userdocs's, which the download is. The script
+# has the two ways it compiles.
+#
+# The container build's OpenSSL, zlib and Boost are Alpine's packages, and
+# its Boost has to stay under 1.87 while the recipe offers libtorrent 1.2.
+#
+# The host build takes Qt, Boost, OpenSSL and zlib from the release, so it
+# runs where the release has what qBittorrent asks for.
+[source.build]
+script   = "build/build.sh"
+bins     = ["bin/qbittorrent-nox"]
+builders = ["container", "host"]
+
+[source.build.container]
+image    = "docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+packages = ["build-base", "cmake", "samurai", "linux-headers", "boost-dev", "openssl-dev", "openssl-libs-static", "zlib-dev", "zlib-static"]
+
+[source.build.host]
+packages = ["build-essential", "cmake", "ninja-build", "pkg-config", "libboost-dev", "libssl-dev", "zlib1g-dev", "qt6-base-dev", "qt6-base-private-dev", "qt6-tools-dev", "qt6-tools-dev-tools"]
+runtime  = ["libqt6core6t64", "libqt6network6", "libqt6sql6", "libqt6sql6-sqlite", "libqt6xml6", "libssl3t64", "zlib1g"]
+
+[source.build.host.unsupported]
+debian-12                     = "it ships Qt 6.4 and Boost 1.74, and qBittorrent needs Qt 6.6 and Boost 1.76"
+"ubuntu-22.04"                = "it ships Qt 6.2 and Boost 1.74, and qBittorrent needs Qt 6.6 and Boost 1.76"
+"ubuntu-24.04"                = "it ships Qt 6.4, and qBittorrent needs Qt 6.6"
+"ubuntu-26.04 libtorrent=1.2" = "its Boost 1.90 cannot build libtorrent 1.2"
+
 # swizzin's image, one tag for each libtorrent line. Its qbittorrent-nox is
 # a build of the image's own: on amd64 it needs a CPU with x86-64-v2, which
 # the download does not. It runs as any user, hands its arguments to

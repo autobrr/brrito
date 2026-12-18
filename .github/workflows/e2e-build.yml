@@ -1,0 +1,67 @@
+name: e2e-build
+
+# qBittorrent compiled on the container builder: Qt, libtorrent and
+# qBittorrent into one static program, twice, which takes most of an hour on
+# a runner. ci runs the host builder on every pull request, and this runs the
+# other one once a week and by hand.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: e2e (${{ matrix.machine.name }}, build, container)
+    runs-on: ubuntu-24.04
+    # Above the 90 minutes the run below gives the test.
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        machine:
+          - name: debian-13
+            image: images:debian/13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: install incus
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes incus
+          sudo incus admin init --auto
+          sudo usermod --append --groups incus-admin "$USER"
+      # Docker is on the runner and drops what it does not forward itself,
+      # which cuts instances off from the internet.
+      # https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-incus-and-docker
+      - name: let instances out past docker
+        run: |
+          if sudo iptables --numeric --list DOCKER-USER >/dev/null 2>&1; then
+            sudo iptables --insert DOCKER-USER --in-interface incusbr0 --jump ACCEPT
+            sudo iptables --insert DOCKER-USER --out-interface incusbr0 --match conntrack --ctstate RELATED,ESTABLISHED --jump ACCEPT
+          fi
+      - name: e2e
+        env:
+          E2E_IMAGES: ${{ matrix.machine.image }}
+          E2E_RUNTIME: build
+          E2E_BUILDER: container
+          E2E_TIMEOUT: 90m
+        # The new group only applies to a new login, and sg starts one.
+        run: |
+          set -o pipefail
+          sg incus-admin -c "make e2e" | tee e2e.out
+      # The test skips where its builder does not run, so a run that built
+      # nothing would pass. The step looks for the last build's pass.
+      - name: the build ran
+        run: |
+          grep --quiet -- "--- PASS: TestQbittorrentBuild/upgrade " e2e.out

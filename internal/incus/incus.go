@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,12 @@ type LaunchOptions struct {
 	// may not by default. A virtual machine has its own kernel and needs no
 	// leave.
 	Nesting bool
+	// CPUs and Memory size a virtual machine, which Incus gives one CPU and
+	// 1GiB unless told otherwise. Memory is a size as Incus reads it, such
+	// as 8GiB. A system container has the whole of its host and takes
+	// neither.
+	CPUs   int
+	Memory string
 }
 
 // Launch creates and starts an instance. It returns once the instance has
@@ -56,6 +63,14 @@ func (c *Client) Launch(ctx context.Context, opts LaunchOptions) (*Instance, err
 	switch {
 	case opts.VM:
 		args = append(args, "--vm")
+
+		if opts.CPUs > 0 {
+			args = append(args, "--config", "limits.cpu="+strconv.Itoa(opts.CPUs))
+		}
+
+		if opts.Memory != "" {
+			args = append(args, "--config", "limits.memory="+opts.Memory)
+		}
 	case opts.Nesting:
 		args = append(args, "--config", "security.nesting=true")
 	}
