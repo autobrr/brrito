@@ -8,9 +8,9 @@ Use it to:
 - produce the archives that a recipe's `prebuilt` source downloads
 
 ```sh
-sudo brrito build qbittorrent --output ./out
-sudo brrito build qbittorrent --version 5.3.1 --set libtorrent=1.2 --output ./out
-sudo brrito build qbittorrent --set builder=host --output ./out
+sudo brrito build qbittorrent --out-dir ./out
+sudo brrito build qbittorrent --version 5.3.1 --set libtorrent=1.2 --out-dir ./out
+sudo brrito build qbittorrent --set builder=host --out-dir ./out
 ```
 
 It needs root, like every command that builds, and a recipe with a `[source.build]`.
@@ -19,14 +19,13 @@ It needs root, like every command that builds, and a recipe with a `[source.buil
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--output <directory>` | Where the files go. Required. brrito creates the directory when it is missing. It cannot be inside `/opt/brrito/store` or `/var/lib/brrito` | |
+| `--out-dir <directory>` | Where the files go. Required. brrito creates the directory when it is missing. It cannot be inside `/opt/brrito/store` or `/var/lib/brrito` | |
 | `--version <version>` | A version the recipe's lock has build sources for. A full version, not a line such as `5.3` | The newest version with a build for the variants |
 | `--set <variant>=<value>` | A variant of the recipe, such as `libtorrent=1.2` | The recipe's default for each variant |
 | `--set builder=host` | Build on the machine instead of in a container | `container` |
 | `--set patches=<directory>` | Apply your own `.patch` files, laid out like an instance's patch directory | No patches of your own |
 | `--arch <arch>` | The architecture you expect, `amd64` or `arm64` | The machine's |
-
-`--output` names a directory here. On other commands it selects `text` or `json`. `brrito build` prints text only, and the manifest is the output for programs.
+| `--output json` | Print JSON lines in place of text, the last one being the result | `text` |
 
 `--set` does not take an input such as a port. Inputs belong to an instance, and a build has none.
 
@@ -151,12 +150,34 @@ cd out && sha256sum --check *.sha256
 
 The manifest holds no timestamp and no path from the machine.
 
+## JSON output
+
+With `--output json`, the last line `brrito build` prints is the result:
+
+```json
+{
+  "id": "5.3.1-2e492b2f896f",
+  "compiled": true,
+  "log": "/var/lib/brrito/builds/qbittorrent/5.3.1-2e492b2f896f.log",
+  "archive": "/home/ze0s/out/qbittorrent-5.3.1-libtorrent-2.1-amd64.tar.gz",
+  "checksum": "/home/ze0s/out/qbittorrent-5.3.1-libtorrent-2.1-amd64.tar.gz.sha256",
+  "manifest": "/home/ze0s/out/qbittorrent-5.3.1-libtorrent-2.1-amd64.manifest.json",
+  "sha256": "<sha256 of the archive>",
+  "size": 12345678
+}
+```
+
+- `compiled` is `false` when the build was already in brrito's store and was written out from there. `log` is then left out.
+- The paths are absolute.
+- A run that compiles prints two lines before the result, `{"type":"build",…}` when the compile starts and `{"type":"built",…}` when it ends, as `brrito install` does. Read the last line: `brrito build … --output json | tail -n 1`.
+- A build that fails prints no result. The error goes to standard error.
+
 ## The store
 
 `brrito build` puts the build in brrito's store at `/opt/brrito/store/<recipe>/<build id>`, as an install does, and packs the archive from there.
 
 - If the store already holds the build, brrito does not compile again. It says so and writes the files from the store.
-- brrito packs a stored build as it is on disk. If an installed instance runs that build and its programs no longer match what brrito recorded at install, `brrito build` refuses and names the directory to remove. For a build no instance runs, brrito has no record to compare with. Publish only archives from a run that printed the `build … on the … builder` line, which means it compiled.
+- brrito packs a stored build as it is on disk. If an installed instance runs that build and its programs no longer match what brrito recorded at install, `brrito build` refuses and names the directory to remove. For a build no instance runs, brrito has no record to compare with. Publish only archives from a run that compiled: one that printed the `build … on the … builder` line, or `"compiled": true` with `--output json`.
 - An instance with the same version, variants, builder and patches then installs with `--source build` without compiling.
 - The build log is `/var/lib/brrito/builds/<recipe>/<build id>.log`. brrito prints the path before it compiles.
 
@@ -164,6 +185,6 @@ Only one brrito builds or applies at a time. A `brrito build` started during an 
 
 ## Failures
 
-A compile that fails writes none of the three files and exits `1`, and the error names the log. A flag or value brrito does not accept exits `2` before anything is fetched or compiled. That includes a directory in `--output` that has the name of one of the three files. See [Exit status](exit-status.md).
+A compile that fails writes none of the three files and exits `1`, and the error names the log. A flag or value brrito does not accept exits `2` before anything is fetched or compiled. That includes a directory in `--out-dir` that has the name of one of the three files. See [Exit status](exit-status.md).
 
 Ctrl-C stops the build and removes the build container or stops the build unit.

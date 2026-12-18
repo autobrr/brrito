@@ -18,7 +18,7 @@ their sha256, as install --source build does, and installs nothing: no
 instance, no unit, no entry in brrito.toml. It is how the builds brrito
 publishes are made, and how to try a change to a recipe's build.
 
-It writes three files to the --output directory, each named after the
+It writes three files to the --out-dir directory, each named after the
 recipe, the version, the variant values and the architecture:
 
   <name>.tar.gz           what the build installed, as a prebuilt source of
@@ -45,18 +45,25 @@ port for one, belongs to an instance and is refused.
 Build compiles for the machine it runs on. --arch is there for a script to
 say what it expects: one that is not the machine's is refused.
 
+--output=json prints the result as the last line when the build is done:
+the paths of the three files, the archive's sha256 and size, the build's id,
+and whether this run compiled it or took it from the store. A run that
+compiles prints a build and a built event before it, a line each, as an
+install does.
+
 The build is kept in brrito's store. An instance of the same version,
 variants, builder and patches then installs without compiling, and a second
 build of the same writes the files again from the store.`
 
 func CommandBuild(a *app) *cobra.Command {
 	var command = &cobra.Command{
-		Use:   "build <recipe> --output <directory>",
+		Use:   "build <recipe> --out-dir <directory>",
 		Short: "Compile an app with no instance, and write the build as files",
 		Long:  buildLong,
-		Example: `  brrito build qbittorrent --output ./out
-  brrito build qbittorrent --version 5.3.1 --set libtorrent=1.2 --arch amd64 --output /srv/builds
-  brrito build qbittorrent --set builder=host --set patches=/root/racing-patches --output ./out`,
+		Example: `  brrito build qbittorrent --out-dir ./out
+  brrito build qbittorrent --version 5.3.1 --set libtorrent=1.2 --arch amd64 --out-dir /srv/builds
+  brrito build qbittorrent --set builder=host --set patches=/root/racing-patches --out-dir ./out
+  brrito build qbittorrent --out-dir ./out --output=json`,
 		Args: cobra.ExactArgs(1),
 	}
 
@@ -64,13 +71,15 @@ func CommandBuild(a *app) *cobra.Command {
 		version string
 		sets    []string
 		arch    string
+		outDir  string
 		output  string
 	)
 
 	command.Flags().StringVar(&version, "version", "", "version to build (default: the newest the recipe builds for the variants)")
 	command.Flags().StringArrayVar(&sets, "set", nil, "set a variant, builder or patches as name=value, once per name")
 	command.Flags().StringVar(&arch, "arch", "", "architecture the build is expected to be of, amd64 or arm64, which has to be the machine's (default: the machine's)")
-	command.Flags().StringVar(&output, "output", "", "directory to write the files to, which is made when missing")
+	command.Flags().StringVar(&outDir, "out-dir", "", "directory to write the files to, which is made when missing")
+	addOutputFlag(command, &output)
 
 	command.RunE = func(cmd *cobra.Command, args []string) error {
 		set, err := parseSet(sets)
@@ -78,17 +87,17 @@ func CommandBuild(a *app) *cobra.Command {
 			return err
 		}
 
-		dir, err := buildOutput(output)
+		out, err := newPrinter(cmd.OutOrStdout(), output)
+		if err != nil {
+			return err
+		}
+
+		dir, err := buildOutDir(outDir)
 		if err != nil {
 			return err
 		}
 
 		e, err := a.engine()
-		if err != nil {
-			return err
-		}
-
-		out, err := newPrinter(cmd.OutOrStdout(), outputText)
 		if err != nil {
 			return err
 		}
@@ -109,6 +118,10 @@ func CommandBuild(a *app) *cobra.Command {
 			return err
 		}
 
+		if out.json {
+			return out.value(newBuiltJSON(export))
+		}
+
 		if !export.Built {
 			out.line("build %s is in the store already, and was not compiled again", export.Manifest.Build.ID)
 		}
@@ -123,25 +136,54 @@ func CommandBuild(a *app) *cobra.Command {
 	return command
 }
 
-// buildOutput returns the directory a build's files go to, as an absolute
+// builtJSON is what a build wrote, the last line of its output. The manifest file holds the rest, and
+// is the same whether the build was compiled now or not.
+type builtJSON struct {
+	// ID is the build's name in the store.
+	ID string `json:"id"`
+	// Compiled is false for a build the store held already, which was
+	// written out as it was.
+	Compiled bool `json:"compiled"`
+	// Log is the file the compile's output is in, when this run compiled.
+	Log      string `json:"log,omitzero"`
+	Archive  string `json:"archive"`
+	Checksum string `json:"checksum"`
+	Manifest string `json:"manifest"`
+	// SHA256 and Size are the archive's.
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+func newBuiltJSON(export *engine.Export) builtJSON {
+	return builtJSON{
+		ID:       export.Manifest.Build.ID,
+		Compiled: export.Built,
+		Log:      export.Log,
+		Archive:  export.Archive,
+		Checksum: export.Checksum,
+		Manifest: export.ManifestFile,
+		SHA256:   export.Manifest.SHA256,
+		Size:     export.Manifest.Size,
+	}
+}
+
+// buildOutDir returns the directory a build's files go to, as an absolute
 // path.
-func buildOutput(output string) (string, error) {
-	// Every other command's --output is text or json. This one writes
-	// files, and the manifest is what a program reads.
-	if output == "" {
-		return "", errors.Invalid("build writes files and needs --output, a directory for them")
+func buildOutDir(outDir string) (string, error) {
+	if outDir == "" {
+		return "", errors.Invalid("build writes files and needs --out-dir, a directory for them")
 	}
 
-	dir, err := filepath.Abs(output)
+	dir, err := filepath.Abs(outDir)
 	if err != nil {
-		return "", errors.MarkInvalid(errors.Wrap(err, "could not use --output '%s'", output))
+		return "", errors.MarkInvalid(errors.Wrap(err, "could not use --out-dir '%s'", outDir))
 	}
 
 	// A build clears its work directory, and the store and the cache hold
 	// only what brrito made, which is what it may remove again.
 	for _, own := range []string{stateDir, storeDir} {
 		if dir == own || strings.HasPrefix(dir, own+string(filepath.Separator)) {
-			return "", errors.Invalid("--output '%s' is inside %s, which is brrito's own: name a directory outside it", output, own)
+			return "", errors.Invalid("--out-dir '%s' is inside %s, which is brrito's own: name a directory outside it", outDir, own)
 		}
 	}
 
