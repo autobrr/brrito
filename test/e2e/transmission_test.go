@@ -134,12 +134,13 @@ exit 1
 
 // besideApt leaves out of a list of the machine's paths what the packages
 // of a build put there and a remove leaves to apt: the alternatives and
-// configuration of a toolchain in /etc, and the directory Python makes for
-// the machine's own modules. What brrito writes into /etc is checked on its
-// own.
+// configuration of a toolchain in /etc, the directory Python makes for the
+// machine's own modules, and the one fontconfig, which nginx brings on
+// Ubuntu 22.04, makes for the machine's own fonts. What brrito writes into
+// /etc is checked on its own.
 func besideApt(names []string) []string {
 	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-		if strings.HasPrefix(name, "/usr/local/lib/python") {
+		if strings.HasPrefix(name, "/usr/local/lib/python") || strings.HasPrefix(name, "/usr/local/share/fonts") {
 			return true
 		}
 
