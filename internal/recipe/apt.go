@@ -31,6 +31,13 @@ type Apt struct {
 	// a dot goes in quotes, "ubuntu-24.04", since TOML reads ubuntu-24.04 as
 	// a table ubuntu-24 that holds 04.
 	Release map[string][]string `toml:"release"`
+	// Stop names, by package, the unit a package of the lists starts by
+	// itself and the app has no use for, such as the service of PHP-FPM's
+	// package, where the app runs a PHP-FPM of its own. brrito stops it and
+	// keeps it from starting at boot when it is brrito that installs the
+	// package. Where the package was on the machine before, its service is
+	// the admin's and stays as it is.
+	Stop map[string]string `toml:"stop"`
 }
 
 // For returns the packages the app needs on a release: the ones every release
@@ -67,6 +74,10 @@ func (r *Recipe) validateApt() error {
 		return errors.Wrap(err, "apt.packages")
 	}
 
+	if err := a.validateStop(); err != nil {
+		return err
+	}
+
 	if len(a.Release) == 0 {
 		return nil
 	}
@@ -84,6 +95,29 @@ func (r *Recipe) validateApt() error {
 
 		if err := checkPackages(slices.Concat(a.Packages, a.Release[release])); err != nil {
 			return errors.Wrap(err, "apt.release %s", release)
+		}
+	}
+
+	return nil
+}
+
+// validateStop checks the units brrito stops after it installed their
+// package. Each belongs to a package the recipe lists, on any release.
+func (a *Apt) validateStop() error {
+	listed := slices.Concat(a.Packages, slices.Concat(slices.Collect(maps.Values(a.Release))...))
+
+	for _, name := range slices.Sorted(maps.Keys(a.Stop)) {
+		if !slices.Contains(listed, name) {
+			return errors.New("apt.stop names '%s', which is no package apt lists", name)
+		}
+
+		unit := a.Stop[name]
+		if !rxpUnitName.MatchString(unit) {
+			return errors.New("apt.stop %s: invalid unit '%s': must be a .service unit of letters, digits and . _ -, such as %s.service", name, unit, name)
+		}
+
+		if strings.HasPrefix(unit, ownUnitPrefix) {
+			return errors.New("apt.stop %s: unit '%s' starts with %s, which names the units brrito writes", name, unit, ownUnitPrefix)
 		}
 	}
 

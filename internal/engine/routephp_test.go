@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -176,4 +178,116 @@ func TestRemove_RoutePHP_Proxy(t *testing.T) {
 
 	_, err = f.Lstat(phpRoute)
 	require.Error(t, err)
+}
+
+// phpGuarded is the PHP app as one with no login of its own, whose package
+// starts a PHP-FPM the app has no use for.
+func phpGuarded(t *testing.T) *catalog.Catalog {
+	t.Helper()
+
+	const skip = "[route]\nskip_auth = [\"/api\"]\n"
+	require.Contains(t, phpRecipe, skip)
+
+	guarded := strings.Replace(phpRecipe, skip, "[apt.stop]\n\"php8.2-fpm\" = \"php8.2-fpm.service\"\n\n[route]\nrequire_auth = true\n", 1)
+
+	c, err := catalog.NewCatalog(fstest.MapFS{
+		"gate/recipe.toml":      {Data: []byte(gateRecipe)},
+		"phpdemo/recipe.toml":   {Data: []byte(guarded)},
+		"phpdemo/versions.lock": {Data: []byte(phpLock)},
+	})
+	require.NoError(t, err)
+
+	return c
+}
+
+// An app with no login of its own keeps the proxy's, whatever its instance
+// asks for or had.
+func TestInstall_Route_RequireAuth(t *testing.T) {
+	open := phpRequest
+	open.Set = map[string]string{"basic_auth": "false"}
+
+	t.Run("refused", func(t *testing.T) {
+		e, f := newPHPEngine(t, debian12)
+		e.recipes = phpGuarded(t)
+
+		f.ShipUnit("php8.2-fpm", "php8.2-fpm.service", true)
+
+		_, err := e.Install(t.Context(), open)
+		require.EqualError(t, err, "recipe phpdemo has no login of its own, so basic_auth cannot be false: its route would be open to anyone who reaches the proxy")
+		assert.True(t, errors.IsInvalid(err))
+
+		_, err = f.Lstat(phpUnit)
+		require.Error(t, err, "nothing was installed")
+
+		asked := phpRequest
+		asked.Set = map[string]string{"basic_auth": "true"}
+
+		_, err = e.Install(t.Context(), asked)
+		require.NoError(t, err)
+		assert.Contains(t, read(t, f, phpRoute), "auth_basic")
+
+		// And not on a change to the installed one either.
+		_, err = e.Install(t.Context(), open)
+		require.ErrorContains(t, err, "basic_auth cannot be false")
+		assert.Contains(t, read(t, f, phpRoute), "auth_basic")
+	})
+
+	t.Run("an_instance_that_had_it_off_gets_it_back", func(t *testing.T) {
+		e, f := newPHPEngine(t, debian12)
+
+		_, err := e.Install(t.Context(), open)
+		require.NoError(t, err)
+		require.NotContains(t, read(t, f, phpRoute), "auth_basic")
+
+		e.recipes = phpGuarded(t)
+
+		plan, err := e.Doctor(t.Context(), phpKey)
+		require.NoError(t, err)
+		assert.Contains(t, summary(plan), "update proxy_file "+phpRoute)
+
+		_, err = e.Repair(t.Context(), phpKey)
+		require.NoError(t, err)
+		assert.Contains(t, read(t, f, phpRoute), "auth_basic")
+	})
+}
+
+// The service a package starts by itself is stopped where brrito installs
+// the package, and left alone where the machine had it.
+func TestInstall_AptStop(t *testing.T) {
+	const fpm = "php8.2-fpm.service"
+
+	t.Run("installed_by_brrito", func(t *testing.T) {
+		e, f := newPHPEngine(t, debian12)
+		e.recipes = phpGuarded(t)
+
+		f.ShipUnit("php8.2-fpm", fpm, true)
+
+		_, err := e.Install(t.Context(), phpRequest)
+		require.NoError(t, err)
+		assert.Equal(t, host.UnitInactive, f.Unit(fpm).Active)
+		assert.False(t, f.Unit(fpm).Enabled)
+
+		// The admin starts it for a site of their own, and keeps it.
+		require.NoError(t, f.EnableUnit(t.Context(), fpm))
+		require.NoError(t, f.StartUnit(t.Context(), fpm))
+
+		_, err = e.Repair(t.Context(), phpKey)
+		require.NoError(t, err)
+		assert.Equal(t, host.UnitActive, f.Unit(fpm).Active)
+		assert.True(t, f.Unit(fpm).Enabled)
+	})
+
+	t.Run("on_the_machine_before", func(t *testing.T) {
+		e, f := newPHPEngine(t, debian12)
+		e.recipes = phpGuarded(t)
+
+		f.ShipUnit("php8.2-fpm", fpm, true)
+		require.NoError(t, f.UpdatePackageLists(t.Context()))
+		require.NoError(t, f.InstallPackages(t.Context(), []string{"php8.2-fpm"}))
+
+		_, err := e.Install(t.Context(), phpRequest)
+		require.NoError(t, err)
+		assert.Equal(t, host.UnitActive, f.Unit(fpm).Active)
+		assert.True(t, f.Unit(fpm).Enabled)
+	})
 }

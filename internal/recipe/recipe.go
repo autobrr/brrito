@@ -182,6 +182,9 @@ type InputType string
 const (
 	InputTypeString InputType = "string"
 	InputTypePort   InputType = "port"
+	// InputTypeInstance is the name of another instance of the same owner,
+	// which the app uses, as ruTorrent uses an rTorrent.
+	InputTypeInstance InputType = "instance"
 )
 
 func (t InputType) String() string {
@@ -200,6 +203,12 @@ type Input struct {
 	// Ask marks an input brrito init asks for. Every other input keeps its
 	// default there, and takes --set or brrito.toml to change.
 	Ask bool `toml:"ask"`
+	// Provides is the capability the instance an instance input names has
+	// to provide, such as "rtorrent". The recipe requires it. The engine
+	// refuses a name that is no instance of the same owner, or one of a
+	// recipe that does not provide it, and a template gets the config
+	// directory of the instance as {{config_dir_of.<input>}}.
+	Provides string `toml:"provides"`
 }
 
 // DefaultString returns the default as the engine stores every input, and
@@ -317,7 +326,8 @@ type Prebuilt struct {
 	// FormatTarGz when the recipe names none.
 	Format string `toml:"format"`
 	// Bins are the executables inside the download, as paths relative to its
-	// root. They are what {{bin}} holds.
+	// root. They are what {{bin}} holds. A download that a route with php
+	// serves can have none, when a program of the release runs it.
 	Bins []string `toml:"bins"`
 }
 
@@ -537,6 +547,11 @@ type Route struct {
 	// a browser sends the proxy's own there too. So this is not for an API
 	// that takes a Basic login of the app's.
 	SkipAuth []string `toml:"skip_auth"`
+	// RequireAuth says the app has no login of its own, so the proxy's is
+	// all that stands between it and whoever reaches the proxy. An
+	// instance of it cannot set basic_auth=false, and the route has no
+	// path that skips the login.
+	RequireAuth bool `toml:"require_auth"`
 	// PHP makes the route one that serves a directory of the app's, in
 	// place of one that hands every request to the app.
 	PHP *RoutePHP `toml:"php"`
@@ -832,6 +847,10 @@ func (r *Recipe) Variables() []string {
 
 	for _, name := range slices.Sorted(maps.Keys(r.Inputs)) {
 		names = append(names, VarInput(name))
+
+		if r.Inputs[name].Type == InputTypeInstance {
+			names = append(names, VarConfigDirOf(name))
+		}
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(r.Variants)) {
@@ -1041,6 +1060,40 @@ func (r *Recipe) validateInputs() error {
 		if err := r.Inputs[name].validate(); err != nil {
 			return errors.Wrap(err, "input %s", name)
 		}
+
+		if err := r.validateInstanceInput(r.Inputs[name]); err != nil {
+			return errors.Wrap(err, "input %s", name)
+		}
+	}
+
+	return nil
+}
+
+// validateInstanceInput checks what an input says of the instance it
+// names. The recipe requires what that instance provides, so that an
+// install is refused without one, an apply takes it first, and it stays
+// while this app does.
+func (r *Recipe) validateInstanceInput(input Input) error {
+	if input.Type != InputTypeInstance {
+		if input.Provides != "" {
+			return errors.New("provides is for an input of type instance")
+		}
+
+		return nil
+	}
+
+	if input.Provides == "" {
+		return errors.New("an input of type instance needs provides, the capability of the instance it names")
+	}
+
+	if !slices.Contains(r.Requires, input.Provides) {
+		return errors.New("provides '%s', which the recipe's requires does not name", input.Provides)
+	}
+
+	// The instance is the owner's, and a container sees its config
+	// directory nowhere.
+	if r.Machine() || r.Source.Image != nil {
+		return errors.New("an input of type instance is for an app of an owner that runs on the machine itself")
 	}
 
 	return nil
@@ -1074,8 +1127,29 @@ func (i Input) validate() error {
 		if !isPort(value, lowestPort) {
 			return errors.New("default '%s' is not a port between %d and %d", value, lowestPort, highestPort)
 		}
+	case InputTypeInstance:
+		return i.validateInstanceDefault()
 	default:
-		return errors.New("unknown type '%s': must be string or port", i.Type)
+		return errors.New("unknown type '%s': must be string, port or instance", i.Type)
+	}
+
+	return nil
+}
+
+// validateInstanceDefault checks the instance an instance input names when
+// the install names none.
+func (i Input) validateInstanceDefault() error {
+	if i.Default == nil {
+		return nil
+	}
+
+	name, isString := i.Default.(string)
+	if !isString {
+		return errors.New("default of an instance input must be a string")
+	}
+
+	if !IsInstanceName(name) {
+		return errors.New("default '%s' is no name of an instance: lowercase letters, digits and hyphens", name)
 	}
 
 	return nil
@@ -1205,7 +1279,9 @@ func (r *Recipe) validateSource() error {
 }
 
 func (r *Recipe) validatePrebuilt() error {
-	if len(r.Source.Prebuilt.Bins) == 0 {
+	// A download a proxy serves as a directory, such as a tree of PHP
+	// files, need not hold a program: the release's PHP-FPM runs it.
+	if len(r.Source.Prebuilt.Bins) == 0 && (r.Route == nil || r.Route.PHP == nil) {
 		return errors.New("source.prebuilt lists no bins")
 	}
 
@@ -1661,16 +1737,17 @@ func (r *Recipe) validateFileTemplate(file File) error {
 }
 
 // plain reports whether a variable only ever holds a value that needs no
-// escape: a port, a variant value, a release's value, the version or the
-// instance's name. Each is held to a pattern of letters, digits and a few
-// marks. validateText has refused a variant the recipe does not declare.
+// escape: a port, a variant value, a release's value, the version, the
+// instance's name or the name of another instance. Each is held to a
+// pattern of letters, digits and a few marks. validateText has refused a
+// variant the recipe does not declare.
 func (r *Recipe) plain(name string) bool {
 	if name == VarVersion || name == VarInstance || strings.HasPrefix(name, prefixVariant) || strings.HasPrefix(name, prefixRelease) {
 		return true
 	}
 
 	if input, ok := strings.CutPrefix(name, prefixInput); ok {
-		return r.Inputs[input].Type == InputTypePort
+		return r.Inputs[input].Type == InputTypePort || r.Inputs[input].Type == InputTypeInstance
 	}
 
 	return false
@@ -1851,6 +1928,10 @@ func (r *Recipe) validateRoute() error {
 		return err
 	}
 
+	if r.Route.RequireAuth && len(r.Route.SkipAuth) > 0 {
+		return errors.New("route require_auth does not go with skip_auth: the app has no login of its own to guard a path with")
+	}
+
 	// A seeded file is written once, and the base URL changes when a proxy
 	// comes or goes.
 	for _, file := range r.Files {
@@ -1921,13 +2002,16 @@ func (r *Route) validateSkipAuth() error {
 
 // rxpRouteRoot matches the directory a PHP route serves: one variable, and
 // plain parts below it. Each part starts with a letter or a digit, so none
-// is a .. that leads out of the directory the variable names.
+// is a .. that leads out of the directory the variable names. A part may
+// hold {{version}}, for a download that unpacks into a directory named
+// after its version. A version is made of letters, digits and . _ + ~ -,
+// and the proxy refuses a path with a ~ when it writes the route.
 //
 // The variable is the download as it was unpacked, which is root's and
 // holds no link that leads out of it. A proxy follows a link, so in a
 // directory the owner writes, one would have the proxy send any file its
 // own user reads, such as the logins.
-var rxpRouteRoot = regexp.MustCompile(`^\{\{\s*([a-z_]+)\s*\}\}((?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*)$`)
+var rxpRouteRoot = regexp.MustCompile(`^\{\{\s*([a-z_]+)\s*\}\}((?:/[A-Za-z0-9](?:[A-Za-z0-9_.-]|\{\{\s*` + VarVersion + `\s*\}\})*)*)$`)
 
 // validateRoutePHP checks a route that serves a directory and hands its
 // .php files to PHP-FPM.
@@ -1950,7 +2034,7 @@ func (r *Recipe) validateRoutePHP() error {
 
 	match := rxpRouteRoot.FindStringSubmatch(php.Root)
 	if match == nil || match[1] != VarFiles {
-		return errors.New("route.php root '%s' must be {{%s}} and a plain path below it, such as {{%s}}/www", php.Root, VarFiles, VarFiles)
+		return errors.New("route.php root '%s' must be {{%s}} and a plain path below it, such as {{%s}}/www, which may hold {{%s}}", php.Root, VarFiles, VarFiles, VarVersion)
 	}
 
 	// A proxy sends a file as it is unless its name ends in .php as

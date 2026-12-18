@@ -52,7 +52,13 @@ func (e *Engine) packages(i *instance) ([]managed, error) {
 	packages := make([]managed, 0, len(names))
 
 	for _, name := range names {
-		packages = append(packages, resource.NewPackage(e.host, lists, name, others[name] || own[name]))
+		pkg := resource.NewPackage(e.host, lists, name, others[name] || own[name])
+
+		if apt := i.recipe.Apt; apt != nil && apt.Stop[name] != "" {
+			pkg.Stops(e.host, apt.Stop[name])
+		}
+
+		packages = append(packages, pkg)
 	}
 
 	return packages, nil

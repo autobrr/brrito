@@ -59,6 +59,9 @@ const (
 	prefixInput   = "inputs."
 	prefixVariant = "variants."
 	prefixSecret  = "secrets."
+	// prefixConfigDirOf starts the variable that holds the config directory
+	// of the instance an instance input names.
+	prefixConfigDirOf = "config_dir_of."
 )
 
 var engineVariables = []string{VarInstance, VarOwner, VarHome, VarConfigDir, VarBin, VarFiles, VarVersion}
@@ -71,6 +74,20 @@ var (
 // VarInput is the name of the variable that holds an input's value.
 func VarInput(name string) string {
 	return prefixInput + name
+}
+
+// VarConfigDirOf is the name of the variable that holds the config directory
+// of the instance an instance input names. The app finds what that instance
+// keeps there, such as the socket of an rTorrent. It is the same owner's,
+// so the app reaches it.
+func VarConfigDirOf(input string) string {
+	return prefixConfigDirOf + input
+}
+
+// IsInstanceName reports whether name can be the name of an instance, which
+// follows the rule for a recipe's name.
+func IsInstanceName(name string) bool {
+	return rxpRecipeName.MatchString(name)
 }
 
 // VarVariant is the name of the variable that holds a variant's value.

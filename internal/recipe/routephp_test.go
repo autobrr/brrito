@@ -53,7 +53,7 @@ func TestParse_RoutePHP(t *testing.T) {
 }
 
 func TestParse_RoutePHP_Root(t *testing.T) {
-	for _, root := range []string{"{{files}}", "{{ files }}/www", "{{files}}/www/public_html", "{{files}}/ruTorrent-5.3.29"} {
+	for _, root := range []string{"{{files}}", "{{ files }}/www", "{{files}}/www/public_html", "{{files}}/ruTorrent-5.3.29", "{{files}}/ruTorrent-{{version}}", "{{files}}/app-{{ version }}/www"} {
 		files := routedPHP(t)
 		files["recipe.toml"] = strings.Replace(files["recipe.toml"], `root = "{{files}}/www"`, `root = "`+root+`"`, 1)
 
@@ -78,6 +78,11 @@ func TestParse_RoutePHP_Root(t *testing.T) {
 		"{{files}}/{path}",
 		"{{files}}/{{inputs.host}}",
 		"{{files}}{{inputs.host}}",
+		// A version can start with anything a version does, and a part of
+		// the path starts with a letter or a digit.
+		"{{files}}/{{version}}",
+		"{{files}}/app-{{release.php}}",
+		"{{files}}/app-{{instance}}",
 		"{{inputs.host}}",
 		"{{home}}/www",
 		// The owner writes there, and a proxy follows a link.
@@ -250,4 +255,40 @@ func TestParse_RoutePHP_Health(t *testing.T) {
 
 	_, err := Parse(toFS(routed(t, health, "[health]\nsocket = \"{{php_socket}}\"\n")))
 	require.ErrorContains(t, err, "health socket '{{php_socket}}': path must start with {{config_dir}}")
+}
+
+// A download a route serves as a directory can hold no program, where the
+// release's PHP-FPM runs it. Any other download has one.
+func TestParse_RoutePHP_NoBins(t *testing.T) {
+	const bins = `bins = ["autobrr", "autobrrctl"]`
+
+	files := routedPHP(t, bins, "bins = []", `exec = "{{bin}}/autobrr --config={{config_dir}}"`, `exec = "/usr/sbin/php-fpm --fpm-config {{config_dir}}/fpm.conf"`)
+
+	got, err := Parse(toFS(files))
+	require.NoError(t, err)
+	assert.Empty(t, got.Source.Prebuilt.Bins)
+
+	files = newTestFS()
+	files["recipe.toml"] = strings.Replace(files["recipe.toml"], bins, "bins = []", 1)
+
+	_, err = Parse(toFS(files))
+	require.ErrorContains(t, err, "source.prebuilt lists no bins")
+}
+
+// An app with no login of its own keeps the proxy's on every path.
+func TestParse_Route_RequireAuth(t *testing.T) {
+	got, err := Parse(toFS(routedPHP(t, "[route]\n", "[route]\nrequire_auth = true\n")))
+	require.NoError(t, err)
+	assert.True(t, got.Route.RequireAuth)
+
+	got, err = Parse(toFS(routed(t, testRoutePort, testRoutePort+"require_auth = true\n")))
+	require.NoError(t, err)
+	assert.True(t, got.Route.RequireAuth)
+
+	got, err = Parse(toFS(routed(t)))
+	require.NoError(t, err)
+	assert.False(t, got.Route.RequireAuth)
+
+	_, err = Parse(toFS(routed(t, testRoutePort, testRoutePort+"require_auth = true\nskip_auth = [\"/api\"]\n")))
+	require.ErrorContains(t, err, "route require_auth does not go with skip_auth: the app has no login of its own to guard a path with")
 }

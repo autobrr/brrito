@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -799,9 +800,26 @@ func TestPlan_ShippedRecipes(t *testing.T) {
 		for _, arch := range []string{"amd64", "arm64"} {
 			for _, release := range releases {
 				t.Run(r.Name+"_"+arch+"_"+release, func(t *testing.T) {
-					e, f, _ := newEngine(t)
+					e, f, repo := newEngine(t)
 					e.recipes = shipped
 					e.arch = arch
+
+					// An app that drives another names an instance of it,
+					// which its owner has by then.
+					for _, input := range r.Inputs {
+						if input.Type != recipe.InputTypeInstance {
+							continue
+						}
+
+						name, _ := input.DefaultString()
+
+						provider := slices.IndexFunc(shipped.List(), func(other *recipe.Recipe) bool {
+							return slices.Contains(other.Provides, input.Provides)
+						})
+						require.GreaterOrEqual(t, provider, 0, "no shipped recipe provides %s", input.Provides)
+
+						require.NoError(t, repo.Store(&state.Instance{Owner: req.Owner, Name: name, Recipe: shipped.List()[provider].Name}))
+					}
 
 					// A recipe whose default is its build plans one, which
 					// nothing compiles here.
