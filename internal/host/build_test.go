@@ -576,14 +576,14 @@ func TestLocal_RunIsolated_Leftover(t *testing.T) {
 		_, _ = l.Run(context.WithoutCancel(t.Context()), Command{Name: "systemctl", Args: []string{"stop", testBuildUnit}})
 	})
 
+	// The shell makes the file before it writes to it.
+	var pid []byte
+
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(dir, "pid"))
+		pid, _ = os.ReadFile(filepath.Join(dir, "pid"))
 
-		return err == nil
+		return strings.TrimSpace(string(pid)) != ""
 	}, 10*time.Second, 100*time.Millisecond)
-
-	pid, err := os.ReadFile(filepath.Join(dir, "pid"))
-	require.NoError(t, err)
 
 	start := time.Now()
 	require.NoError(t, l.RunIsolated(t.Context(), IsolatedRun{
@@ -1438,18 +1438,19 @@ func TestLocal_EndIsolated_Leftover(t *testing.T) {
 		_, _ = l.Run(context.WithoutCancel(t.Context()), Command{Name: "systemctl", Args: []string{"stop", testBuildUnit}})
 	})
 
+	// The shell makes the file before it writes to it.
+	var pid string
+
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(dir, "pid"))
+		content, _ := os.ReadFile(filepath.Join(dir, "pid"))
+		pid = strings.TrimSpace(string(content))
 
-		return err == nil
+		return pid != ""
 	}, 10*time.Second, 100*time.Millisecond)
-
-	pid, err := os.ReadFile(filepath.Join(dir, "pid"))
-	require.NoError(t, err)
 
 	require.NoError(t, l.EndIsolated(t.Context(), testBuildUnit))
 
-	n, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+	n, err := strconv.Atoi(pid)
 	require.NoError(t, err)
 
 	_, err = os.Stat("/proc/" + strconv.Itoa(n))

@@ -85,6 +85,8 @@ func TestLocal_Patch(t *testing.T) {
 		patch  string
 		want   string
 		hunks  string
+		// older is what a patch before 2.8 says instead.
+		older string
 	}{
 		{name: "applies", source: localSource, patch: testPatch, want: "int main(void) {\n    return 1;\n}\n"},
 		{name: "moved", source: moved, patch: testPatch, want: strings.Replace(moved, "return 0", "return 1", 1)},
@@ -94,8 +96,9 @@ func TestLocal_Patch(t *testing.T) {
 		{name: "context_changed", source: changed, patch: testPatch, hunks: "Hunk #1 FAILED at 1"},
 		{name: "applied_already", source: "int main(void) {\n    return 1;\n}\n", patch: testPatch, hunks: "Reversed (or previously applied) patch detected"},
 		{name: "no_such_file", source: localSource, patch: strings.ReplaceAll(testPatch, "main.c", "other.c"), hunks: "can't find file to patch"},
-		// Both of the patch's names lead to a file above the source.
-		{name: "leads_out", source: localSource, patch: strings.NewReplacer("a/main.c", "a/../../../../main.c", "b/main.c", "b/../../../../main.c").Replace(testPatch), hunks: "Ignoring potentially dangerous file name"},
+		// Both of the patch's names lead to a file above the source. patch
+		// 2.8 says so, and 2.7.6 finds no file of the name it cut down.
+		{name: "leads_out", source: localSource, patch: strings.NewReplacer("a/main.c", "a/../../../../main.c", "b/main.c", "b/../../../../main.c").Replace(testPatch), hunks: "Ignoring potentially dangerous file name", older: "can't find file to patch"},
 	}
 
 	for _, tt := range tests {
@@ -132,7 +135,10 @@ func TestLocal_Patch(t *testing.T) {
 				assert.Equal(t, "mine.patch", patchErr.Patch)
 				assert.Equal(t, "demo", patchErr.Source)
 				assert.True(t, patchErr.User)
-				assert.Contains(t, strings.Join(patchErr.Hunks, "\n"), tt.hunks)
+				hunks := strings.Join(patchErr.Hunks, "\n")
+				if tt.older == "" || !strings.Contains(hunks, tt.older) {
+					assert.Contains(t, hunks, tt.hunks)
+				}
 
 				return
 			}
