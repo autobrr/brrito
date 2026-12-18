@@ -526,7 +526,7 @@ func (l *Lock) validatePatchSources(r *Recipe) error {
 
 	for _, patch := range r.Source.Build.Patches {
 		// validateBuildPatches refused a path that names no source.
-		source, _ := patchSource(patch)
+		source, _ := PatchSource(patch)
 
 		has := slices.ContainsFunc(l.Versions, func(v LockVersion) bool {
 			return slices.ContainsFunc(v.Builds, func(b LockBuild) bool {

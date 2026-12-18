@@ -75,6 +75,19 @@ type files interface {
 	Sync(name string) error
 }
 
+// trees is what copying a build's output needs beside files: to walk a
+// tree without following a symlink in it.
+type trees interface {
+	Lstat(name string) (host.FileInfo, error)
+	Readlink(name string) (string, error)
+	ReadDir(name string) ([]string, error)
+}
+
+type machine interface {
+	files
+	trees
+}
+
 type httpClient interface {
 	Do(req *http.Request) (*http.Response, error)
 }
@@ -153,13 +166,19 @@ func (a Artifact) Validate() error {
 		return errors.New("unknown format '%s': must be tar.gz or binary", a.Format)
 	}
 
-	names := make(map[string]struct{}, len(a.Bins))
+	return validateBins(a.Bins, "download")
+}
 
-	for _, bin := range a.Bins {
-		// The download's own root passes for a clean local path.
+// validateBins holds bins to plain paths inside what holds them, a download
+// or a build's output, each with a base name of its own.
+func validateBins(bins []string, in string) error {
+	names := make(map[string]struct{}, len(bins))
+
+	for _, bin := range bins {
+		// The root itself passes for a clean local path.
 		plain := bin != "." && path.Clean(bin) == bin && filepath.IsLocal(bin)
 		if !plain || strings.ContainsFunc(bin, unicode.IsControl) {
-			return errors.New("bin '%s' must be a plain path to a file in the download", bin)
+			return errors.New("bin '%s' must be a plain path to a file in the %s", bin, in)
 		}
 
 		// Every bin is linked into one directory under its own name.
@@ -180,13 +199,13 @@ func (a Artifact) Validate() error {
 //
 // Two processes must not add to it at once. The apply lock sees to that.
 type Store struct {
-	files    files
+	files    machine
 	http     httpClient
 	dir      string
 	cacheDir string
 }
 
-func NewStore(files files, client httpClient, dir, cacheDir string) *Store {
+func NewStore(files machine, client httpClient, dir, cacheDir string) *Store {
 	return &Store{
 		files:    files,
 		http:     client,
@@ -218,7 +237,7 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		if err := s.fetch(ctx, a, archive); err != nil {
+		if err := s.fetch(ctx, a.URL, a.SHA256, archive); err != nil {
 			return "", err
 		}
 
@@ -241,9 +260,10 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 	return dir, nil
 }
 
-// fetch leaves the artifact's download at name, verified. It skips the
-// network when an earlier run got as far as the download and no further.
-func (s *Store) fetch(ctx context.Context, a Artifact, name string) error {
+// fetch leaves what the URL names at name, verified against its sha256. It
+// skips the network when an earlier run got as far as the download and no
+// further.
+func (s *Store) fetch(ctx context.Context, rawURL, sum, name string) error {
 	_, err := s.files.Stat(name)
 
 	switch {
@@ -252,7 +272,7 @@ func (s *Store) fetch(ctx context.Context, a Artifact, name string) error {
 		// says what it should hold, and only its content says what it does:
 		// nothing flushes a download to disk, so a power cut leaves the name
 		// on a file that is short or empty.
-		err := s.verify(name, a)
+		err := s.verify(name, rawURL, sum)
 		if err == nil {
 			return nil
 		}
@@ -262,14 +282,14 @@ func (s *Store) fetch(ctx context.Context, a Artifact, name string) error {
 			return err
 		}
 	case !errors.Is(err, fs.ErrNotExist):
-		return errors.Wrap(err, "could not download: %s", a.URL)
+		return errors.Wrap(err, "could not download: %s", rawURL)
 	}
 
-	if err := s.get(ctx, a.URL, name); err != nil {
+	if err := s.get(ctx, rawURL, name); err != nil {
 		return err
 	}
 
-	return s.verify(name, a)
+	return s.verify(name, rawURL, sum)
 }
 
 // get leaves what the URL names at name. A URL that is an absolute path is a
@@ -399,28 +419,28 @@ func (p progress) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (s *Store) verify(name string, a Artifact) error {
+func (s *Store) verify(name, rawURL, sum string) error {
 	file, err := s.files.Open(name)
 	if err != nil {
-		return errors.Wrap(err, "could not verify download: %s", a.URL)
+		return errors.Wrap(err, "could not verify download: %s", rawURL)
 	}
 
 	defer file.Close()
 
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return errors.Wrap(err, "could not verify download: %s", a.URL)
+		return errors.Wrap(err, "could not verify download: %s", rawURL)
 	}
 
 	got := hex.EncodeToString(hash.Sum(nil))
-	if got == a.SHA256 {
+	if got == sum {
 		return nil
 	}
 
 	// Best effort. The next download replaces a file that stays.
 	_ = s.files.RemoveAll(name)
 
-	return errors.Wrap(ErrChecksum, "could not verify download: %s: sha256 is %s, expected %s", a.URL, got, a.SHA256)
+	return errors.Wrap(ErrChecksum, "could not verify download: %s: sha256 is %s, expected %s", rawURL, got, sum)
 }
 
 // noCertificates reports whether a download failed for want of the

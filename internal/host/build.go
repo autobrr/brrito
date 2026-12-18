@@ -403,6 +403,47 @@ func (l *Local) transientState(ctx context.Context, unit string) (transientState
 	return state, nil
 }
 
+// EndIsolated stops a unit of RunIsolated that a killed brrito left running,
+// and has systemd forget it. It does nothing when systemd holds no unit of
+// the name. RunIsolated does the same before it starts one, which is too
+// late for a caller that fills the work directory first: the unit left
+// behind may still write there.
+func (l *Local) EndIsolated(ctx context.Context, unit string) error {
+	if !unitNamePattern.MatchString(unit) {
+		return errors.New("could not stop unit: unit name is not one a run can take: '%s'", unit)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not stop unit: %s", unit)
+	}
+
+	if err := l.endUnit(ctx, unit); err != nil {
+		return errors.Wrap(err, "could not stop unit: %s", unit)
+	}
+
+	return nil
+}
+
+// EndContainer removes a container of RunContainer that a killed brrito
+// left running, as EndIsolated stops a unit. It does nothing when no
+// container has the name, and returns an error that matches ErrNoPodman on
+// a machine without Podman, which has no container either.
+func (l *Local) EndContainer(ctx context.Context, name string) error {
+	if !containerNamePattern.MatchString(name) {
+		return errors.New("could not remove container: container name is not one a run can take: '%s'", name)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not remove container: %s", name)
+	}
+
+	if err := l.removeContainer(ctx, name); err != nil {
+		return errors.Wrap(err, "could not remove container: %s", name)
+	}
+
+	return nil
+}
+
 // endUnit stops a unit RunIsolated started and has systemd forget it. It
 // does nothing for a unit systemd does not hold. It asks again while
 // systemd does not answer, as waitUnit does.

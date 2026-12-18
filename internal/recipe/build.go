@@ -315,28 +315,51 @@ func (r *Recipe) validateBuildPatches() error {
 // checkPatchPath holds a patch of the recipe's to
 // build/patches/<source>/<name>.patch.
 func checkPatchPath(patch string) error {
-	if _, ok := patchSource(patch); !ok {
+	if _, ok := PatchSource(patch); !ok {
 		return errors.New("source.build patch '%s' must be a .patch file in %s/<source>/, where <source> is a name the lock gives a source: letters, digits and . _ + -, starting with a letter or digit", patch, buildPatchDir)
 	}
 
 	return nil
 }
 
-// patchSource returns the source a patch of the recipe applies to, which its
+// PatchSource returns the source a patch of the recipe applies to, which its
 // directory names, and false for a path that is not
 // build/patches/<source>/<name>.patch.
-func patchSource(patch string) (string, bool) {
+func PatchSource(patch string) (string, bool) {
 	rest, ok := strings.CutPrefix(patch, buildPatchDir+"/")
 	if !ok {
 		return "", false
 	}
 
 	source, name, ok := strings.Cut(rest, "/")
-	if !ok || !rxpSourceName.MatchString(source) || !rxpBuildFile.MatchString(name) || len(name) > buildPatchMax || !strings.HasSuffix(name, buildPatchSuffix) || name == buildPatchSuffix {
+	if !ok || !rxpSourceName.MatchString(source) || !validPatchName(name) {
 		return "", false
 	}
 
 	return source, true
+}
+
+func validPatchName(name string) bool {
+	return rxpBuildFile.MatchString(name) && len(name) <= buildPatchMax && strings.HasSuffix(name, buildPatchSuffix) && name != buildPatchSuffix
+}
+
+// CheckPatch holds a patch that is not the recipe's own, such as one a user
+// wrote, to what the recipe's are held to: a source's name, a file name that
+// reads as no option, and a unified diff.
+func CheckPatch(source, name, content string) error {
+	if !rxpSourceName.MatchString(source) {
+		return errors.New("patch %s is for '%s', which is not the name of a source", name, source)
+	}
+
+	if !validPatchName(name) {
+		return errors.New("patch '%s' of source %s must be a .patch file: letters, digits and . _ + -, starting with a letter or digit", name, source)
+	}
+
+	if !rxpUnifiedDiff.MatchString(content) {
+		return errors.New("patch %s of source %s holds no unified diff: make it with diff -u or git diff", name, source)
+	}
+
+	return nil
 }
 
 // validateBuilders holds the builders to ones brrito knows, each listed once

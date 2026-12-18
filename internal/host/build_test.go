@@ -576,14 +576,14 @@ func TestLocal_RunIsolated_Leftover(t *testing.T) {
 		_, _ = l.Run(context.WithoutCancel(t.Context()), Command{Name: "systemctl", Args: []string{"stop", testBuildUnit}})
 	})
 
+	// The shell makes the file before it writes to it.
+	var pid []byte
+
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(dir, "pid"))
+		pid, _ = os.ReadFile(filepath.Join(dir, "pid"))
 
-		return err == nil
+		return strings.TrimSpace(string(pid)) != ""
 	}, 10*time.Second, 100*time.Millisecond)
-
-	pid, err := os.ReadFile(filepath.Join(dir, "pid"))
-	require.NoError(t, err)
 
 	start := time.Now()
 	require.NoError(t, l.RunIsolated(t.Context(), IsolatedRun{
@@ -1336,4 +1336,128 @@ func TestFake_Run_Killed(t *testing.T) {
 	require.ErrorIs(t, f.RunContainer(ctx, ContainerRun{Container: testBuildContainer, Image: testImage, Command: []string{testShell}, Dir: "/var/cache/brrito/work", Log: "/var/cache/brrito/log"}), context.Canceled)
 	assert.Len(t, f.IsolatedRuns(), 1)
 	assert.Len(t, f.ContainerRuns(), 1)
+}
+
+// A build's caller ends what a killed brrito left before it fills the work
+// directory, which is before RunIsolated or RunContainer would.
+func TestEnd_Refused(t *testing.T) {
+	machines := map[string]interface {
+		EndIsolated(ctx context.Context, unit string) error
+		EndContainer(ctx context.Context, name string) error
+	}{"fake": NewFake(), "local": NewLocal()}
+
+	for name, h := range machines {
+		t.Run(name, func(t *testing.T) {
+			// A name that is not brrito's could be a unit or a container of
+			// the machine's.
+			require.ErrorContains(t, h.EndIsolated(t.Context(), "nginx.service"), "not one a run can take")
+			require.ErrorContains(t, h.EndContainer(t.Context(), "nginx"), "not one a run can take")
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			require.ErrorIs(t, h.EndIsolated(ctx, "brrito-build.service"), context.Canceled)
+			require.ErrorIs(t, h.EndContainer(ctx, "brrito-build"), context.Canceled)
+		})
+	}
+}
+
+func TestFake_End(t *testing.T) {
+	f := NewFake()
+
+	require.NoError(t, f.EndIsolated(t.Context(), "brrito-build.service"))
+	require.ErrorIs(t, f.EndContainer(t.Context(), "brrito-build"), ErrNoPodman)
+
+	f.PutPackage(fakePodmanPackage, false)
+	require.NoError(t, f.EndContainer(t.Context(), "brrito-build"))
+
+	assert.Equal(t, []string{"brrito-build.service", "brrito-build"}, f.Ended())
+}
+
+// TestLocal_End_Commands pins what Local asks of systemctl and Podman to
+// end a leftover, with scripts of the test's own in their place.
+func TestLocal_End_Commands(t *testing.T) {
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+
+	// A unit that is active until it is stopped, and failed from then on.
+	systemctl := `#!/bin/sh
+echo "systemctl $*" >> ` + calls + `
+case "$1" in
+show) if grep -q "systemctl stop" ` + calls + `; then printf 'LoadState=loaded\nActiveState=failed\nSubState=failed\n'; else printf 'LoadState=loaded\nActiveState=active\nSubState=running\n'; fi ;;
+esac
+exit 0
+`
+	podman := "#!/bin/sh\necho \"podman $*\" >> " + calls + "\n"
+
+	//nolint:gosec // G306: a program has to be executable.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "systemctl"), []byte(systemctl), 0o755))
+	//nolint:gosec // G306: as above.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "podman"), []byte(podman), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	l := NewLocal()
+	l.podman = filepath.Join(bin, "podman")
+
+	require.NoError(t, l.EndIsolated(t.Context(), "brrito-build.service"))
+	require.NoError(t, l.EndContainer(t.Context(), "brrito-build"))
+
+	data, err := os.ReadFile(calls)
+	require.NoError(t, err)
+
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	require.Len(t, lines, 5)
+	assert.Contains(t, lines[0], "systemctl show")
+	assert.Contains(t, lines[1], "systemctl stop brrito-build.service")
+	assert.Contains(t, lines[2], "systemctl show")
+	assert.Contains(t, lines[3], "systemctl reset-failed brrito-build.service")
+	assert.Equal(t, "podman rm --force --ignore --time=10 brrito-build", lines[4])
+
+	// A machine without Podman has no container.
+	l.podman = filepath.Join(bin, "none")
+	require.ErrorIs(t, l.EndContainer(t.Context(), "brrito-build"), ErrNoPodman)
+}
+
+// A unit a killed brrito left compiling is stopped by EndIsolated, with
+// every process of it gone, before its tree is touched.
+func TestLocal_EndIsolated_Leftover(t *testing.T) {
+	if os.Getenv(envIsolatedConformance) != "1" {
+		t.Skipf("set %s=1 to run transient units on this machine, as root", envIsolatedConformance)
+	}
+
+	l := NewLocal()
+	dir := unitDir(t)
+
+	_, err := l.Run(t.Context(), Command{Name: systemdRun, Args: []string{
+		"--unit=" + testBuildUnit, "--quiet", "--property=WorkingDirectory=" + dir,
+		"--", testShell, "-c", `echo $$$$ > pid; sleep 300`,
+	}})
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_, _ = l.Run(context.WithoutCancel(t.Context()), Command{Name: "systemctl", Args: []string{"stop", testBuildUnit}})
+	})
+
+	// The shell makes the file before it writes to it.
+	var pid string
+
+	require.Eventually(t, func() bool {
+		content, _ := os.ReadFile(filepath.Join(dir, "pid"))
+		pid = strings.TrimSpace(string(content))
+
+		return pid != ""
+	}, 10*time.Second, 100*time.Millisecond)
+
+	require.NoError(t, l.EndIsolated(t.Context(), testBuildUnit))
+
+	n, err := strconv.Atoi(pid)
+	require.NoError(t, err)
+
+	_, err = os.Stat("/proc/" + strconv.Itoa(n))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	assertUnitGone(t, l, testBuildUnit)
+
+	// With no unit of the name there is nothing to do.
+	require.NoError(t, l.EndIsolated(t.Context(), testBuildUnit))
 }

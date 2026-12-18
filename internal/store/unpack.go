@@ -51,7 +51,7 @@ func (s *Store) unpack(ctx context.Context, a Artifact, archive, dir string) (er
 		return errors.Wrap(err, "could not unpack: %s", a.URL)
 	}
 
-	if err = s.linkBins(a, partial); err != nil {
+	if err = s.linkBins(a.Bins, partial, "download"); err != nil {
 		return errors.Wrap(err, "could not unpack: %s", a.URL)
 	}
 
@@ -97,18 +97,30 @@ func (s *Store) extract(ctx context.Context, a Artifact, archive, root string) e
 
 	defer gz.Close()
 
-	e := extraction{
-		files: s.files,
+	e := newExtraction(s.files, root, a.Bins)
+
+	return e.run(ctx, gz)
+}
+
+func newExtraction(files machine, root string, bins []string) *extraction {
+	e := &extraction{
+		files: files,
 		root:  root,
-		bins:  make(map[string]struct{}, len(a.Bins)),
+		in:    "archive",
+		bins:  make(map[string]struct{}, len(bins)),
 		links: make(map[string]string),
 	}
 
-	for _, bin := range a.Bins {
+	for _, bin := range bins {
 		e.bins[bin] = struct{}{}
 	}
 
-	tr := tar.NewReader(gz)
+	return e
+}
+
+// run unpacks the tar archive r holds.
+func (e *extraction) run(ctx context.Context, r io.Reader) error {
+	tr := tar.NewReader(r)
 
 	for {
 		// Nothing below takes the context, and an archive can be large.
@@ -118,7 +130,7 @@ func (s *Store) extract(ctx context.Context, a Artifact, archive, root string) e
 
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return e.checkLinks()
+			return e.finish()
 		}
 
 		if err != nil {
@@ -138,9 +150,18 @@ func (s *Store) extract(ctx context.Context, a Artifact, archive, root string) e
 // nothing may be written outside root, by an entry's name or through a
 // symlink, and no symlink may lead out of it.
 type extraction struct {
-	files files
+	files machine
 	root  string
-	bins  map[string]struct{}
+	// in names what is unpacked, for a message: an archive, or a build's
+	// output, which is copied under the same rules.
+	in   string
+	bins map[string]struct{}
+	// source unpacks a build's source: the one directory every entry is in
+	// is left out, as tar --strip-components=1 does, and a hard link becomes
+	// a file of its own.
+	source bool
+	// top is that directory, once the first entry named it.
+	top string
 	// links are the symlinks created so far and their targets, by their path
 	// in the archive.
 	links map[string]string
@@ -153,10 +174,14 @@ func (e *extraction) entry(header *tar.Header, content io.Reader) error {
 		return nil
 	}
 
-	name := path.Clean(header.Name)
-
-	if err := e.contained(name); err != nil {
+	name, err := e.place(header.Name, header.Typeflag == tar.TypeDir)
+	if err != nil {
 		return errors.Wrap(err, "entry '%s'", header.Name)
+	}
+
+	// The top directory of a source, which is left out.
+	if name == "" {
+		return nil
 	}
 
 	switch header.Typeflag {
@@ -165,27 +190,80 @@ func (e *extraction) entry(header *tar.Header, content io.Reader) error {
 	case tar.TypeReg:
 		return e.file(header, name, content)
 	case tar.TypeSymlink:
-		return e.symlink(header, name)
-	default:
-		return errors.New("entry '%s': unsupported type '%c'", header.Name, header.Typeflag)
-	}
-}
-
-// contained refuses a name that would land outside root.
-func (e *extraction) contained(name string) error {
-	if !filepath.IsLocal(name) {
-		return errors.New("the path leads out of the archive")
-	}
-
-	// Where a symlink leads is known once the last entry is read. So nothing
-	// is ever written through one.
-	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-		if _, ok := e.links[dir]; ok {
-			return errors.New("the path goes through the symlink '%s'", dir)
+		return e.symlink(header.Name, name, header.Linkname)
+	case tar.TypeLink:
+		if e.source {
+			return e.hardLink(header, name)
 		}
 	}
 
-	return nil
+	return errors.New("entry '%s': unsupported type '%c'", header.Name, header.Typeflag)
+}
+
+// strip takes the archive's top directory off a name, and returns nothing
+// for the directory itself. A source's tarball holds one directory, named
+// after the version, and the build finds the source at a path without it.
+func (e *extraction) strip(name string, isDir bool) (string, error) {
+	// An archive made of a directory by its path, such as ./, lists it.
+	if name == "." && isDir {
+		return "", nil
+	}
+
+	top, rest, below := strings.Cut(name, "/")
+
+	if !below && !isDir || name == "." {
+		return "", errors.New("the entry is not in a directory: a source's archive holds one directory with everything in it")
+	}
+
+	if e.top == "" {
+		e.top = top
+	}
+
+	if top != e.top {
+		return "", errors.New("the archive has more than one directory at its top, '%s' and '%s'", e.top, top)
+	}
+
+	return rest, nil
+}
+
+// finish runs once the last entry is read.
+func (e *extraction) finish() error {
+	if e.source && e.top == "" {
+		return errors.New("the archive is empty")
+	}
+
+	return e.checkLinks()
+}
+
+// place returns where in root a name of the archive goes, and nothing for
+// the top directory of a source. It refuses a name that would land outside
+// root.
+func (e *extraction) place(archived string, isDir bool) (string, error) {
+	name := path.Clean(archived)
+
+	if !filepath.IsLocal(name) {
+		return "", errors.New("the path leads out of the %s", e.in)
+	}
+
+	if e.source {
+		stripped, err := e.strip(name, isDir)
+		if err != nil || stripped == "" {
+			return "", err
+		}
+
+		name = stripped
+	}
+
+	// Where a symlink leads is known once the last entry is read. So nothing
+	// is ever written through one. The links are kept by where they are in
+	// root, which is what name is by now.
+	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		if _, ok := e.links[dir]; ok {
+			return "", errors.New("the path goes through the symlink '%s'", dir)
+		}
+	}
+
+	return name, nil
 }
 
 func (e *extraction) dir(header *tar.Header, name string) error {
@@ -219,28 +297,61 @@ func (e *extraction) file(header *tar.Header, name string, content io.Reader) er
 	return nil
 }
 
-func (e *extraction) symlink(header *tar.Header, name string) error {
-	target := header.Linkname
-
+// symlink makes the symlink at name, which the archive calls entry.
+func (e *extraction) symlink(entry, name, target string) error {
 	// A relative target waits for checkLinks, as where it leads depends on
 	// the links around it.
 	if target == "" || path.IsAbs(target) {
-		return errors.New("entry '%s': the symlink points out of the archive, at '%s'", header.Name, target)
+		return errors.New("entry '%s': the symlink points out of the %s, at '%s'", entry, e.in, target)
 	}
 
 	dst := filepath.Join(e.root, name)
 
 	if err := e.files.MkdirAll(filepath.Dir(dst), dirMode); err != nil {
-		return errors.Wrap(err, "entry '%s'", header.Name)
+		return errors.Wrap(err, "entry '%s'", entry)
 	}
 
 	if err := e.files.Symlink(target, dst); err != nil {
-		return errors.Wrap(err, "entry '%s'", header.Name)
+		return errors.Wrap(err, "entry '%s'", entry)
 	}
 
 	e.links[name] = target
 
 	return nil
+}
+
+// hardLink writes a hard link as a file of its own, with what the file it
+// names holds. The host builder's unit is handed its tree with chown -R,
+// which changes a file by its inode, so a second name is refused there.
+func (e *extraction) hardLink(header *tar.Header, name string) error {
+	target, err := e.place(header.Linkname, false)
+	if err != nil {
+		return errors.Wrap(err, "entry '%s': hard link to '%s'", header.Name, header.Linkname)
+	}
+
+	// Open follows a symlink, and one may lead anywhere until checkLinks.
+	if _, ok := e.links[target]; ok {
+		return errors.New("entry '%s': hard link to the symlink '%s'", header.Name, header.Linkname)
+	}
+
+	src := filepath.Join(e.root, target)
+
+	info, err := e.files.Stat(src)
+	if err != nil || !info.Mode.IsRegular() {
+		return errors.New("entry '%s': hard link to '%s', which is no file the archive holds before it", header.Name, header.Linkname)
+	}
+
+	content, err := e.files.Open(src)
+	if err != nil {
+		return errors.Wrap(err, "entry '%s'", header.Name)
+	}
+
+	defer content.Close()
+
+	linked := *header
+	linked.Mode = int64(info.Mode.Perm())
+
+	return e.file(&linked, name, content)
 }
 
 // checkLinks refuses a symlink that leads out of the archive. An artifact is
@@ -274,7 +385,7 @@ func (e *extraction) follow(name string) error {
 			continue
 		case "..":
 			if at == "." {
-				return errors.New("the symlink points out of the archive, at '%s'", e.links[name])
+				return errors.New("the symlink points out of the %s, at '%s'", e.in, e.links[name])
 			}
 
 			at = path.Dir(at)
@@ -303,23 +414,24 @@ func (e *extraction) follow(name string) error {
 }
 
 // linkBins fills the artifact's bin directory with one link per executable.
-func (s *Store) linkBins(a Artifact, dir string) error {
+// in names what holds the bins, for a message.
+func (s *Store) linkBins(bins []string, dir, in string) error {
 	if err := s.files.MkdirAll(filepath.Join(dir, binDir), dirMode); err != nil {
 		return errors.Wrap(err, "could not create bin directory")
 	}
 
-	for _, bin := range a.Bins {
+	for _, bin := range bins {
 		info, err := s.files.Stat(filepath.Join(dir, filesDir, bin))
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return errors.New("the download has no file '%s'", bin)
+				return errors.New("the %s has no file '%s'", in, bin)
 			}
 
 			return errors.Wrap(err, "could not check bin '%s'", bin)
 		}
 
 		if info.IsDir() {
-			return errors.New("bin '%s' is a directory in the download", bin)
+			return errors.New("bin '%s' is a directory in the %s", bin, in)
 		}
 
 		// A file named as a bin is made executable as it is unpacked. One

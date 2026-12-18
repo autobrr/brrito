@@ -20,7 +20,8 @@ const (
 	// buildTimeout covers compiling a test binary on a cold build cache.
 	buildTimeout = 5 * time.Minute
 
-	hostSuitePath = "/root/host.test"
+	hostSuitePath  = "/root/host.test"
+	buildSuitePath = "/root/build.test"
 )
 
 // TestHostApt runs the host's apt conformance suite as root on the machine
@@ -82,7 +83,7 @@ func TestHostIsolated(t *testing.T) {
 		return
 	}
 
-	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+hostSuitePath+" -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover|NotIsolated))' -test.v")
+	output := sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+hostSuitePath+" -test.run '^(TestConformance_Isolated|TestLocal_RunIsolated_(Sandbox|Leftover|NotIsolated)|TestLocal_EndIsolated_Leftover)' -test.v")
 	t.Log(output)
 	ranOnMachine(t, output,
 		"TestConformance_Isolated/local",
@@ -93,7 +94,19 @@ func TestHostIsolated(t *testing.T) {
 		"TestLocal_RunIsolated_Sandbox",
 		"TestLocal_RunIsolated_Leftover",
 		"TestLocal_RunIsolated_NotIsolated",
+		"TestLocal_EndIsolated_Leftover",
 	)
+
+	// A whole build on the host builder, where systemd isolates its unit:
+	// sources unpacked, a patch applied by the release's GNU patch, a
+	// package from apt handed back, and a script that installs a program.
+	builds := buildSuite(t, "github.com/autobrr/brrito/internal/build")
+
+	require.NoError(t, instance.PushFile(t.Context(), builds, buildSuitePath, 0o755))
+
+	output = sh(t, instance, "BRRITO_TEST_SYSTEMD=1 "+buildSuitePath+" -test.run '^TestLocal_Build_Host$' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output, "TestLocal_Build_Host")
 }
 
 // TestHostIsolatedUnnested runs a build's unit in a system container with

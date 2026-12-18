@@ -350,6 +350,17 @@ func TestHostPodman(t *testing.T) {
 	output = sh(t, instance, "BRRITO_TEST_PODMAN=1 "+engineSuitePath+" -test.run '^TestQuadletWord_Local$' -test.v")
 	t.Log(output)
 	ranOnMachine(t, output, "TestQuadletWord_Local")
+
+	// A whole build on the container builder: the builder image pulled, its
+	// packages fetched with a network and installed with none, and a script
+	// that installs a program.
+	builds := buildSuite(t, "github.com/autobrr/brrito/internal/build")
+
+	require.NoError(t, instance.PushFile(t.Context(), builds, buildSuitePath, 0o755))
+
+	output = sh(t, instance, "BRRITO_TEST_PODMAN=1 "+buildSuitePath+" -test.run '^TestLocal_Build_Container$' -test.v")
+	t.Log(output)
+	ranOnMachine(t, output, "TestLocal_Build_Container")
 }
 
 // ranOnMachine fails the test unless each named test of a suite passed, and
