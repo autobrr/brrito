@@ -78,12 +78,20 @@ type builtRun struct {
 func runOf(t *testing.T, instance *incus.Instance, name string) builtRun {
 	t.Helper()
 
+	return runOfProgram(t, instance, name, "bin/qbittorrent-nox")
+}
+
+// runOfProgram is runOf for an instance of any app, whose program is bin in
+// its build.
+func runOfProgram(t *testing.T, instance *incus.Instance, name, bin string) builtRun {
+	t.Helper()
+
 	dir := "/var/lib/brrito/instances/" + owner + "/" + name
 	unit := "systemctl show brrito-" + name + ".service --value --property="
 
 	return builtRun{
 		Dir:        sh(t, instance, "readlink "+dir+"/current"),
-		SHA256:     strings.Fields(sh(t, instance, "sha256sum "+dir+"/current/bin/qbittorrent-nox"))[0],
+		SHA256:     strings.Fields(sh(t, instance, "sha256sum "+dir+"/current/"+bin))[0],
 		Invocation: sh(t, instance, unit+"InvocationID"),
 		PID:        sh(t, instance, unit+"MainPID"),
 		State:      sh(t, instance, "sha256sum <"+dir+"/state.json"),
@@ -105,8 +113,8 @@ rm -rf "$home"
 `)
 }
 
-// buildMachine returns a machine a build of qBittorrent runs on with the
-// builder, online and with the owner on it.
+// buildMachine returns a machine a build of an app runs on with the builder,
+// online and with the owner on it.
 //
 // The host builder shuts its script in a unit of systemd's, and systemd in
 // a system container leaves part of that out on most releases, so a run

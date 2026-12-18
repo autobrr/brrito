@@ -23,7 +23,7 @@ What brrito installs and checks:
 
 ## Running apps in containers (`--source image`)
 
-autobrr, qui, qBittorrent, Sonarr, Radarr and Prowlarr are also available as container images. Pass `--source image` to run an app under Podman instead of the native download. Available versions are the same; omitting `--source` uses the native download.
+autobrr, qui, qBittorrent, rTorrent, Sonarr, Radarr and Prowlarr are also available as container images. Pass `--source image` to run an app under Podman instead of the native download. Available versions are the same; omitting `--source` uses the native download. rTorrent is the exception on both counts: its image exists for the newest version only, and omitting `--source` [builds it](rtorrent.md).
 
 ```sh
 sudo brrito install podman
@@ -58,6 +58,12 @@ The data root is mounted at the same path inside the container as on the host in
 
 - qBittorrent's default downloads directory is inside its config directory. When using a `data_root` other than the owner's home directory, other containerized apps cannot see that path; set qBittorrent's save path to a directory inside `data_root`.
 - The qBittorrent container image ships its own build. On `amd64`, it requires a CPU supporting `x86-64-v2`, whereas the native download does not.
+
+### rTorrent container caveats
+
+- The container shares the config directory with the host, so the XML-RPC socket is at the same path as for a native instance and the same users can reach it. See [rTorrent](rtorrent.md).
+- rTorrent in a container runs without its session lock, because a lock left by a kill or a power cut would keep the container from starting again. Do not start a second rTorrent on the same session directory by hand.
+- The downloads directory is inside the config directory, as qBittorrent's is, and the same caveat about `data_root` applies.
 
 ### Pruning images
 

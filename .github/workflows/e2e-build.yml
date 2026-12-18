@@ -1,9 +1,10 @@
 name: e2e-build
 
-# qBittorrent compiled on the container builder: Qt, libtorrent and
-# qBittorrent into one static program, twice, which takes most of an hour on
-# a runner. ci runs the host builder on every pull request, and this runs the
-# other one once a week and by hand.
+# The apps with a build, compiled on the container builder. qBittorrent is
+# the long one: Qt, libtorrent and qBittorrent into one static program,
+# twice, which takes most of an hour on a runner. ci runs the host builder
+# on every pull request, and this runs the other one once a week and by
+# hand.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -60,8 +61,10 @@ jobs:
         run: |
           set -o pipefail
           sg incus-admin -c "make e2e" | tee e2e.out
-      # The test skips where its builder does not run, so a run that built
-      # nothing would pass. The step looks for the last build's pass.
-      - name: the build ran
+      # A test stops early where its builder does not run, so a run that
+      # built nothing would pass. The step looks for the pass of each test's
+      # last build.
+      - name: the builds ran
         run: |
           grep --quiet -- "--- PASS: TestQbittorrentBuild/upgrade " e2e.out
+          grep --quiet -- "--- PASS: TestRtorrentBuild/upgrade " e2e.out

@@ -23,8 +23,9 @@ const (
 	prebuilt source = "prebuilt"
 	image    source = "image"
 	// built is the app compiled on the machine, which runs natively as the
-	// download does. TestQbittorrentBuild is its test: a compile takes too
-	// long for every app's test to run a third time.
+	// download does. TestQbittorrentBuild and TestRtorrentBuild are its
+	// tests: a compile takes too long for every app's test to run a third
+	// time.
 	built source = "build"
 )
 
