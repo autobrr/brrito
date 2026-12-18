@@ -14,6 +14,7 @@ Interim documentation for brrito until a dedicated documentation site exists.
 - [Freeing disk space (`brrito gc`)](gc.md): what gc removes, keeps and leaves alone, and images pulled before gc existed.
 - [rTorrent](rtorrent.md): the build at install, the XML-RPC socket and who can reach it, config, session and downloads.
 - [ruTorrent](rutorrent.md): pairing it with an rTorrent, the login it cannot go without, PHP per release, the profile and plugins.
+- [Transmission](transmission.md): the build at install, the login, the web UI and RPC addresses behind a proxy, config and downloads.
 - [Configuration (`brrito.toml`)](config.md): `/etc/brrito/brrito.toml`, `brrito apply`, unattended setup and file security checks.
 - [Exit status](exit-status.md): exit codes `0`, `1` and `2` for scripting.
 - [Building an artifact (`brrito build`)](build-command.md): compiling a recipe's build with no instance, the archive, checksum and manifest it writes, and `--arch`.

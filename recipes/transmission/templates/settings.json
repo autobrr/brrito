@@ -1,0 +1,7 @@
+{
+    "download-dir": "{{config_dir}}/downloads",
+    "port-forwarding-enabled": false,
+    "rpc-password": "{{secrets.rpc_password}}",
+    "rpc-url": "/{{instance}}/",
+    "rpc-username": "{{owner}}"
+}

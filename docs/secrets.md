@@ -4,7 +4,7 @@
 
 brrito generates an app's secrets on its first install:
 
-- Web UI passwords for qBittorrent, Sonarr, Radarr and Prowlarr (with the app's `--owner` as the username)
+- Web UI passwords for qBittorrent, Transmission, Sonarr, Radarr and Prowlarr (with the app's `--owner` as the username)
 - API keys for Sonarr, Radarr and Prowlarr
 - The encryption secret qui uses to store qBittorrent passwords
 - HTTP basic auth passwords for nginx and Caddy (see [Proxies and TLS](proxies.md#http-basic-auth))

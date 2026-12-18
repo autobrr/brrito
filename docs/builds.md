@@ -2,10 +2,11 @@
 
 brrito can compile an app on your machine instead of downloading it. The reason to do that is a patch of your own. Without one, the download is the same version in seconds.
 
-Two apps have a build so far:
+Three apps have a build so far:
 
 - **qBittorrent.** The download stays its default, and a build is a choice per instance, as below.
 - **rTorrent.** It has no download, so `sudo brrito install rtorrent` builds it. See [rTorrent](rtorrent.md).
+- **Transmission.** It has no download, so `sudo brrito install transmission` builds it. See [Transmission](transmission.md).
 
 ```sh
 sudo brrito install qbittorrent --name qbittorrent-racing --source build
@@ -37,8 +38,10 @@ A build runs on one of two builders. Pick one with `--set builder=container` or 
 | Runs on | Any supported release | The release it was built on |
 | qBittorrent, four CPUs | About 20 minutes | About 10 minutes |
 | rTorrent, four CPUs | About 5 minutes | About 4 minutes |
+| Transmission, four CPUs | About 5 minutes | About 4 minutes |
 | qBittorrent builds on | Debian 13, Ubuntu 24.04 and 26.04 | Debian 13, and Ubuntu 26.04 with libtorrent 2.1 |
 | rTorrent builds on | Debian 13, Ubuntu 24.04 and 26.04 | All five releases |
+| Transmission builds on | Debian 13, Ubuntu 24.04 and 26.04 | All five releases |
 
 ### Container builder
 
@@ -53,7 +56,7 @@ brrito pulls the Alpine image the recipe pins by digest, downloads the compiler 
 brrito installs the build packages with `apt`, runs the build as a temporary systemd unit under a user of its own with no network, and marks the build packages as automatically installed when the build ends. `apt autoremove` then removes them, and the next build installs them again. The Qt libraries the program needs to run stay installed for as long as the instance does.
 
 - qBittorrent 5.3 needs Qt 6.6 and Boost 1.76. Debian 12, Ubuntu 22.04 and Ubuntu 24.04 ship older ones, so the host builder refuses there and names the reason.
-- rTorrent builds on the host on all five releases.
+- rTorrent and Transmission build on the host on all five releases.
 - Ubuntu 26.04 ships Boost 1.90, which libtorrent 1.2 does not compile against. Use the container builder for `--set libtorrent=1.2` there.
 - The program is linked to the libraries of the release it was built on, and belongs to that release.
 
