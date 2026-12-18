@@ -171,6 +171,31 @@ func (e *Engine) besidePackages(r *recipe.Recipe) ([]string, error) {
 	return names, nil
 }
 
+// setRelease gives the templates of a recipe that sets values per release
+// the ones of this machine's release. A recipe that sets none asks nothing
+// of the machine.
+func (e *Engine) setRelease(i *instance) error {
+	if len(i.recipe.Release) == 0 {
+		return nil
+	}
+
+	release, err := e.release()
+	if err != nil {
+		return err
+	}
+
+	values, err := i.recipe.ReleaseValues(release)
+	if err != nil {
+		return errors.Wrap(err, "could not use recipe %s", i.recipe.Name)
+	}
+
+	for name, value := range values {
+		i.values[recipe.VarRelease(name)] = value
+	}
+
+	return nil
+}
+
 // release names the machine's release as a recipe does: ID and VERSION_ID
 // from os-release, such as debian-12.
 func (e *Engine) release() (string, error) {

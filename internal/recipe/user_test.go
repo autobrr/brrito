@@ -80,7 +80,7 @@ func TestParse_User(t *testing.T) {
 	assert.Equal(t, "2.11.9", newest.Version)
 
 	// It has what a download brings, and nothing of an owner.
-	assert.Equal(t, []string{"instance", "bin", "version", "inputs.user", "secrets.password"}, got.Variables())
+	assert.Equal(t, []string{"instance", "bin", "files", "version", "inputs.user", "secrets.password"}, got.Variables())
 }
 
 func TestParse_User_Errors(t *testing.T) {

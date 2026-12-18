@@ -139,6 +139,13 @@ type Recipe struct {
 	// Secrets are values brrito generates at the first install and keeps for
 	// root alone, such as the password of the app's web UI.
 	Secrets map[string]Secret `toml:"secrets"`
+	// Release sets values that differ from one release to the next, keyed as
+	// apt.release is and naming every release as it does. A template gets
+	// one as {{release.<name>}}. It is for what carries a version of the
+	// distro's in its name, such as the program of PHP-FPM: php-fpm8.4 on
+	// Debian 13 and php-fpm8.3 on Ubuntu 24.04. A package name that differs
+	// goes in apt.release.
+	Release map[string]map[string]string `toml:"release"`
 	// Apt lists the packages from the distro's repos that the app needs.
 	Apt    *Apt   `toml:"apt"`
 	Source Source `toml:"source"`
@@ -512,7 +519,8 @@ var rxpBaseURLPrefix = regexp.MustCompile(`^\{\{\s*` + VarBaseURL + `\s*\}\}`)
 // The proxy serves the instance under /<instance>/, and the app is told so
 // through {{base_url}}.
 type Route struct {
-	// Port is the app's port, as one port input.
+	// Port is the app's port, as one port input. With php, it is the port
+	// the app's PHP-FPM listens on.
 	Port string `toml:"port"`
 	// Strip has the proxy take the base URL off the path before the app
 	// gets the request. It is for an app that writes its links under its
@@ -529,6 +537,38 @@ type Route struct {
 	// a browser sends the proxy's own there too. So this is not for an API
 	// that takes a Basic login of the app's.
 	SkipAuth []string `toml:"skip_auth"`
+	// PHP makes the route one that serves a directory of the app's, in
+	// place of one that hands every request to the app.
+	PHP *RoutePHP `toml:"php"`
+}
+
+// RoutePHP has the proxy serve a PHP app itself: the files of a directory
+// as they are, and each .php file among them through the app's PHP-FPM,
+// which listens for FastCGI on the route's port.
+//
+// The proxy is strict about what PHP runs, whatever PHP-FPM is set to. A
+// request runs a script when its path names a file in the directory that
+// ends in .php, and then that file. Nothing after the name is handed on as
+// path info, so /upload.jpg/x.php runs nothing, and a path that names no
+// file is a 404 and never the app's index.php. A path with a part that
+// starts with a dot, such as /.git/config, is a 404 too.
+//
+// A directory answers with its index.php, or its index.html. The app finds
+// its base URL in SCRIPT_NAME and REQUEST_URI, which keep it. The proxy's
+// login never reaches the app: not the Authorization header, and no
+// REMOTE_USER.
+type RoutePHP struct {
+	// Root is the directory the proxy serves: {{files}}, the download as it
+	// was unpacked, or {{config_dir}}, and a plain path below it, such as
+	// {{files}}/www. The user the proxy runs as has to be able to read it,
+	// which the download lets anyone do, and a home often does not.
+	Root string `toml:"root"`
+	// Deny lists the paths under the route that the proxy answers with a
+	// 404, with or without a login, such as /conf. It is for what sits in
+	// the directory and is not for a browser: the app's own config, and a
+	// directory the app lets a user upload to, where a .php file would
+	// otherwise run. Everything under a path goes with it.
+	Deny []string `toml:"deny"`
 }
 
 // ProxyType is a kind of proxy brrito can write the config of.
@@ -762,7 +802,8 @@ func (i *Image) Mount(configDir string) string {
 }
 
 // Variables returns every variable the recipe may use: the engine's own, one
-// per input, one per variant and one per secret. An app with no owner has
+// per input, one per variant, one per secret and one per value it sets for
+// each release. An app with no owner has
 // the instance's name, and what comes from a download when it is one: the
 // others all come from an owner. An app that is only an image has no
 // download, and so no directory of one.
@@ -773,9 +814,9 @@ func (r *Recipe) Variables() []string {
 	case r.Packaged():
 		names = []string{VarInstance}
 	case r.User != nil:
-		names = []string{VarInstance, VarBin, VarVersion}
+		names = []string{VarInstance, VarBin, VarFiles, VarVersion}
 	case r.imageOnly():
-		names = slices.DeleteFunc(names, func(name string) bool { return name == VarBin })
+		names = slices.DeleteFunc(names, func(name string) bool { return name == VarBin || name == VarFiles })
 	}
 
 	if r.Route != nil {
@@ -794,6 +835,10 @@ func (r *Recipe) Variables() []string {
 		names = append(names, VarSecret(name))
 	}
 
+	for _, name := range r.releaseNames() {
+		names = append(names, VarRelease(name))
+	}
+
 	return names
 }
 
@@ -810,6 +855,7 @@ func (r *Recipe) validate() error {
 		r.validateHomepage,
 		r.validateCapabilities,
 		r.validateUnsupported,
+		r.validateRelease,
 		r.validateInputs,
 		r.validateVariants,
 		r.validateSecrets,
@@ -823,6 +869,7 @@ func (r *Recipe) validate() error {
 		r.validateService,
 		r.validateHealth,
 		r.validateRoute,
+		r.validateRoutePHP,
 		r.validateProxy,
 		r.validateHooks,
 	}
@@ -1205,10 +1252,10 @@ func isPlainPath(p string) bool {
 // path the image names, unless the recipe mounts it at its own.
 func (r *Recipe) hostVariables() []string {
 	if r.Source.Image.AtItsPath() {
-		return []string{VarBin, VarHome}
+		return []string{VarBin, VarFiles, VarHome}
 	}
 
-	return []string{VarBin, VarConfigDir, VarHome}
+	return []string{VarBin, VarFiles, VarConfigDir, VarHome}
 }
 
 // validateImage checks the image an app can run from, and what the container
@@ -1607,11 +1654,11 @@ func (r *Recipe) validateFileTemplate(file File) error {
 }
 
 // plain reports whether a variable only ever holds a value that needs no
-// escape: a port, a variant value, the version or the instance's name. Each
-// is held to a pattern of letters, digits and a few marks. validateText has
-// refused a variant the recipe does not declare.
+// escape: a port, a variant value, a release's value, the version or the
+// instance's name. Each is held to a pattern of letters, digits and a few
+// marks. validateText has refused a variant the recipe does not declare.
 func (r *Recipe) plain(name string) bool {
-	if name == VarVersion || name == VarInstance || strings.HasPrefix(name, prefixVariant) {
+	if name == VarVersion || name == VarInstance || strings.HasPrefix(name, prefixVariant) || strings.HasPrefix(name, prefixRelease) {
 		return true
 	}
 
@@ -1841,6 +1888,74 @@ func (r *Route) validateSkipAuth() error {
 
 		if slices.Contains(r.SkipAuth[:n], skip) {
 			return errors.New("route skip_auth lists '%s' twice", skip)
+		}
+	}
+
+	return nil
+}
+
+// rxpRouteRoot matches the directory a PHP route serves: one variable, and
+// plain parts below it. Each part starts with a letter or a digit, so none
+// is a .. that leads out of the directory the variable names.
+var rxpRouteRoot = regexp.MustCompile(`^\{\{\s*([a-z_]+)\s*\}\}((?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*)$`)
+
+// routeRoots are the variables the directory of a PHP route starts at: the
+// download as it was unpacked, and the instance's config directory.
+var routeRoots = []string{VarFiles, VarConfigDir}
+
+// validateRoutePHP checks a route that serves a directory and hands its
+// .php files to PHP-FPM.
+func (r *Recipe) validateRoutePHP() error {
+	if r.Route == nil || r.Route.PHP == nil {
+		return nil
+	}
+
+	php := r.Route.PHP
+
+	// The proxy names each script to PHP-FPM by its path on the machine,
+	// which a container would see elsewhere or not at all.
+	if r.Source.Image != nil {
+		return errors.New("route.php does not go with source.image: the proxy and PHP-FPM read the directory at one path, on the machine")
+	}
+
+	if r.Route.Strip {
+		return errors.New("route.php does not go with strip: the proxy serves the directory itself, and PHP is told the base URL")
+	}
+
+	// The engine asks over HTTP, and the route's port speaks FastCGI.
+	if r.Health != nil && r.Health.Port == r.Route.Port {
+		return errors.New("health asks the route's port over HTTP, and with route.php that port speaks FastCGI: leave the health check out, and have the service tell systemd when it is ready with notify")
+	}
+
+	match := rxpRouteRoot.FindStringSubmatch(php.Root)
+	if match == nil || !slices.Contains(routeRoots, match[1]) {
+		return errors.New("route.php root '%s' must be {{%s}} or {{%s}} and a plain path below it, such as {{%s}}/www", php.Root, VarFiles, VarConfigDir, VarFiles)
+	}
+
+	if err := r.validateText(php.Root); err != nil {
+		return errors.Wrap(err, "route.php root")
+	}
+
+	return r.Route.validateDeny()
+}
+
+// validateDeny checks the paths a PHP route answers with a 404.
+func (r *Route) validateDeny() error {
+	for n, deny := range r.PHP.Deny {
+		if !rxpSkipAuth.MatchString(deny) {
+			return errors.New("route.php deny '%s' must be a path such as /conf, of letters, digits and . _ -, with no slash at its end", deny)
+		}
+
+		if slices.Contains(r.PHP.Deny[:n], deny) {
+			return errors.New("route.php deny lists '%s' twice", deny)
+		}
+
+		// What is denied is denied to everyone, so a path without the
+		// login inside it would never be served.
+		for _, skip := range r.SkipAuth {
+			if skip == deny || strings.HasPrefix(skip, deny+"/") {
+				return errors.New("route skip_auth '%s' is under '%s', which route.php denies", skip, deny)
+			}
 		}
 	}
 
@@ -2241,11 +2356,13 @@ func (r *Recipe) validateText(text string, more ...string) error {
 
 // validateShared checks the variables of text that brrito reads on the
 // machine for every source of the recipe: a path, and the environment of a
-// hook. The directory of a download is the one variable a source lacks, and
-// only the service, which is the download's own, can name it.
+// hook. The directories of a download are the variables a source lacks, and
+// only the service, which is the download's own, can name them.
 func (r *Recipe) validateShared(names []string) error {
-	if r.Source.Image != nil && slices.Contains(names, VarBin) {
-		return errors.New("variable '%s' is the directory of a download, which an install from the image does not have", VarBin)
+	for _, name := range []string{VarBin, VarFiles} {
+		if r.Source.Image != nil && slices.Contains(names, name) {
+			return errors.New("variable '%s' is the directory of a download, which an install from the image does not have", name)
+		}
 	}
 
 	return nil

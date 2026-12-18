@@ -253,11 +253,17 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	i.setDataRoot()
 	e.setBuild(i)
 
-	if err := e.resolveSecrets(i, req); err != nil {
-		return nil, err
+	return i, e.finish(i, req)
+}
+
+// finish gives an owner's instance what comes last, once its other values
+// are set: the values of the machine's release, and its secrets.
+func (e *Engine) finish(i *instance, req Request) error {
+	if err := e.setRelease(i); err != nil {
+		return err
 	}
 
-	return i, nil
+	return e.resolveSecrets(i, req)
 }
 
 // setValues gives an owner's instance the values its recipe's templates
@@ -275,6 +281,7 @@ func (e *Engine) setValues(i *instance) {
 	// with an image keeps the variable out of all the two kinds share.
 	if !i.contained() {
 		i.values[recipe.VarBin] = filepath.Join(e.link(i.key), "bin")
+		i.values[recipe.VarFiles] = filepath.Join(e.link(i.key), "files")
 	}
 
 	for name, value := range i.inputs {
@@ -433,7 +440,12 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 		}
 
 		i.values[recipe.VarBin] = filepath.Join(e.link(key), "bin")
+		i.values[recipe.VarFiles] = filepath.Join(e.link(key), "files")
 		i.values[recipe.VarVersion] = i.version
+	}
+
+	if err := e.setRelease(i); err != nil {
+		return nil, err
 	}
 
 	if err := e.resolveLogin(ctx, i, inputs); err != nil {

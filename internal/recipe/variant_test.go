@@ -85,7 +85,7 @@ func TestParse_Variants(t *testing.T) {
 	}, got.Variants)
 
 	assert.Equal(t, []string{
-		"instance", "owner", "home", "config_dir", "bin", "version",
+		"instance", "owner", "home", "config_dir", "bin", "files", "version",
 		"inputs.port", "variants.libtorrent",
 	}, got.Variables())
 

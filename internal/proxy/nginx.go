@@ -235,6 +235,10 @@ func (n Nginx) Route(r Route) (File, error) {
 		return File{}, err
 	}
 
+	if r.PHP != nil {
+		return File{Path: n.RoutePath(r.Instance), Content: r.nginxPHP()}, nil
+	}
+
 	var b strings.Builder
 
 	b.WriteString(nginxHeader)

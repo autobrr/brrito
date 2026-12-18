@@ -474,13 +474,24 @@ func (e *Engine) route(i *instance) ([]managed, error) {
 		return nil, err
 	}
 
-	file, err := serving.Route(proxy.Route{
+	route := proxy.Route{
 		Instance:  i.key.Name,
 		Port:      port,
 		BasicAuth: i.basicAuth == "true",
 		Strip:     i.recipe.Route.Strip,
 		SkipAuth:  i.recipe.Route.SkipAuth,
-	})
+	}
+
+	if php := i.recipe.Route.PHP; php != nil {
+		root, err := recipe.Render(php.Root, i.values)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not render route.php root of recipe: %s", i.recipe.Name)
+		}
+
+		route.PHP = &proxy.PHP{Root: root, Deny: php.Deny}
+	}
+
+	file, err := serving.Route(route)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not route instance: %s", i.key)
 	}

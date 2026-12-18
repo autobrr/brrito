@@ -20,6 +20,11 @@ const (
 	VarConfigDir = "config_dir"
 	// VarBin is the directory holding the executables of the installed version.
 	VarBin = "bin"
+	// VarFiles is the directory holding the download of the installed
+	// version as it was unpacked, for an app that is more than its
+	// executables, such as a tree of PHP files a proxy serves. It is root's
+	// and anyone reads it, as the executables are.
+	VarFiles = "files"
 	// VarVersion is the installed version.
 	VarVersion = "version"
 	// VarBaseURL is the path a proxy serves the instance under, such as
@@ -44,7 +49,7 @@ const (
 	prefixSecret  = "secrets."
 )
 
-var engineVariables = []string{VarInstance, VarOwner, VarHome, VarConfigDir, VarBin, VarVersion}
+var engineVariables = []string{VarInstance, VarOwner, VarHome, VarConfigDir, VarBin, VarFiles, VarVersion}
 
 var (
 	rxpExpression = regexp.MustCompile(`\{\{([^{}]*)\}\}`)

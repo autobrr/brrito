@@ -82,6 +82,28 @@ type Route struct {
 	// SkipAuth lists the paths under the route that the login is not in
 	// front of, such as /api for an API that takes a key of the app's.
 	SkipAuth []string
+	// PHP has the proxy serve a directory itself, in place of handing
+	// every request to the app. Port is then where the app's PHP-FPM
+	// listens for FastCGI.
+	PHP *PHP
+}
+
+// PHP is a directory the proxy serves for a route: its files as they are,
+// and each .php file among them through PHP-FPM.
+//
+// Every kind of proxy holds to the same rules, whatever PHP-FPM is set to.
+// A script runs when the path names a file in the directory that ends in
+// .php, and it is that file: nothing after its name is path info, and a
+// path that names no file is a 404. So a file a user uploaded under another
+// name is never run through a path that only ends in .php, which is what
+// PHP's cgi.fix_pathinfo would otherwise allow. A path with a part that
+// starts with a dot is a 404.
+type PHP struct {
+	// Root is the directory, as a whole path.
+	Root string
+	// Deny lists the paths under the route that answer 404 for everyone,
+	// with what is under them.
+	Deny []string
 }
 
 var (
@@ -92,23 +114,37 @@ var (
 	// Each part starts with a letter or a digit, so none is a . that a
 	// proxy takes out of a path before it looks for what serves it.
 	rxpSkipAuth = regexp.MustCompile(`^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$`)
+	// The directory of a PHP route goes into the proxy's config as it is,
+	// so it is a whole path of characters that mean nothing there. A home
+	// has parts that start with a dot, such as .config.
+	rxpRoot = regexp.MustCompile(`^(/[A-Za-z0-9._@+-]+)+$`)
 )
 
-// checkSkipAuth reports whether the paths can be ones the login is not in
-// front of: each made of whole parts of letters, digits and . _ -, with no
-// slash at the end, and listed once.
-func checkSkipAuth(paths []string) error {
+// checkPaths reports whether the paths can go into a proxy's config as
+// paths under a route: each made of whole parts of letters, digits and
+// . _ -, with no slash at the end, and listed once.
+func checkPaths(what string, paths []string) error {
 	for n, path := range paths {
 		if !rxpSkipAuth.MatchString(path) {
-			return errors.New("skip_auth path '%s' must be a path such as /api, of letters, digits and . _ -, with no slash at its end", path)
+			return errors.New("%s path '%s' must be a path such as /api, of letters, digits and . _ -, with no slash at its end", what, path)
 		}
 
 		if slices.Contains(paths[:n], path) {
-			return errors.New("skip_auth lists '%s' twice", path)
+			return errors.New("%s lists '%s' twice", what, path)
 		}
 	}
 
 	return nil
+}
+
+// check reports whether the directory and the paths it denies can go into a
+// proxy's config.
+func (p *PHP) check() error {
+	if !rxpRoot.MatchString(p.Root) || slices.ContainsFunc(strings.Split(p.Root, "/"), func(part string) bool { return part == "." || part == ".." }) {
+		return errors.New("directory '%s' must be a whole path of letters, digits and . _ @ + -, with no . or .. part", p.Root)
+	}
+
+	return checkPaths("deny", p.Deny)
 }
 
 // check reports whether the route can go into a proxy's config: its name
@@ -123,8 +159,30 @@ func (r Route) check() error {
 		return errors.New("could not write route of %s: '%s' is no port", r.Instance, r.Port)
 	}
 
-	if err := checkSkipAuth(r.SkipAuth); err != nil {
+	if err := checkPaths("skip_auth", r.SkipAuth); err != nil {
 		return errors.Wrap(err, "could not write route of %s", r.Instance)
+	}
+
+	if r.PHP == nil {
+		return nil
+	}
+
+	if r.Strip {
+		return errors.New("could not write route of %s: a route that serves a directory strips nothing", r.Instance)
+	}
+
+	if err := r.PHP.check(); err != nil {
+		return errors.Wrap(err, "could not write route of %s", r.Instance)
+	}
+
+	// A proxy picks the longest path, so a path without the login inside
+	// one that is denied would be served.
+	for _, skip := range r.SkipAuth {
+		for _, deny := range r.PHP.Deny {
+			if skip == deny || strings.HasPrefix(skip, deny+"/") {
+				return errors.New("could not write route of %s: skip_auth path '%s' is under '%s', which is denied", r.Instance, skip, deny)
+			}
+		}
 	}
 
 	return nil
