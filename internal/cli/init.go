@@ -23,10 +23,10 @@ const initLong = `Set the machine up, or change what it has, by answering a few 
 
 brrito init asks who the apps run as, which apps to have, which proxy to put
 them behind, nginx, Caddy or none, with the user of its login, a domain and
-an email for the certificate, and which libtorrent line qBittorrent is built
-against. It shows the /etc/brrito/brrito.toml the answers make and what an apply
-of it would change, and asks before it writes the file and applies it, as
-brrito apply does.
+an email for the certificate, and which libtorrent line qBittorrent or Deluge
+is built against. It shows the /etc/brrito/brrito.toml the answers make and
+what an apply of it would change, and asks before it writes the file and
+applies it, as brrito apply does.
 
 On a machine that has apps the questions come filled in with what is there.
 brrito init changes the owner's own apps, the ones that go by their recipe's

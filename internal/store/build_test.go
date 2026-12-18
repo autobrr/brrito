@@ -103,6 +103,36 @@ func TestStore_Unpack(t *testing.T) {
 	assert.Len(t, client.requests, 2)
 }
 
+// A source that is no tarball goes into its directory as the one file it
+// is, under the name the lock gives it.
+func TestStore_Unpack_File(t *testing.T) {
+	const name = "demo-1.0-py3-none-any.whl"
+
+	data := []byte("PK\x03\x04 a wheel")
+
+	f := host.NewFake()
+	client := &fakeHTTP{body: data}
+	s := NewStore(f, client, testDir, testCache)
+
+	src := Source{URL: "https://example.com/" + name, SHA256: sum(data), File: name}
+	require.NoError(t, s.Unpack(t.Context(), src, testWork))
+
+	assert.Equal(t, map[string]string{name: "file 0644 " + string(data)}, tree(t, f, testWork))
+	assert.Equal(t, []string{sum(data)}, names(t, f, testSources))
+
+	// The cache has it for the next build, as it has a tarball.
+	require.NoError(t, f.RemoveAll(testWork))
+	require.NoError(t, s.Unpack(t.Context(), src, testWork))
+	assert.Len(t, client.requests, 1)
+
+	for _, bad := range []string{"../" + name, "a/" + name, "..", "."} {
+		require.NoError(t, f.RemoveAll(testWork))
+
+		src.File = bad
+		assert.ErrorContains(t, s.Unpack(t.Context(), src, testWork), "is no file name", bad)
+	}
+}
+
 func TestStore_Unpack_Compression(t *testing.T) {
 	entries := []entry{dir("./", 0o755), dir("./demo-1.0/", 0o755), file("./demo-1.0/main.c", "int main(void) { return 0; }\n", 0o644)}
 

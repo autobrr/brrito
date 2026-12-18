@@ -6,9 +6,11 @@ package secret
 import (
 	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha1" //nolint:gosec // The hash is Deluge's to choose: its web UI checks a password against no other.
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
@@ -35,6 +37,12 @@ const (
 	// FormBcrypt is a bcrypt hash, which nginx and Apache check a basic auth
 	// password against.
 	FormBcrypt Form = "bcrypt"
+	// FormDelugeSHA1 is the hash Deluge's web UI keeps of its password as
+	// pwd_sha1: the SHA-1 of pwd_salt and the password, in hex. A template
+	// gets one string of a secret, so this is the hash for an empty
+	// pwd_salt, which the template writes beside it. Deluge makes a salt of
+	// its own when the password is changed in the web UI.
+	FormDelugeSHA1 Form = "deluge-sha1"
 )
 
 // What qBittorrent 5 takes for its PBKDF2-HMAC-SHA512, as its own
@@ -52,10 +60,10 @@ func (f Form) String() string {
 // Validate refuses a form this brrito cannot make.
 func (f Form) Validate() error {
 	switch f {
-	case FormPlain, FormQBittorrentPBKDF2, FormBcrypt:
+	case FormPlain, FormQBittorrentPBKDF2, FormBcrypt, FormDelugeSHA1:
 		return nil
 	default:
-		return errors.New("unknown form '%s': must be plain, qbittorrent-pbkdf2 or bcrypt", f)
+		return errors.New("unknown form '%s': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1", f)
 	}
 }
 
@@ -123,11 +131,21 @@ func New(form Form, value string) (Secret, error) {
 		}
 
 		s.Derived = string(hash)
+	case FormDelugeSHA1:
+		s.Derived = delugeHash(value)
 	default:
 		return Secret{}, form.Validate()
 	}
 
 	return s, nil
+}
+
+// delugeHash is what Deluge's web UI computes of a password it is given,
+// with an empty salt: the hex of the SHA-1 of the password's UTF-8 bytes.
+func delugeHash(value string) string {
+	sum := sha1.Sum([]byte(value)) //nolint:gosec // As the import says: Deluge's choice.
+
+	return hex.EncodeToString(sum[:])
 }
 
 func qbittorrentKey(value string, salt []byte) ([]byte, error) {
@@ -165,6 +183,8 @@ func (s Secret) Valid() bool {
 		return err == nil && subtle.ConstantTimeCompare(key, want) == 1
 	case FormBcrypt:
 		return bcrypt.CompareHashAndPassword([]byte(s.Derived), []byte(s.Value)) == nil
+	case FormDelugeSHA1:
+		return subtle.ConstantTimeCompare([]byte(delugeHash(s.Value)), []byte(s.Derived)) == 1
 	default:
 		return false
 	}

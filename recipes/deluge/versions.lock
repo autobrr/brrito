@@ -1,0 +1,438 @@
+schema = 1
+
+[[version]]
+version = "2.2.0"
+
+[[version.image]]
+arch     = ["amd64", "arm64"]
+variants = { libtorrent = "2.1" }
+image    = "ghcr.io/swizzin/deluge:2.2.0-lt2.1.3"
+digest   = "sha256:089d69c9651038a0ce95482c7d8537668c005728ef24d08b31786117b722627b"
+
+[[version.image]]
+arch     = ["amd64", "arm64"]
+variants = { libtorrent = "1.2" }
+image    = "ghcr.io/swizzin/deluge:2.2.0-lt1.2.20"
+digest   = "sha256:7ae06ca1a49bf1f7700c791d5efe806138366149b11b87ffca62582d81e2aa7a"
+
+[[version.build]]
+variants = { libtorrent = "2.1" }
+
+[[version.build.source]]
+name   = "python"
+url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "python"
+url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "377068f63325422b75679c9c1b3f9a73d5630ea545b289cfe4bc6b969dfd1c20"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "libtorrent"
+url    = "https://github.com/arvidn/libtorrent/releases/download/v2.1.3/libtorrent-rasterbar-2.1.3.tar.gz"
+sha256 = "de05681acc564651211b4351af7d633a7a225587f0604611d657729dec299ae6"
+
+[[version.build.source]]
+name   = "boost"
+url    = "https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz"
+sha256 = "e2a814b3a158ab482c7a3d330f8bf5a7a8423d258a4e2fb396996e00fcee2111"
+
+[[version.build.source]]
+name   = "deluge"
+url    = "https://files.pythonhosted.org/packages/cc/c7/276957419239b1dd9856d99ac7957e2e43c8ab70b3cf246b7076b7dc62d7/deluge-2.2.0-py3-none-any.whl"
+sha256 = "5ac4ce734d92a1a0c36a3b89db447967175a986c06e84ec9cc61ca73e88bf0b5"
+
+[[version.build.source]]
+name   = "attrs"
+url    = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl"
+sha256 = "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+
+[[version.build.source]]
+name   = "automat"
+url    = "https://files.pythonhosted.org/packages/02/ff/1175b0b7371e46244032d43a56862d0af455823b5280a50c63d99cc50f18/automat-25.4.16-py3-none-any.whl"
+sha256 = "04e9bce696a8d5671ee698005af6e5a9fa15354140a87f4870744604dcdd3ba1"
+
+[[version.build.source]]
+name   = "cffi"
+url    = "https://files.pythonhosted.org/packages/b1/db/dceb9dd5b231e1da801793f8acc9f3c52a7e1afe40bb1aae37e02b0faad5/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "cffi"
+url    = "https://files.pythonhosted.org/packages/44/de/f98430906df1545ffde0d543dd124a7a439bc2cd32b36b9c53f805df7333/cffi-2.1.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "chardet"
+url    = "https://files.pythonhosted.org/packages/28/af/8cf3a99fe518abbc314f873cc5aeaa412b4817c927b643cbe3fcf8b30122/chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "feb66c96264e3e6a9ff0c7318ce0028800b6c18ad07c8000d2404a108d1ef767"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "chardet"
+url    = "https://files.pythonhosted.org/packages/88/7d/f2aede138fe124daad8a6dd8a0c593cdad117429af5d734f7bc8ec290084/chardet-7.7.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "68db376d4bb403dc282a6d2ed5b4c4b45a7a21dc7537e79699f8be669a9e88ef"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "constantly"
+url    = "https://files.pythonhosted.org/packages/b8/40/c199d095151addf69efdb4b9ca3a4f20f70e20508d6222bffb9b76f58573/constantly-23.10.4-py3-none-any.whl"
+sha256 = "3fd9b4d1c3dc1ec9757f3c52aef7e53ad9323dbe39f51dfd4c43853b68dfa3f9"
+
+[[version.build.source]]
+name   = "cryptography"
+url    = "https://files.pythonhosted.org/packages/9c/87/c85d147b53323c7eb4d850920c8901377323c2a0ff8d79c262d4fee89aa2/cryptography-48.0.1-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "f0d27a5696721ef7a672b8c810f6aded391058e0b9486e63e6d93baf765da691"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "cryptography"
+url    = "https://files.pythonhosted.org/packages/d5/85/6379d42181bfc713094f081360fc5784d6c816b599d45e7f082502d173ce/cryptography-48.0.1-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "32143b24adb918f078134e1e230f1eb8cc04886b92c28b5f0041aaf3e5699225"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "hyperlink"
+url    = "https://files.pythonhosted.org/packages/6e/aa/8caf6a0a3e62863cbb9dab27135660acba46903b703e224f14f447e57934/hyperlink-21.0.0-py2.py3-none-any.whl"
+sha256 = "e6b14c37ecb73e89c77d78cdb4c2cc8f3fb59a885c5b3f819ff4ed80f25af1b4"
+
+[[version.build.source]]
+name   = "idna"
+url    = "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+sha256 = "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+
+[[version.build.source]]
+name   = "ifaddr"
+url    = "https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl"
+sha256 = "085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748"
+
+[[version.build.source]]
+name   = "incremental"
+url    = "https://files.pythonhosted.org/packages/1d/55/0f4df2a44053867ea9cbea73fc588b03c55605cd695cee0a3d86f0029cb2/incremental-24.11.0-py3-none-any.whl"
+sha256 = "a34450716b1c4341fe6676a0598e88a39e04189f4dce5dc96f656e040baa10b3"
+
+[[version.build.source]]
+name   = "mako"
+url    = "https://files.pythonhosted.org/packages/6d/a0/053d6af3e8f871e0073b4a36732d9e65be77a72e5434c31b94f6af78a6bb/mako-1.4.3-py3-none-any.whl"
+sha256 = "723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f"
+
+[[version.build.source]]
+name   = "markupsafe"
+url    = "https://files.pythonhosted.org/packages/4f/a7/aeedb5140afa41fc74c225e9184ab96723a6e873b6ee1c9fede7283456d8/markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "markupsafe"
+url    = "https://files.pythonhosted.org/packages/0d/f2/8f18e0b806eb13c1f8d07d917a720831ead54253a6dec011fbc78098a6f8/markupsafe-3.0.4-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "6a45c3d514f2436064db00d7fc8778d888f0236ebfed649b53d13a59e69ad51b"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "packaging"
+url    = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
+sha256 = "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+
+[[version.build.source]]
+name   = "pillow"
+url    = "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "pillow"
+url    = "https://files.pythonhosted.org/packages/3b/bb/9e30e8ed18c20800ee327a12107d5249ad8dc444867b3adfcc21654e3c71/pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "pyasn1"
+url    = "https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl"
+sha256 = "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587"
+
+[[version.build.source]]
+name   = "pycparser"
+url    = "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
+sha256 = "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+
+[[version.build.source]]
+name   = "pyopenssl"
+url    = "https://files.pythonhosted.org/packages/73/b8/a0e2790ae249d6f38c9f66de7a211621a7ab2650217bcd04e1262f578a56/pyopenssl-26.2.0-py3-none-any.whl"
+sha256 = "4f9d971bc5298b8bc1fab282803da04bf000c755d4ad9d99b52de2569ca19a70"
+
+[[version.build.source]]
+name   = "pyxdg"
+url    = "https://files.pythonhosted.org/packages/e5/8d/cf41b66a8110670e3ad03dab9b759704eeed07fa96e90fdc0357b2ba70e2/pyxdg-0.28-py2.py3-none-any.whl"
+sha256 = "bdaf595999a0178ecea4052b7f4195569c1ff4d344567bccdc12dfdf02d545ab"
+
+[[version.build.source]]
+name   = "rencode"
+url    = "https://files.pythonhosted.org/packages/93/1e/c06401fa11c47e3aa15d1f14a5a46a498e54d116bf06865da911e1457eaa/rencode-1.0.9-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+sha256 = "9dd8f728c20e20837fd0529e4082796400b5a408d8de99af5fabfff58174ee45"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "rencode"
+url    = "https://files.pythonhosted.org/packages/a8/03/c0afba8a6446b61abc1d0c78b2b5de0b69830d167b1f088c58eba3627dd4/rencode-1.0.9-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"
+sha256 = "aaa5e026491466fb99aa15be433d692d7a8ce665303cdba6ad108e8b05212b6e"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "service_identity"
+url    = "https://files.pythonhosted.org/packages/93/eb/2433e1af4ff903499144de4846569fb3300b816179ae99a03c2f011b666a/service_identity-26.1.0-py3-none-any.whl"
+sha256 = "68c32dadbb69135fb951077677e07cd7f6031020f3a8c8f47a28cda8a0742118"
+
+[[version.build.source]]
+name   = "setproctitle"
+url    = "https://files.pythonhosted.org/packages/cb/21/4df9fbc0c72b9bca39b5d53eff6813dc1738a1562983e0c614054e9dbb8d/setproctitle-1.3.8-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+sha256 = "4a765e0c80a2453480be27c4fc22ba1c0771867040c5f91e4221940d78a4abfb"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "setproctitle"
+url    = "https://files.pythonhosted.org/packages/5f/07/1476dafdbf5d124a05ae4856272908c0796fa65844376a32bb066f04afda/setproctitle-1.3.8-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "f61345393548bc72844d837d62fcf63444b0f5dac418544beb6d4f628a1c5df3"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "setuptools"
+url    = "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl"
+sha256 = "fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6"
+
+[[version.build.source]]
+name   = "twisted"
+url    = "https://files.pythonhosted.org/packages/10/93/fdfa79229fdc19a6542086d46b5c5d424ee62a6408d25657e8690e0a745f/twisted-26.10.0-py3-none-any.whl"
+sha256 = "3732f42af218925a0fe78d6668db55853f7fb532245a89a2669babe7d3000fa8"
+
+[[version.build.source]]
+name   = "typing_extensions"
+url    = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+
+[[version.build.source]]
+name   = "zope_interface"
+url    = "https://files.pythonhosted.org/packages/54/af/0eddc2dd0fcfa3da3a6256c4f58278729076c77296b6f00567b03718026d/zope_interface-8.7-cp312-cp312-manylinux1_x86_64.manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_5_x86_64.whl"
+sha256 = "90aef6e0a9924af18f60528895f2fc50cb634191939d65b10a96d9ced05030b5"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "zope_interface"
+url    = "https://files.pythonhosted.org/packages/a4/0f/a25f7e0866e65db2a756ee7e444568796ddbf0ffb97d950a268835324228/zope_interface-8.7-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "383c04293dbcfee8ae8d24f85592291207d5bb6a703af437343e44ddb94fb68c"
+arch   = "arm64"
+
+[[version.build]]
+variants = { libtorrent = "1.2" }
+
+[[version.build.source]]
+name   = "python"
+url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "python"
+url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "377068f63325422b75679c9c1b3f9a73d5630ea545b289cfe4bc6b969dfd1c20"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "libtorrent"
+url    = "https://github.com/arvidn/libtorrent/releases/download/v1.2.20/libtorrent-rasterbar-1.2.20.tar.gz"
+sha256 = "ccbf8e8c21dc81635de95166b498922b4725f9725a23b2cfe2a6b2fead6fb9fc"
+
+[[version.build.source]]
+name   = "boost"
+url    = "https://github.com/boostorg/boost/releases/download/boost-1.86.0/boost-1.86.0-b2-nodocs.tar.gz"
+sha256 = "2128a4c96862b5c0970c1e34d76b1d57e4a1016b80df85ad39667f30b1deba26"
+
+[[version.build.source]]
+name   = "deluge"
+url    = "https://files.pythonhosted.org/packages/cc/c7/276957419239b1dd9856d99ac7957e2e43c8ab70b3cf246b7076b7dc62d7/deluge-2.2.0-py3-none-any.whl"
+sha256 = "5ac4ce734d92a1a0c36a3b89db447967175a986c06e84ec9cc61ca73e88bf0b5"
+
+[[version.build.source]]
+name   = "attrs"
+url    = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl"
+sha256 = "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+
+[[version.build.source]]
+name   = "automat"
+url    = "https://files.pythonhosted.org/packages/02/ff/1175b0b7371e46244032d43a56862d0af455823b5280a50c63d99cc50f18/automat-25.4.16-py3-none-any.whl"
+sha256 = "04e9bce696a8d5671ee698005af6e5a9fa15354140a87f4870744604dcdd3ba1"
+
+[[version.build.source]]
+name   = "cffi"
+url    = "https://files.pythonhosted.org/packages/b1/db/dceb9dd5b231e1da801793f8acc9f3c52a7e1afe40bb1aae37e02b0faad5/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "cffi"
+url    = "https://files.pythonhosted.org/packages/44/de/f98430906df1545ffde0d543dd124a7a439bc2cd32b36b9c53f805df7333/cffi-2.1.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "chardet"
+url    = "https://files.pythonhosted.org/packages/28/af/8cf3a99fe518abbc314f873cc5aeaa412b4817c927b643cbe3fcf8b30122/chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "feb66c96264e3e6a9ff0c7318ce0028800b6c18ad07c8000d2404a108d1ef767"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "chardet"
+url    = "https://files.pythonhosted.org/packages/88/7d/f2aede138fe124daad8a6dd8a0c593cdad117429af5d734f7bc8ec290084/chardet-7.7.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "68db376d4bb403dc282a6d2ed5b4c4b45a7a21dc7537e79699f8be669a9e88ef"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "constantly"
+url    = "https://files.pythonhosted.org/packages/b8/40/c199d095151addf69efdb4b9ca3a4f20f70e20508d6222bffb9b76f58573/constantly-23.10.4-py3-none-any.whl"
+sha256 = "3fd9b4d1c3dc1ec9757f3c52aef7e53ad9323dbe39f51dfd4c43853b68dfa3f9"
+
+[[version.build.source]]
+name   = "cryptography"
+url    = "https://files.pythonhosted.org/packages/9c/87/c85d147b53323c7eb4d850920c8901377323c2a0ff8d79c262d4fee89aa2/cryptography-48.0.1-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "f0d27a5696721ef7a672b8c810f6aded391058e0b9486e63e6d93baf765da691"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "cryptography"
+url    = "https://files.pythonhosted.org/packages/d5/85/6379d42181bfc713094f081360fc5784d6c816b599d45e7f082502d173ce/cryptography-48.0.1-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "32143b24adb918f078134e1e230f1eb8cc04886b92c28b5f0041aaf3e5699225"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "hyperlink"
+url    = "https://files.pythonhosted.org/packages/6e/aa/8caf6a0a3e62863cbb9dab27135660acba46903b703e224f14f447e57934/hyperlink-21.0.0-py2.py3-none-any.whl"
+sha256 = "e6b14c37ecb73e89c77d78cdb4c2cc8f3fb59a885c5b3f819ff4ed80f25af1b4"
+
+[[version.build.source]]
+name   = "idna"
+url    = "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+sha256 = "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+
+[[version.build.source]]
+name   = "ifaddr"
+url    = "https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl"
+sha256 = "085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748"
+
+[[version.build.source]]
+name   = "incremental"
+url    = "https://files.pythonhosted.org/packages/1d/55/0f4df2a44053867ea9cbea73fc588b03c55605cd695cee0a3d86f0029cb2/incremental-24.11.0-py3-none-any.whl"
+sha256 = "a34450716b1c4341fe6676a0598e88a39e04189f4dce5dc96f656e040baa10b3"
+
+[[version.build.source]]
+name   = "mako"
+url    = "https://files.pythonhosted.org/packages/6d/a0/053d6af3e8f871e0073b4a36732d9e65be77a72e5434c31b94f6af78a6bb/mako-1.4.3-py3-none-any.whl"
+sha256 = "723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f"
+
+[[version.build.source]]
+name   = "markupsafe"
+url    = "https://files.pythonhosted.org/packages/4f/a7/aeedb5140afa41fc74c225e9184ab96723a6e873b6ee1c9fede7283456d8/markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "markupsafe"
+url    = "https://files.pythonhosted.org/packages/0d/f2/8f18e0b806eb13c1f8d07d917a720831ead54253a6dec011fbc78098a6f8/markupsafe-3.0.4-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "6a45c3d514f2436064db00d7fc8778d888f0236ebfed649b53d13a59e69ad51b"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "packaging"
+url    = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
+sha256 = "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+
+[[version.build.source]]
+name   = "pillow"
+url    = "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "pillow"
+url    = "https://files.pythonhosted.org/packages/3b/bb/9e30e8ed18c20800ee327a12107d5249ad8dc444867b3adfcc21654e3c71/pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "pyasn1"
+url    = "https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl"
+sha256 = "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587"
+
+[[version.build.source]]
+name   = "pycparser"
+url    = "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
+sha256 = "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+
+[[version.build.source]]
+name   = "pyopenssl"
+url    = "https://files.pythonhosted.org/packages/73/b8/a0e2790ae249d6f38c9f66de7a211621a7ab2650217bcd04e1262f578a56/pyopenssl-26.2.0-py3-none-any.whl"
+sha256 = "4f9d971bc5298b8bc1fab282803da04bf000c755d4ad9d99b52de2569ca19a70"
+
+[[version.build.source]]
+name   = "pyxdg"
+url    = "https://files.pythonhosted.org/packages/e5/8d/cf41b66a8110670e3ad03dab9b759704eeed07fa96e90fdc0357b2ba70e2/pyxdg-0.28-py2.py3-none-any.whl"
+sha256 = "bdaf595999a0178ecea4052b7f4195569c1ff4d344567bccdc12dfdf02d545ab"
+
+[[version.build.source]]
+name   = "rencode"
+url    = "https://files.pythonhosted.org/packages/93/1e/c06401fa11c47e3aa15d1f14a5a46a498e54d116bf06865da911e1457eaa/rencode-1.0.9-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+sha256 = "9dd8f728c20e20837fd0529e4082796400b5a408d8de99af5fabfff58174ee45"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "rencode"
+url    = "https://files.pythonhosted.org/packages/a8/03/c0afba8a6446b61abc1d0c78b2b5de0b69830d167b1f088c58eba3627dd4/rencode-1.0.9-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"
+sha256 = "aaa5e026491466fb99aa15be433d692d7a8ce665303cdba6ad108e8b05212b6e"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "service_identity"
+url    = "https://files.pythonhosted.org/packages/93/eb/2433e1af4ff903499144de4846569fb3300b816179ae99a03c2f011b666a/service_identity-26.1.0-py3-none-any.whl"
+sha256 = "68c32dadbb69135fb951077677e07cd7f6031020f3a8c8f47a28cda8a0742118"
+
+[[version.build.source]]
+name   = "setproctitle"
+url    = "https://files.pythonhosted.org/packages/cb/21/4df9fbc0c72b9bca39b5d53eff6813dc1738a1562983e0c614054e9dbb8d/setproctitle-1.3.8-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+sha256 = "4a765e0c80a2453480be27c4fc22ba1c0771867040c5f91e4221940d78a4abfb"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "setproctitle"
+url    = "https://files.pythonhosted.org/packages/5f/07/1476dafdbf5d124a05ae4856272908c0796fa65844376a32bb066f04afda/setproctitle-1.3.8-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "f61345393548bc72844d837d62fcf63444b0f5dac418544beb6d4f628a1c5df3"
+arch   = "arm64"
+
+[[version.build.source]]
+name   = "setuptools"
+url    = "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl"
+sha256 = "fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6"
+
+[[version.build.source]]
+name   = "twisted"
+url    = "https://files.pythonhosted.org/packages/10/93/fdfa79229fdc19a6542086d46b5c5d424ee62a6408d25657e8690e0a745f/twisted-26.10.0-py3-none-any.whl"
+sha256 = "3732f42af218925a0fe78d6668db55853f7fb532245a89a2669babe7d3000fa8"
+
+[[version.build.source]]
+name   = "typing_extensions"
+url    = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+
+[[version.build.source]]
+name   = "zope_interface"
+url    = "https://files.pythonhosted.org/packages/54/af/0eddc2dd0fcfa3da3a6256c4f58278729076c77296b6f00567b03718026d/zope_interface-8.7-cp312-cp312-manylinux1_x86_64.manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_5_x86_64.whl"
+sha256 = "90aef6e0a9924af18f60528895f2fc50cb634191939d65b10a96d9ced05030b5"
+arch   = "amd64"
+
+[[version.build.source]]
+name   = "zope_interface"
+url    = "https://files.pythonhosted.org/packages/a4/0f/a25f7e0866e65db2a756ee7e444568796ddbf0ffb97d950a268835324228/zope_interface-8.7-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "383c04293dbcfee8ae8d24f85592291207d5bb6a703af437343e44ddb94fb68c"
+arch   = "arm64"

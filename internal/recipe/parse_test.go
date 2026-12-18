@@ -1249,7 +1249,7 @@ func TestParse_Secrets_Errors(t *testing.T) {
 		{
 			name:    "unknown_form",
 			edit:    replace("recipe.toml", `form = "qbittorrent-pbkdf2"`, `form = "md5"`),
-			wantErr: "secret session: unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt",
+			wantErr: "secret session: unknown form 'md5': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1",
 		},
 		{
 			// An unset length gets the default, and zero is no length.

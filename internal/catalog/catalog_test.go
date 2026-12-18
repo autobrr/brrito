@@ -639,8 +639,8 @@ func TestCatalog_Caddy(t *testing.T) {
 	assert.Len(t, r.Inputs, len(nginx.Inputs))
 }
 
-// brrito init asks for no input of an app, and for the one variant that has a
-// choice to make.
+// brrito init asks for no input of an app, and for each variant that has a
+// choice to make: the libtorrent line of a torrent client.
 func TestCatalog_Asked(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
 	require.NoError(t, err)
@@ -659,7 +659,7 @@ func TestCatalog_Asked(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{"qbittorrent libtorrent"}, variants)
+	assert.Equal(t, []string{"deluge libtorrent", "qbittorrent libtorrent"}, variants)
 }
 
 func TestCatalog_Prowlarr(t *testing.T) {
@@ -1208,6 +1208,158 @@ func TestCatalog_Rutorrent(t *testing.T) {
 	}
 }
 
+func TestCatalog_Deluge(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	r, err := c.FindByName("deluge")
+	require.NoError(t, err)
+
+	// No release of the builds repo has Deluge yet. The build is the one
+	// source every release installs from, and it runs on the host alone:
+	// the bundle's Python needs glibc, which the container builder's
+	// Alpine does not have.
+	assert.Equal(t, recipe.SourceBuild, r.Source.Default)
+	assert.Nil(t, r.Source.Prebuilt)
+	assert.Equal(t, []string{recipe.BuilderHost}, r.Source.Build.Builders)
+	assert.Equal(t, []string{"bin/deluged", "bin/deluge-web", "bin/deluge-console"}, r.Source.Build.Bins)
+	assert.Empty(t, r.Source.Build.Host.Unsupported, "the host build runs on every release")
+
+	// The binding links the release's OpenSSL, whose package changed its
+	// name with the 64-bit time_t.
+	for release, runtime := range map[string][]string{
+		"debian-12":    {"libssl3"},
+		"debian-13":    {"libssl3t64"},
+		"ubuntu-22.04": {"libssl3"},
+		"ubuntu-24.04": {"libssl3t64"},
+		"ubuntu-26.04": {"libssl3t64"},
+	} {
+		got, err := r.Source.Build.Host.RuntimeFor(release)
+		require.NoError(t, err)
+		assert.Equal(t, runtime, got, release)
+	}
+
+	assert.Equal(t, []string{"1.2", "2.1"}, r.Variants["libtorrent"].Values)
+	require.Len(t, r.Lock.Versions, 1)
+
+	version := r.Lock.Versions[0]
+
+	for _, line := range r.Variants["libtorrent"].Values {
+		variants := map[string]string{"libtorrent": line}
+
+		built, ok := version.Build(variants)
+		require.True(t, ok, line)
+
+		byArch := make(map[string][]string)
+
+		for _, arch := range []string{"amd64", "arm64"} {
+			assert.True(t, version.Has(recipe.SourceImage, arch, variants), "%s image on libtorrent %s", arch, line)
+
+			wheels := 0
+
+			// The script names three sources. Every other one is a wheel
+			// it finds by its file, and a wheel that compiles nothing is
+			// the same file on both architectures.
+			for _, source := range built.SourcesOf(recipe.BuilderHost, arch) {
+				byArch[arch] = append(byArch[arch], source.Name)
+
+				switch source.Name {
+				case "python":
+					assert.Contains(t, source.URL, "https://github.com/astral-sh/python-build-standalone/releases/download/")
+					assert.NotEmpty(t, source.Arch, "a Python is of one architecture")
+					assert.Empty(t, source.File())
+				case "libtorrent":
+					assert.Contains(t, source.URL, "/libtorrent-rasterbar-"+line+".")
+					assert.Empty(t, source.File())
+				case "boost":
+					assert.Empty(t, source.File())
+				default:
+					wheels++
+
+					assert.Contains(t, source.URL, "https://files.pythonhosted.org/packages/")
+					assert.NotEmpty(t, source.File(), "%s is no wheel", source.Name)
+				}
+			}
+
+			assert.Equal(t, 26, wheels, "%s wheels on libtorrent %s", arch, line)
+		}
+
+		assert.Equal(t, byArch["amd64"], byArch["arm64"], "both architectures build from the same sources")
+		assert.Contains(t, byArch["amd64"], "deluge")
+	}
+
+	// brrito hands Deluge the hash it keeps, so no start has the password
+	// Deluge ships with.
+	assert.Equal(t, secret.FormDelugeSHA1, r.Secrets["web_password"].Form)
+
+	// The daemon's logins are in the directory, which keeps all but the
+	// owner out.
+	require.NotEmpty(t, r.Dirs)
+	assert.Equal(t, "{{config_dir}}", r.Dirs[0].Path)
+	assert.Equal(t, os.FileMode(0o700), r.Dirs[0].Perm.Or(0o755))
+
+	modes := make(map[string]recipe.FileMode)
+	for _, file := range r.Files {
+		modes[strings.TrimPrefix(file.Path, "{{config_dir}}/")] = file.Mode
+	}
+
+	// Deluge rewrites its two config files, so they are its own after the
+	// first install. The script and the daemon the web UI connects to
+	// follow the instance.
+	assert.Equal(t, map[string]recipe.FileMode{
+		"core.conf":       recipe.FileModeSeed,
+		"web.conf":        recipe.FileModeSeed,
+		"hostlist.conf":   recipe.FileModeManaged,
+		"brrito-start.sh": recipe.FileModeManaged,
+	}, modes)
+
+	values := map[string]string{
+		recipe.VarBin:          "/var/lib/brrito/instances/ze0s/deluge/current/bin",
+		recipe.VarConfigDir:    "/home/ze0s/.config/deluge",
+		recipe.VarBaseURL:      "/deluge",
+		"inputs.web_port":      "8112",
+		"inputs.daemon_port":   "58846",
+		"inputs.peer_port":     "10000",
+		"secrets.web_password": "f3bbbd66a63d4bf1747940578ec3d0103530e21d",
+	}
+
+	// The ports and the base path are on the command line, so a change
+	// reaches an instance that is installed.
+	exec, err := recipe.Render(r.Service.Exec, values)
+	require.NoError(t, err)
+	assert.Equal(t, "/bin/sh /home/ze0s/.config/deluge/brrito-start.sh /var/lib/brrito/instances/ze0s/deluge/current/bin "+
+		"/home/ze0s/.config/deluge 58846 8112 10000 /deluge/", exec)
+
+	// The container starts the same script with the same arguments, and
+	// finds the programs where the image has them.
+	native := strings.Fields(strings.Replace(r.Service.Exec, "{{bin}}", "/usr/local/bin", 1))
+	assert.Equal(t, native, r.Source.Image.Exec)
+
+	assert.Equal(t, &recipe.Health{HTTP: "{{base_url}}/", Port: "{{inputs.web_port}}"}, r.Health)
+	require.NotNil(t, r.Route)
+	assert.Equal(t, "{{inputs.web_port}}", r.Route.Port)
+
+	for _, file := range r.Files {
+		got, err := recipe.RenderFile(r.Templates[file.Template], file.Format, values)
+		require.NoError(t, err, file.Path)
+
+		switch strings.TrimPrefix(file.Path, "{{config_dir}}/") {
+		case "web.conf":
+			// An empty salt, so the hash is of the password alone.
+			assert.Contains(t, got, `"pwd_sha1": "f3bbbd66a63d4bf1747940578ec3d0103530e21d"`)
+			assert.Contains(t, got, `"pwd_salt": ""`)
+			assert.Contains(t, got, `"default_daemon": "brrito"`)
+		case "hostlist.conf":
+			// No login: the web UI reads the daemon's from the auth file.
+			assert.Contains(t, strings.Join(strings.Fields(got), ""), `"hosts":[["brrito","127.0.0.1",58846,"",""]]`)
+		case "core.conf":
+			assert.Contains(t, got, `"download_location": "/home/ze0s/.config/deluge/downloads"`)
+		case "brrito-start.sh":
+			assert.Equal(t, r.Templates[file.Template], got, "nothing of the instance is in the script")
+		}
+	}
+}
+
 func TestCatalog_Podman(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
 	require.NoError(t, err)
@@ -1328,6 +1480,18 @@ func TestCatalog_Images(t *testing.T) {
 			},
 			Env: map[string]string{"HOME": "{{config_dir}}"},
 		},
+		// Deluge keeps the paths of its torrents too. Its image starts the
+		// daemon alone, so the container starts what the service starts.
+		"deluge": {
+			Image:  "ghcr.io/swizzin/deluge",
+			Config: "{{config_dir}}",
+			Owner:  recipe.ImageOwnerUser,
+			Exec: []string{
+				"/bin/sh", "{{config_dir}}/brrito-start.sh", "/usr/local/bin", "{{config_dir}}",
+				"{{inputs.daemon_port}}", "{{inputs.web_port}}", "{{inputs.peer_port}}", "{{base_url}}/",
+			},
+			Env: map[string]string{"HOME": "{{config_dir}}"},
+		},
 		"sonarr":   {Image: "ghcr.io/hotio/sonarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("SONARR")},
 		"radarr":   {Image: "ghcr.io/hotio/radarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("RADARR")},
 		"prowlarr": {Image: "ghcr.io/hotio/prowlarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("PROWLARR")},
@@ -1343,12 +1507,17 @@ func TestCatalog_Images(t *testing.T) {
 		got[r.Name] = r.Source.Image
 
 		// The download stays what an install takes unless it is told
-		// otherwise, and a container needs what runs one. rTorrent has no
-		// download yet, and its build comes after what runs a container,
-		// since the machine picks the builder.
-		if r.Name == "rtorrent" {
+		// otherwise, and a container needs what runs one. rTorrent and
+		// Deluge have no download yet. rTorrent's build comes after what
+		// runs a container, since the machine picks the builder, and
+		// Deluge's is on the host alone.
+		switch r.Name {
+		case "rtorrent":
 			assert.Equal(t, recipe.SourceBuild, r.Source.Default, r.Name)
-		} else {
+		case "deluge":
+			assert.Equal(t, recipe.SourceBuild, r.Source.Default, r.Name)
+			assert.NotContains(t, r.Needs(""), recipe.CapabilityContainerRuntime, r.Name)
+		default:
 			assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default, r.Name)
 			assert.NotContains(t, r.Needs(""), recipe.CapabilityContainerRuntime, r.Name)
 		}

@@ -26,18 +26,23 @@ const (
 // the same sources again, and some are large.
 const sourcesDir = "sources"
 
-// Source is one tarball a build compiles.
+// Source is one download a build starts from: a tarball, or a file the
+// build takes as it is.
 type Source struct {
 	URL    string
 	SHA256 string
-	// Compression is one of the Compression constants.
+	// Compression is one of the Compression constants, for a tarball.
 	Compression string
+	// File is the name a source that is no tarball gets in its directory,
+	// such as a Python wheel's. It is one name and no path.
+	File string
 }
 
 // Unpack fetches a source, checks it against its sha256 and unpacks it into
 // dir, which it makes. The tarball holds one directory, and what is in that
-// goes into dir. A tarball an earlier build fetched is checked again and
-// not downloaded.
+// goes into dir. A source with a File is no tarball, and goes into dir as
+// that one file. A download an earlier build fetched is checked again and
+// not fetched.
 //
 // The files are root's, with the modes of an artifact's: others can read
 // them, and a file keeps of its mode only whether it is executable. No
@@ -68,6 +73,10 @@ func (s *Store) Unpack(ctx context.Context, src Source, dir string) error {
 
 	defer file.Close()
 
+	if src.File != "" {
+		return s.placeFile(file, src, dir)
+	}
+
 	tarball, err := decompress(file, src.Compression)
 	if err != nil {
 		return errors.Wrap(err, "could not unpack source: %s", src.URL)
@@ -81,6 +90,24 @@ func (s *Store) Unpack(ctx context.Context, src Source, dir string) error {
 	e.source = true
 
 	if err := e.run(ctx, tarball); err != nil {
+		return errors.Wrap(err, "could not unpack source: %s", src.URL)
+	}
+
+	return nil
+}
+
+// placeFile puts a source that is no tarball into dir under its own name.
+func (s *Store) placeFile(file io.Reader, src Source, dir string) error {
+	// The name comes from a URL, and is one file in dir wherever it leads.
+	if src.File != filepath.Base(src.File) || src.File == "." || src.File == ".." {
+		return errors.New("could not unpack source: %s: '%s' is no file name", src.URL, src.File)
+	}
+
+	if err := s.files.MkdirAll(dir, dirMode); err != nil {
+		return errors.Wrap(err, "could not unpack source: %s", src.URL)
+	}
+
+	if err := s.files.CreateFile(filepath.Join(dir, src.File), file, fileMode); err != nil {
 		return errors.Wrap(err, "could not unpack source: %s", src.URL)
 	}
 

@@ -17,6 +17,7 @@ Once a proxy is installed, every app with a route is served under `/<instance>/`
 
 - **Sonarr, Radarr and Prowlarr**: redirect requests on their own port to the same path under the base URL.
 - **qui**: does not redirect. Once qui has a route, its API and qBittorrent proxy on port `7476` move under `/qui/` (for example, `http://127.0.0.1:7476/qui/proxy/...` instead of `http://127.0.0.1:7476/proxy/...`), and move back when the proxy is removed.
+- **Deluge**: does not redirect. Once Deluge has a route, its web UI and JSON API on port `8112` move under `/deluge/` (for example, `http://127.0.0.1:8112/deluge/json`), and move back when the proxy is removed. Deluge asks for its own password after the proxy's login.
 - **qBittorrent**: new installs are configured for reverse proxying. An instance installed before routes were supported needs two changes in its web UI under **Options > Web UI**, otherwise it returns `401` to browsers reaching the proxy over a tunnel or non-80 port, and five failed logins through the route ban all clients for an hour:
   - Disable **Enable Host header validation**.
   - Enable **Enable reverse proxy support** and set `127.0.0.1` as the trusted proxy.

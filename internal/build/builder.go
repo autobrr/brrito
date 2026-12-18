@@ -428,7 +428,7 @@ func (r *run) prepare(ctx context.Context) error {
 	for _, src := range spec.Sources {
 		r.note("source %s: %s sha256 %s", src.Name, src.URL, src.SHA256)
 
-		source := store.Source{URL: src.URL, SHA256: src.SHA256, Compression: src.Compression()}
+		source := store.Source{URL: src.URL, SHA256: src.SHA256, Compression: src.Compression(), File: src.File()}
 
 		if err := r.b.store.Unpack(ctx, source, r.sourceDir(src.Name)); err != nil {
 			return err //nolint:wrapcheck // The store's error names the source, and Build's wrap the build.

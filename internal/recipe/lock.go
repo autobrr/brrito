@@ -51,7 +51,8 @@ type LockVersion struct {
 	// image, or an image and no download.
 	Images []LockImage `toml:"image"`
 	// Builds holds the sources of one build per set of variant values. A
-	// source is the same tarball on every architecture, so a build has none.
+	// build is of every architecture, and a source that differs by
+	// architecture names its own.
 	Builds []LockBuild `toml:"build"`
 }
 
@@ -64,19 +65,24 @@ type LockBuild struct {
 	Sources  []BuildSource     `toml:"source"`
 }
 
-// BuildSource is one tarball a build unpacks and compiles.
+// BuildSource is one download a build starts from: a tarball it unpacks and
+// compiles, or a Python wheel it installs.
 type BuildSource struct {
 	// Name is how the script finds the source, as BRRITO_SRC_<NAME>, and
 	// the directory the recipe's patches of it are in.
 	Name string `toml:"name"`
-	// URL is a .tar.gz, .tar.xz or .tar.bz2 over https. A git checkout is
-	// not taken: a tag can move, and a tarball's sha256 cannot.
+	// URL is a .tar.gz, .tar.xz, .tar.bz2 or .whl over https. A git
+	// checkout is not taken: a tag can move, and a file's sha256 cannot.
 	URL    string `toml:"url"`
 	SHA256 string `toml:"sha256"`
 	// Builder limits the source to one builder, such as a library that the
 	// container builder compiles and the host builder takes from apt. Empty
 	// is every builder.
 	Builder string `toml:"builder"`
+	// Arch limits the source to one architecture, for a download that holds
+	// compiled code, such as a wheel with a C extension. A build then lists
+	// the name once for each architecture. Empty is every architecture.
+	Arch string `toml:"arch"`
 }
 
 // Compression returns how the source's tarball is compressed, gz, xz or
@@ -97,14 +103,38 @@ func (s BuildSource) Compression() string {
 	return ""
 }
 
+// File returns the name a source that is no tarball is kept under: the
+// name of a wheel, which says what Python and what machine it is for, and
+// which pip reads. It is empty for a tarball.
+func (s BuildSource) File() string {
+	u, err := url.Parse(s.URL)
+	if err != nil || !strings.HasSuffix(u.Path, wheelSuffix) {
+		return ""
+	}
+
+	return path.Base(u.Path)
+}
+
 // For reports whether a builder compiles the source.
 func (s BuildSource) For(builder string) bool {
 	return s.Builder == "" || s.Builder == builder
 }
 
-// SourcesFor returns the sources a builder compiles, in the lock's order.
+// ForArch reports whether a build for an architecture takes the source.
+func (s BuildSource) ForArch(arch string) bool {
+	return s.Arch == "" || s.Arch == arch
+}
+
+// SourcesFor returns the sources a builder compiles, in the lock's order,
+// with those of every architecture.
 func (b LockBuild) SourcesFor(builder string) []BuildSource {
 	return slices.DeleteFunc(slices.Clone(b.Sources), func(s BuildSource) bool { return !s.For(builder) })
+}
+
+// SourcesOf returns the sources one build takes: those of its builder and
+// its architecture, in the lock's order. A name is in it once.
+func (b LockBuild) SourcesOf(builder, arch string) []BuildSource {
+	return slices.DeleteFunc(b.SourcesFor(builder), func(s BuildSource) bool { return !s.ForArch(arch) })
 }
 
 // Artifact is one download, pinned by its hash.
@@ -467,15 +497,45 @@ func (b LockBuild) validate(r *Recipe) error {
 			return err
 		}
 
-		// The script finds a source by its name alone.
-		if slices.ContainsFunc(b.Sources[:n], func(other BuildSource) bool { return other.Name == s.Name }) {
+		// The script finds a source by its name alone, so a build takes
+		// one of a name: the one for every architecture, or the one for
+		// its own.
+		if slices.ContainsFunc(b.Sources[:n], func(other BuildSource) bool {
+			return other.Name == s.Name && (other.Arch == s.Arch || other.Arch == "" || s.Arch == "")
+		}) {
 			return errors.New("lists source %s twice", s.Name)
 		}
+	}
+
+	if err := b.validateArchs(listed); err != nil {
+		return err
 	}
 
 	for _, builder := range listed {
 		if len(b.SourcesFor(builder)) == 0 {
 			return errors.New("has no source the %s builder compiles", builder)
+		}
+	}
+
+	return nil
+}
+
+// validateArchs holds a build to every source on both architectures. A
+// source for one architecture alone would leave the build of the other
+// without it, and the script would find that out. A builder that takes the
+// source takes it on every architecture.
+func (b LockBuild) validateArchs(builders []string) error {
+	for _, s := range b.Sources {
+		for _, builder := range builders {
+			if !s.For(builder) {
+				continue
+			}
+
+			for _, arch := range architectures {
+				if len(sourcesNamed(b.SourcesOf(builder, arch), s.Name)) == 0 {
+					return errors.New("lists source %s for %s and not for %s on the %s builder", s.Name, s.Arch, arch, builder)
+				}
+			}
 		}
 	}
 
@@ -498,9 +558,17 @@ func (s BuildSource) validate(builders []string) error {
 	}
 
 	// The build unpacks a source by its suffix, and takes nothing that is
-	// not a tarball: a git checkout of a tag can change under the same name.
-	if !slices.ContainsFunc(sourceSuffixes, func(suffix string) bool { return strings.HasSuffix(u.Path, suffix) }) {
-		return errors.New("source %s url '%s' is not a %s", s.Name, s.URL, strings.Join(sourceSuffixes, ", "))
+	// not a tarball or a wheel: a git checkout of a tag can change under
+	// the same name.
+	switch file := s.File(); {
+	case file != "":
+		// A wheel keeps its name, which becomes a file in the build's tree
+		// and an argument of pip.
+		if !rxpWheelName.MatchString(file) {
+			return errors.New("source %s url '%s' names a wheel with more than letters, digits and . _ - in its name", s.Name, s.URL)
+		}
+	case !slices.ContainsFunc(sourceSuffixes, func(suffix string) bool { return strings.HasSuffix(u.Path, suffix) }):
+		return errors.New("source %s url '%s' is not a %s or %s", s.Name, s.URL, strings.Join(sourceSuffixes, ", "), wheelSuffix)
 	}
 
 	if !rxpSHA256.MatchString(s.SHA256) {
@@ -511,11 +579,27 @@ func (s BuildSource) validate(builders []string) error {
 		return errors.New("source %s builder '%s' is not one source.build lists: %s", s.Name, s.Builder, strings.Join(builders, ", "))
 	}
 
+	if s.Arch != "" && !slices.Contains(architectures, s.Arch) {
+		return errors.New("source %s has unknown architecture '%s': must be %s", s.Name, s.Arch, strings.Join(architectures, " or "))
+	}
+
 	return nil
+}
+
+func sourcesNamed(sources []BuildSource, name string) []BuildSource {
+	return slices.DeleteFunc(slices.Clone(sources), func(s BuildSource) bool { return s.Name != name })
 }
 
 // sourceSuffixes are the tarballs a build's source can be.
 var sourceSuffixes = []string{".tar.gz", ".tar.xz", ".tar.bz2"}
+
+// wheelSuffix is the one source that is no tarball: a Python wheel, which
+// the build hands to pip as the file it is.
+const wheelSuffix = ".whl"
+
+// rxpWheelName holds a wheel's name to what no shell and no option parser
+// reads as anything else.
+var rxpWheelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.whl$`)
 
 // validatePatchSources holds every patch of the recipe's to a source that a
 // build in the lock has. A patch of a source no build has would never apply.
@@ -535,6 +619,16 @@ func (l *Lock) validatePatchSources(r *Recipe) error {
 		})
 		if !has {
 			return errors.New("source.build patch %s is for source %s, which no build in the lock has", patch, source)
+		}
+
+		// A wheel stays the one file it is, with nothing to patch.
+		whole := slices.ContainsFunc(l.Versions, func(v LockVersion) bool {
+			return slices.ContainsFunc(v.Builds, func(b LockBuild) bool {
+				return slices.ContainsFunc(b.Sources, func(s BuildSource) bool { return s.Name == source && s.File() != "" })
+			})
+		})
+		if whole {
+			return errors.New("source.build patch %s is for source %s, which is a file a build takes as it is and brrito does not unpack", patch, source)
 		}
 	}
 

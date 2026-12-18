@@ -679,7 +679,7 @@ func TestSecrets(t *testing.T) {
 	for content, want := range map[string]string{
 		`{"schema": 1, "secrets": {"x": {"value": "hunter2"`:                   "not a JSON object with a schema",
 		`{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": 7}}}`:     "the file is not as brrito writes it",
-		`{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": "md5"}}}`: "could not read secret 'x': unknown form 'md5': must be plain, qbittorrent-pbkdf2 or bcrypt",
+		`{"schema": 1, "secrets": {"x": {"value": "hunter2", "form": "md5"}}}`: "could not read secret 'x': unknown form 'md5': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1",
 		`{"schema": 2, "secrets": {"x": {"value": "hunter2"}}}`:                "could not read secrets: schema 2 is newer than this brrito, which reads up to 1",
 		`{"secrets": {"x": {"value": "hunter2"}}}`:                             "could not read secrets: no schema version",
 	} {
