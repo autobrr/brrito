@@ -15,6 +15,7 @@ Interim documentation for brrito until a dedicated documentation site exists.
 - [rTorrent](rtorrent.md): the build at install, the XML-RPC socket and who can reach it, config, session and downloads.
 - [ruTorrent](rutorrent.md): pairing it with an rTorrent, the login it cannot go without, PHP per release, the profile and plugins.
 - [Transmission](transmission.md): the build at install, the login, the web UI and RPC addresses behind a proxy, config and downloads.
+- [Deluge](deluge.md): the bundle built at install, the libtorrent line, the web UI's password, the daemon port and who can reach it, config and downloads.
 - [Configuration (`brrito.toml`)](config.md): `/etc/brrito/brrito.toml`, `brrito apply`, unattended setup and file security checks.
 - [Exit status](exit-status.md): exit codes `0`, `1` and `2` for scripting.
 - [Building an artifact (`brrito build`)](build-command.md): compiling a recipe's build with no instance, the archive, checksum and manifest it writes, and `--arch`.

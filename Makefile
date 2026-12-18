@@ -18,6 +18,9 @@ E2E_TIMEOUT ?= $(if $(E2E_RUNTIME),$(if $(filter build,$(E2E_RUNTIME)),60m,45m),
 # builder needs a machine whose systemd shuts a unit in, which is a virtual
 # machine: E2E_VM=1. The container builder takes more than twice as long.
 E2E_BUILDER ?=
+# Tests to leave out, as go test -skip reads them, such as TestDelugeBuild
+# where a CI job has no time left for it.
+E2E_SKIP    ?=
 
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
@@ -56,7 +59,7 @@ e2e: build
 	@for image in $(E2E_IMAGES); do \
 		echo "==> e2e on $$image"; \
 		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' BRRITO_E2E_RUNTIME='$(E2E_RUNTIME)' BRRITO_E2E_BUILDER='$(E2E_BUILDER)' \
-			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v ./test/e2e/... || exit 1; \
+			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) $(if $(E2E_SKIP),-skip '$(E2E_SKIP)') -v ./test/e2e/... || exit 1; \
 	done
 
 ## e2e-clean: delete instances an interrupted e2e run left behind

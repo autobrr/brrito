@@ -1,0 +1,171 @@
+schema      = 1
+name        = "deluge"
+description = "BitTorrent client with a daemon and a web UI"
+homepage    = "https://deluge-torrent.org"
+
+[inputs.web_port]
+type        = "port"
+description = "Port the web UI listens on, on 127.0.0.1"
+default     = 8112
+
+[inputs.daemon_port]
+type        = "port"
+description = "Port the daemon takes its clients on, on 127.0.0.1 unless core.conf allows remote ones"
+default     = 58846
+
+[inputs.peer_port]
+type        = "port"
+description = "Port Deluge takes incoming peer connections on, on every address"
+
+# Deluge keeps the SHA-1 of this, and brrito writes that hash into web.conf
+# at the first install. A password changed in the web UI afterwards is
+# Deluge's to keep, and brrito leaves it.
+[secrets.web_password]
+description = "Password of the web UI"
+form        = "deluge-sha1"
+
+[variants.libtorrent]
+description = "libtorrent line Deluge runs on. Some private trackers allow 1.2 only"
+values      = ["1.2", "2.1"]
+default     = "2.1"
+
+# Deluge fetches torrents and trackers' pages over TLS, against the
+# machine's certificates.
+[apt]
+packages = ["ca-certificates"]
+
+# No release of the builds repo has Deluge yet, so the build is the one
+# source that installs on every release. The download of a bundle built the
+# same way comes with a lock that pins it, and becomes the default.
+[source]
+default = "build"
+
+# brrito's own bundle: a Python that needs nothing of the release's, Deluge
+# and the packages it imports as the wheels the lock pins, and libtorrent's
+# Python binding, which the script compiles for the line the instance asked
+# for.
+#
+# It builds on the host alone. The Python is built against glibc, and the
+# container builder's Alpine has musl, so a binding compiled there would not
+# load.
+#
+# The binding uses the release's C++ runtime and OpenSSL. The OpenSSL
+# package changed its name with the 64-bit time_t, so each release lists
+# its own.
+[source.build]
+script   = "build/build.sh"
+bins     = ["bin/deluged", "bin/deluge-web", "bin/deluge-console"]
+builders = ["host"]
+
+[source.build.host]
+packages = ["build-essential", "cmake", "ninja-build", "libssl-dev"]
+
+[source.build.host.release.debian-12]
+runtime = ["libssl3"]
+
+[source.build.host.release.debian-13]
+runtime = ["libssl3t64"]
+
+[source.build.host.release."ubuntu-22.04"]
+runtime = ["libssl3"]
+
+[source.build.host.release."ubuntu-24.04"]
+runtime = ["libssl3t64"]
+
+[source.build.host.release."ubuntu-26.04"]
+runtime = ["libssl3t64"]
+
+# swizzin's image, which builds the same Deluge on Alpine with an allocator
+# of its own, in one image per libtorrent line. It runs as any user. Its
+# command is the daemon alone, so the arguments here start what the service
+# starts: the script, which finds both programs in /usr/local/bin.
+#
+# Deluge keeps paths of its own: where each torrent's data is. So the
+# container sees the config directory at the path it has on the machine, as
+# qBittorrent's does, and a torrent's path means the same from either
+# source.
+#
+# The image's home is /config, where nothing is mounted. Deluge is told
+# where its config is, and the variable follows it for what else looks up a
+# home.
+[source.image]
+image  = "ghcr.io/swizzin/deluge"
+config = "{{config_dir}}"
+owner  = "user"
+exec   = ["/bin/sh", "{{config_dir}}/brrito-start.sh", "/usr/local/bin", "{{config_dir}}", "{{inputs.daemon_port}}", "{{inputs.web_port}}", "{{inputs.peer_port}}", "{{base_url}}/"]
+
+[source.image.env]
+HOME = "{{config_dir}}"
+
+# The daemon's auth file is in here, with the login every client of the
+# daemon gives, and so are the web UI's sessions. A torrent client runs any
+# program its owner could, through its Execute plugin, so the directory's
+# mode is what keeps every other user of the machine out.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# Where a torrent's data goes unless it is told another place. It is inside
+# the config directory, as the other torrent clients' is, which an instance
+# in a container sees whatever its data root is.
+[[dir]]
+path = "{{config_dir}}/downloads"
+
+# Deluge is two programs and an instance has one unit, so this script starts
+# both. It is brrito's, and is put back when it changes. Nothing of the
+# instance is in it: the service hands it every value.
+[[file]]
+path     = "{{config_dir}}/brrito-start.sh"
+template = "templates/brrito-start.sh"
+format   = "text"
+mode     = "managed"
+
+# The daemon's settings, which it rewrites with every other one at its
+# start. Port forwarding is off, as Transmission's is: a seedbox has its
+# ports open or it has no router to ask. So is the look for a new release,
+# since brrito is what moves the version.
+[[file]]
+path     = "{{config_dir}}/core.conf"
+template = "templates/core.conf"
+format   = "json"
+mode     = "seed"
+
+# The web UI's settings, with the hash of its password. Without the file
+# the password is "deluge", for anyone on the machine who gets to the port
+# first. The salt is empty: a template gets one value of a secret, and
+# Deluge writes a salt of its own when the password is changed in the web
+# UI.
+[[file]]
+path     = "{{config_dir}}/web.conf"
+template = "templates/web.conf"
+format   = "json"
+mode     = "seed"
+perm     = "0600"
+
+# The daemons the web UI knows: this instance's, which web.conf names as the
+# one to connect to. It holds no login. The web UI reads the daemon's from
+# the auth file when the daemon is on 127.0.0.1 and the list names no user.
+# The file is brrito's, since the port in it has to follow the daemon's:
+# a daemon added in the web UI is gone at the next apply.
+[[file]]
+path     = "{{config_dir}}/hostlist.conf"
+template = "templates/hostlist.conf"
+format   = "json"
+mode     = "managed"
+
+# Each program takes what brrito sets on its command line, so a changed port
+# or a proxy installed later reaches an instance that is there already. The
+# web UI listens on 127.0.0.1 and answers under its base path, which is the
+# instance's behind a proxy and / without one.
+[service]
+exec = "/bin/sh {{config_dir}}/brrito-start.sh {{bin}} {{config_dir}} {{inputs.daemon_port}} {{inputs.web_port}} {{inputs.peer_port}} {{base_url}}/"
+
+# The web UI answers once it is up, and it starts after the daemon answered.
+[health]
+http = "{{base_url}}/"
+port = "{{inputs.web_port}}"
+
+# The web UI's login is a form and a session cookie, so the proxy's login
+# stays in front of it, as it does for qBittorrent.
+[route]
+port = "{{inputs.web_port}}"

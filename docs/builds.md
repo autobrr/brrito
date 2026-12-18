@@ -2,11 +2,12 @@
 
 brrito can compile an app on your machine instead of downloading it. The reason to do that is a patch of your own. Without one, the download is the same version in seconds.
 
-Three apps have a build so far:
+Four apps have a build so far:
 
 - **qBittorrent.** The download stays its default, and a build is a choice per instance, as below.
 - **rTorrent.** It has no download, so `sudo brrito install rtorrent` builds it. See [rTorrent](rtorrent.md).
 - **Transmission.** It has no download, so `sudo brrito install transmission` builds it. See [Transmission](transmission.md).
+- **Deluge.** It has no download either, and builds on the host builder alone, as a bundle with a Python of its own. See [Deluge](deluge.md).
 
 ```sh
 sudo brrito install qbittorrent --name qbittorrent-racing --source build
@@ -39,9 +40,11 @@ A build runs on one of two builders. Pick one with `--set builder=container` or 
 | qBittorrent, four CPUs | About 20 minutes | About 10 minutes |
 | rTorrent, four CPUs | About 5 minutes | About 4 minutes |
 | Transmission, four CPUs | About 5 minutes | About 4 minutes |
+| Deluge, four CPUs | No container build | About 7 minutes |
 | qBittorrent builds on | Debian 13, Ubuntu 24.04 and 26.04 | Debian 13, and Ubuntu 26.04 with libtorrent 2.1 |
 | rTorrent builds on | Debian 13, Ubuntu 24.04 and 26.04 | All five releases |
 | Transmission builds on | Debian 13, Ubuntu 24.04 and 26.04 | All five releases |
+| Deluge builds on | No release | All five releases |
 
 ### Container builder
 
@@ -57,7 +60,8 @@ brrito installs the build packages with `apt`, runs the build as a temporary sys
 
 - qBittorrent 5.3 needs Qt 6.6 and Boost 1.76. Debian 12, Ubuntu 22.04 and Ubuntu 24.04 ship older ones, so the host builder refuses there and names the reason.
 - rTorrent and Transmission build on the host on all five releases.
-- Ubuntu 26.04 ships Boost 1.90, which libtorrent 1.2 does not compile against. Use the container builder for `--set libtorrent=1.2` there.
+- Deluge builds on the host on all five releases, with either libtorrent line, Ubuntu 26.04 included. Its bundle brings its own Python and Boost, and uses the release's OpenSSL and C++ runtime.
+- Ubuntu 26.04 ships Boost 1.90, which libtorrent 1.2 does not compile against. Use the container builder for qBittorrent with `--set libtorrent=1.2` there.
 - The program is linked to the libraries of the release it was built on, and belongs to that release.
 
 **In an LXC or Incus container** systemd often cannot shut the unit off from the network. brrito checks when the unit starts, which is after `apt` installed the build packages and before anything compiles, and refuses to build rather than build with a network:
@@ -108,7 +112,7 @@ If a patch does not apply to the newer version, the upgrade of that instance fai
 
 A build runs one compiler per CPU, and the larger files of libtorrent and qBittorrent take over a gigabyte each to compile. A machine with many CPUs and little memory can run out during a build.
 
-- The store keeps every build, also the ones an instance moved away from, in `/opt/brrito/store`. A qBittorrent build is 20 to 40 MB.
+- The store keeps every build, also the ones an instance moved away from, in `/opt/brrito/store`. A qBittorrent build is 20 to 40 MB, and a Deluge bundle about 200 MB.
 - Source tarballs stay in `/var/lib/brrito/cache/sources`, about 80 MB for a container build of qBittorrent, so the next build fetches nothing.
 - The log of each build is in `/var/lib/brrito/builds/<app>/`.
 - A build needs a few GB of free space in `/var/lib/brrito/cache` while it runs, and frees it when it ends.

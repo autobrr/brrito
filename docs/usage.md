@@ -30,7 +30,7 @@ sudo brrito gc                             # remove what no installed app uses
 - Which user the apps run as
 - Which apps to install
 - Which proxy to put them behind (nginx, Caddy or none), along with the login username, domain and email for the certificate
-- Which libtorrent line qBittorrent is built against
+- Which libtorrent line qBittorrent or Deluge is built against
 
 It then shows the `brrito.toml` produced by your answers and what applying it would change, asks for confirmation, writes the file and applies it the same way `brrito apply` does. At the end it prints each app's address and the commands to print secrets.
 
@@ -66,7 +66,7 @@ sudo brrito install autobrr --name autobrr2
 
 ## Variants and versions
 
-Some apps have variants, such as the libtorrent line qBittorrent is built against. Use `--set` to select a variant and `--version` to select a version.
+Some apps have variants, such as the libtorrent line qBittorrent and Deluge are built against. Use `--set` to select a variant and `--version` to select a version.
 
 ```sh
 sudo brrito install qbittorrent --name qbittorrent-racing --version 5.3.0 --set libtorrent=1.2

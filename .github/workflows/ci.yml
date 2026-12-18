@@ -123,8 +123,8 @@ jobs:
           echo "${SHELLCHECK_SHA256}  shellcheck.tar.gz" | sha256sum -c -
           tar -xzf shellcheck.tar.gz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
           ./shellcheck --version
-      - name: shellcheck hooks and build scripts
-        run: find recipes \( -path '*/hooks/*' -o -path '*/build/*.sh' \) -type f -print0 | xargs -0 --no-run-if-empty ./shellcheck
+      - name: shellcheck hooks, build scripts and the scripts a recipe installs
+        run: find recipes \( -path '*/hooks/*' -o -path '*/build/*.sh' -o -path '*/templates/*.sh' \) -type f -print0 | xargs -0 --no-run-if-empty ./shellcheck
       - name: shellcheck install.sh
         run: ./shellcheck install.sh
 
@@ -191,10 +191,14 @@ jobs:
   # releases, and brrito then refuses to build, so these jobs are virtual
   # machines. rTorrent and Transmission compile on all five releases, in a
   # few minutes, and qBittorrent on Debian 13 and Ubuntu 26.04, the releases
-  # whose Qt is new enough. qBittorrent on the container builder takes more
-  # than twice as long as on the host, and runs in the e2e-build workflow
-  # once a week, as Transmission's container build does: its two host builds
-  # are what these jobs have the time for.
+  # whose Qt is new enough. Deluge compiles on all five, about seven minutes
+  # a libtorrent line: both lines on Debian 12, Ubuntu 22.04 and 24.04, one
+  # on Ubuntu 26.04, and none in the Debian 13 job, which qBittorrent's two
+  # builds fill to the limit. skip names the tests a job leaves out.
+  # qBittorrent on the container builder takes more than twice as long as on
+  # the host, and runs in the e2e-build workflow once a week, as
+  # Transmission's container build does: its two host builds are what these
+  # jobs have the time for.
   e2e:
     name: e2e (${{ matrix.machine.name }}, ${{ matrix.runtime }})
     # GitHub's Linux runners have /dev/kvm, which the VM job needs.
@@ -221,38 +225,40 @@ jobs:
           - name: debian-13-vm
             image: images:debian/13
             vm: "1"
-        # built lists the tests that have to compile on the machine.
+        # built lists the tests that have to compile on the machine, each
+        # with the step of its last build.
         include:
           - runtime: build
             machine:
               name: debian-12-vm
               image: images:debian/12
               vm: "1"
-              built: TestRtorrentBuild TestTransmissionBuild
+              built: TestRtorrentBuild/upgrade TestTransmissionBuild/upgrade TestDelugeBuild/line
           - runtime: build
             machine:
               name: debian-13-vm
               image: images:debian/13
               vm: "1"
-              built: TestQbittorrentBuild TestRtorrentBuild TestTransmissionBuild
+              built: TestQbittorrentBuild/upgrade TestRtorrentBuild/upgrade TestTransmissionBuild/upgrade
+              skip: TestDelugeBuild
           - runtime: build
             machine:
               name: ubuntu-22.04-vm
               image: images:ubuntu/22.04
               vm: "1"
-              built: TestRtorrentBuild TestTransmissionBuild
+              built: TestRtorrentBuild/upgrade TestTransmissionBuild/upgrade TestDelugeBuild/line
           - runtime: build
             machine:
               name: ubuntu-24.04-vm
               image: images:ubuntu/24.04
               vm: "1"
-              built: TestRtorrentBuild TestTransmissionBuild
+              built: TestRtorrentBuild/upgrade TestTransmissionBuild/upgrade TestDelugeBuild/line
           - runtime: build
             machine:
               name: ubuntu-26.04-vm
               image: images:ubuntu/26.04
               vm: "1"
-              built: TestQbittorrentBuild TestRtorrentBuild TestTransmissionBuild
+              built: TestQbittorrentBuild/upgrade TestRtorrentBuild/upgrade TestTransmissionBuild/upgrade TestDelugeBuild/install
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,6 +296,7 @@ jobs:
           E2E_IMAGES: ${{ matrix.machine.image }}
           E2E_VM: ${{ matrix.machine.vm }}
           E2E_RUNTIME: ${{ matrix.runtime }}
+          E2E_SKIP: ${{ matrix.machine.skip }}
         # The new group only applies to a new login, and sg starts one.
         run: |
           set -o pipefail
@@ -303,6 +310,6 @@ jobs:
         env:
           BUILT: ${{ matrix.machine.built }}
         run: |
-          for test in $BUILT; do
-            grep --quiet -- "--- PASS: $test/upgrade " e2e.out || { echo "$test built nothing"; exit 1; }
+          for step in $BUILT; do
+            grep --quiet -- "--- PASS: $step " e2e.out || { echo "$step built nothing"; exit 1; }
           done
