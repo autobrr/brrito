@@ -82,6 +82,9 @@ func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
 	// whose home moved or a recipe that is gone, comes from the machine and
 	// not from the user.
 	plan, err := e.install(ctx, req)
+	if err == nil {
+		err = unaltered(plan)
+	}
 
 	return plan, errors.MarkFailed(err)
 }
@@ -119,7 +122,12 @@ func (e *Engine) Doctor(ctx context.Context, key state.Key) (*Plan, error) {
 		return nil, err
 	}
 
-	return e.Plan(ctx, req)
+	plan, err := e.Plan(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	return plan, alter(plan)
 }
 
 // request is the request that leads to an instance exactly as state has it.
@@ -142,6 +150,10 @@ func (e *Engine) journalPath(key state.Key) string {
 
 func (e *Engine) apply(ctx context.Context, plan *Plan) error {
 	key := plan.Instance.Key
+
+	if err := e.buildFirst(ctx, plan); err != nil {
+		return err
+	}
 
 	j, err := openJournal(e.host, e.journalPath(key), plan.recorded)
 	if err != nil {
@@ -380,7 +392,7 @@ func (e *Engine) ranBefore(plan *Plan, j *journal) (string, bool, error) {
 		return image, true, nil
 	}
 
-	link := resource.NewArtifact(e.host, e.store, e.link(key), store.Artifact{})
+	link := e.linkOf(key)
 
 	before, ok := j.snapshot(link.Kind(), link.ID())
 	if !ok {
@@ -403,7 +415,7 @@ func (e *Engine) linkMoved(ctx context.Context, plan *Plan, j *journal) (bool, e
 		return e.imageMoved(plan, j)
 	}
 
-	link := resource.NewArtifact(e.host, e.store, e.link(plan.Instance.Key), store.Artifact{})
+	link := e.linkOf(plan.Instance.Key)
 
 	before, ok := j.snapshot(link.Kind(), link.ID())
 	if !ok {
@@ -441,6 +453,12 @@ func (e *Engine) imageMoved(plan *Plan, j *journal) (bool, error) {
 	}
 
 	return resource.QuadletImage(content) != before, nil
+}
+
+// linkOf is the link of an instance as a resource, for what the journal
+// holds of it and where it points now.
+func (e *Engine) linkOf(key state.Key) *resource.Artifact {
+	return resource.NewArtifact(e.host, e.store, e.link(key), store.Artifact{})
 }
 
 // sameJSON reports whether two values are the same JSON. A journal read from

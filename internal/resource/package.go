@@ -197,6 +197,13 @@ func (p *Package) Stays(_ bool) bool {
 	return true
 }
 
+// Claim says brrito installed the package since Diff found it missing, by
+// another way than Apply, which then finds it installed and would take it
+// for one someone installed by hand.
+func (p *Package) Claim() {
+	p.known = p.InstalledByBrrito
+}
+
 // Delete marks a package that brrito installed as installed for another's sake,
 // unless another instance needs it. apt autoremove takes it once nothing
 // depends on it. A purge does the same, and so does nothing to a package that

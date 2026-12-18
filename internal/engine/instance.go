@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/autobrr/brrito/internal/build"
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/recipe"
@@ -49,14 +50,15 @@ type Request struct {
 	// one of its own.
 	Name string
 	// Source is the kind of source the instance runs from, one its recipe
-	// declares: a download, or an image, which runs in a container. With
-	// none, an instance keeps the one it runs from and a new one takes the
-	// recipe's default. An instance never moves from one to another.
+	// declares: a download, an image, which runs in a container, or a build,
+	// which brrito compiles on the machine. With none, an instance keeps the
+	// one it runs from and a new one takes the recipe's default. An instance
+	// never moves from one to another.
 	Source string
 	// Version is a constraint: a version, a line of them such as 5.1, or
 	// latest, which none also means. An instance keeps the version it runs
 	// while that is within the constraint, and otherwise gets the newest
-	// within it that has a build for the machine and the variants.
+	// within it that the lock pins for the machine and the variants.
 	Version string
 	// Upgrade moves an instance to the newest version within the constraint.
 	// It never moves one to an older version, and it leaves a custom build
@@ -65,9 +67,10 @@ type Request struct {
 	// Set overrides the recipe's defaults by name, for inputs and variants
 	// alike, as --set does. A recipe never uses one name for both.
 	Set map[string]string
-	// URL names a custom build in place of the lock's: an https URL, or an
-	// absolute path to a file on the machine. SHA256 pins it. Version is then
-	// a name for the build, and the variants say what it was built with.
+	// URL names a custom build in place of the lock's download: an https
+	// URL, or an absolute path to a file on the machine. SHA256 pins it.
+	// Version is then a name for the build, and the variants say what it was
+	// built with. An instance brrito builds itself takes neither.
 	URL    string
 	SHA256 string
 	// Secrets gives secrets by name, as --secret-file does. A name the
@@ -92,11 +95,18 @@ type Request struct {
 	// them serves no route of this one. The remove of a proxy sets it for
 	// the apps it serves, and a dry run for a file that drops instances.
 	Leaving []state.Key
+
+	// asRuns resolves an instance from a build as state has it, whatever is
+	// among its patches now. What only asks where the app answers sets it.
+	asRuns bool
 }
 
 // instance is a request resolved against the recipe, the machine and what
 // state holds of an earlier apply.
 type instance struct {
+	// asRuns is the request's: the build is the one state recorded.
+	asRuns bool
+
 	key    state.Key
 	recipe *recipe.Recipe
 	// source is the kind of source the instance runs from, which the
@@ -116,6 +126,15 @@ type instance struct {
 	// custom is set for a build the user gave, whose URL and sha256 state
 	// keeps with the instance.
 	custom bool
+	// builder is the builder an instance from a build is compiled on, and
+	// patchDir the directory with its user's patches.
+	builder  string
+	patchDir string
+	// spec is the build the lock pins sources for. An instance that runs on
+	// from what state recorded, on a version the lock dropped, has none.
+	spec *build.Spec
+	// program is the build the instance runs, as its artifact keeps it.
+	program *resource.BuiltArtifact
 	// heldFrom is the newest version the instance could run, when its
 	// version constraint keeps it on an older one.
 	heldFrom string
@@ -172,6 +191,8 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		return nil, err
 	}
 
+	// What a build requires beside this depends on its builder, which
+	// pickBuilder checks once the variants say which builders run.
 	if err := e.checkRequires(r, source, key, recorded, req.Provided); err != nil {
 		return nil, err
 	}
@@ -182,6 +203,7 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	}
 
 	i := &instance{
+		asRuns:   req.asRuns,
 		key:      key,
 		recipe:   r,
 		source:   source,
@@ -198,6 +220,11 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		return nil, err
 	}
 
+	set, builder, err := e.resolveBuildSettings(i, set)
+	if err != nil {
+		return nil, err
+	}
+
 	inputs, variants, err := splitSet(r, set)
 	if err != nil {
 		return nil, err
@@ -209,7 +236,11 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 		return nil, err
 	}
 
-	if err := e.resolveBuild(i, req); err != nil {
+	if err := e.pickBuilder(i, builder, req.Provided); err != nil {
+		return nil, err
+	}
+
+	if err := e.resolveProgram(i, req); err != nil {
 		return nil, err
 	}
 
@@ -220,6 +251,7 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	e.setValues(i)
 	i.setRoute()
 	i.setDataRoot()
+	e.setBuild(i)
 
 	if err := e.resolveSecrets(i, req); err != nil {
 		return nil, err
@@ -280,10 +312,6 @@ func (e *Engine) recordedOwned(r *recipe.Recipe, key state.Key, asked string) (*
 		return nil, "", err
 	}
 
-	if source == recipe.SourceBuild {
-		return nil, "", e.refuseBuild(r, key, recorded)
-	}
-
 	return recorded, source, nil
 }
 
@@ -342,12 +370,6 @@ func (e *Engine) sourceOf(r *recipe.Recipe, key state.Key, recorded *state.Insta
 			return "", err
 		}
 
-		// Refused ahead of the advice to move the instance by a remove and
-		// an install, which would then be refused.
-		if asked == recipe.SourceBuild {
-			return "", e.refuseBuild(r, key, recorded)
-		}
-
 		if err := e.checkMove(r, key, running, asked); err != nil {
 			return "", err
 		}
@@ -371,54 +393,6 @@ func checkSource(r *recipe.Recipe, asked string) error {
 	}
 
 	return nil
-}
-
-// refuseBuild refuses an instance from a build, which a recipe can declare
-// and this brrito cannot run yet. A new instance is told the kinds that do
-// install on this machine. One that is there runs from another kind, and
-// stays on it.
-func (e *Engine) refuseBuild(r *recipe.Recipe, key state.Key, recorded *state.Instance) error {
-	refusal := "recipe " + r.Name + " has a build source, and this brrito builds nothing yet"
-
-	if recorded != nil {
-		return errors.Invalid("%s: instance %s runs from its %s source", refusal, key, r.RanFrom(recorded.Source))
-	}
-
-	var kinds []string
-
-	for _, kind := range r.Source.Kinds() {
-		if kind != recipe.SourceBuild && e.installsHere(r, key, kind) {
-			kinds = append(kinds, kind)
-		}
-	}
-
-	if len(kinds) == 0 {
-		return errors.Invalid("%s", refusal)
-	}
-
-	return errors.Invalid("%s: install it with --source %s", refusal, strings.Join(kinds, " or --source "))
-}
-
-// installsHere reports whether an instance from a kind of source could get
-// what it requires on this machine: from an instance that is there, or from
-// a recipe that installs here.
-func (e *Engine) installsHere(r *recipe.Recipe, key state.Key, kind string) bool {
-	others, err := e.others(key)
-	if err != nil {
-		return false
-	}
-
-	for _, capability := range r.RequiresFor(kind) {
-		if slices.ContainsFunc(others, func(other installed) bool { return other.meets(capability, key.Owner) }) {
-			continue
-		}
-
-		if !strings.HasPrefix(e.howToProvide(r, kind, capability), "install ") {
-			return false
-		}
-	}
-
-	return true
 }
 
 // resolveMachine resolves a request for an app that is installed once for the
@@ -454,7 +428,7 @@ func (e *Engine) resolveMachine(ctx context.Context, r *recipe.Recipe, req Reque
 	// An app brrito downloads has a version from the lock, or a build of the
 	// user's, as an owner's app has.
 	if !r.Packaged() {
-		if err := e.resolveBuild(i, req); err != nil {
+		if err := e.resolveProgram(i, req); err != nil {
 			return nil, err
 		}
 
@@ -687,12 +661,17 @@ func (i *instance) unit() string {
 	}
 }
 
-// resolveBuild picks what the instance runs: a custom build the request
+// resolveProgram picks what the instance runs: a custom build the request
 // names, the custom build it runs, or a version from the lock. An upgrade
 // keeps a custom build, whatever version the request names: only a URL or an
 // install with a version moves an instance off one.
-func (e *Engine) resolveBuild(i *instance, req Request) error {
+func (e *Engine) resolveProgram(i *instance, req Request) error {
 	switch {
+	// brrito compiles the sources the lock pins, and no others.
+	case i.built() && (req.URL != "" || req.SHA256 != ""):
+		return errors.Invalid("instance %s is built from the sources the recipe's lock pins, and takes no url or sha256", i.key)
+	case i.built():
+		return e.resolveBuilt(i, req)
 	// The lock pins an image by its digest, and brrito runs no other.
 	case i.contained() && (req.URL != "" || req.SHA256 != ""):
 		return errors.Invalid("instance %s runs from an image, which the recipe's lock pins, and takes no url or sha256", i.key)
@@ -886,8 +865,11 @@ func (e *Engine) resolveVersion(i *instance, req Request) error {
 	e.holdBack(i, req.Version)
 
 	version, listed := lock.Find(i.version)
-	if listed && e.useBuild(i, version) {
-		return nil
+	if listed {
+		pinned, err := e.usePinned(i, version)
+		if err != nil || pinned {
+			return err
+		}
 	}
 
 	if running != "" && i.version == running {
@@ -898,44 +880,55 @@ func (e *Engine) resolveVersion(i *instance, req Request) error {
 		return errors.Invalid("recipe %s has no version %s", i.recipe.Name, i.version)
 	}
 
-	return e.noBuild(i)
+	return e.notPinned(i)
 }
 
-// useBuild points the instance at the lock's build of a version for the
-// machine and the variants, and reports whether the version has one: an
-// image for an instance in a container, and a download for any other.
-func (e *Engine) useBuild(i *instance, version recipe.LockVersion) bool {
-	if i.contained() {
-		image, built := version.Image(e.arch, i.variants)
+// usePinned points the instance at what the lock pins of a version for the
+// machine and the variants, and reports whether the version has it: an
+// image for an instance in a container, sources for one brrito builds, and
+// a download for any other.
+func (e *Engine) usePinned(i *instance, version recipe.LockVersion) (bool, error) {
+	switch {
+	case i.contained():
+		image, pinned := version.Image(e.arch, i.variants)
 		i.image = image
 
-		return built
+		return pinned, nil
+	case i.built():
+		if !version.Has(i.source, e.arch, i.variants) {
+			return false, nil
+		}
+
+		return true, e.useSources(i)
 	}
 
-	artifact, built := version.Artifact(e.arch, i.variants)
-	if !built {
-		return false
+	artifact, pinned := version.Artifact(e.arch, i.variants)
+	if !pinned {
+		return false, nil
 	}
 
 	i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
 	i.format = store.Format(i.recipe.Source.Prebuilt.Format)
 
-	return true
+	return true, nil
 }
 
-// build is what an error calls the thing a version has or lacks for the
-// instance's kind of source.
-func (i *instance) build() string {
-	if i.contained() {
+// pinned is what an error calls the thing a version has or lacks for the
+// instance's kind of source. Only what brrito compiles is a build.
+func (i *instance) pinned() string {
+	switch {
+	case i.contained():
 		return "image"
+	case i.built():
+		return "build"
+	default:
+		return "download"
 	}
-
-	return "build"
 }
 
 // pickVersion returns the version a request leads to, for an instance that
-// runs the version running, or none. A version it returns may still have no
-// build, which resolveVersion then says.
+// runs the version running, or none. The lock may still pin nothing of the
+// version it returns for the machine, which resolveVersion then says.
 func (e *Engine) pickVersion(i *instance, req Request, running string) (string, error) {
 	lock := i.recipe.Lock
 
@@ -960,21 +953,21 @@ func (e *Engine) pickVersion(i *instance, req Request, running string) (string, 
 	case found:
 		return newest.Version, nil
 	case req.Version == "" || req.Version == recipe.Latest:
-		return "", errors.Invalid("recipe %s has no %s %s%s", i.recipe.Name, e.arch, i.build(), withVariants(i.variants))
+		return "", errors.Invalid("recipe %s has no %s %s%s", i.recipe.Name, e.arch, i.pinned(), withVariants(i.variants))
 	}
 
-	// No version within the constraint has a build. resolveVersion says so
+	// The lock pins nothing within the constraint. resolveVersion says so
 	// for a version the lock lists, and a line has no one version to name.
 	if _, listed := lock.Find(req.Version); !listed && lock.Lists(req.Version) {
-		return "", errors.Invalid("recipe %s has no %s %s of a version within %s%s", i.recipe.Name, e.arch, i.build(), req.Version, withVariants(i.variants))
+		return "", errors.Invalid("recipe %s has no %s %s of a version within %s%s", i.recipe.Name, e.arch, i.pinned(), req.Version, withVariants(i.variants))
 	}
 
 	return req.Version, nil
 }
 
-// newerWithin returns the newest version within a constraint that has a
-// build and is newer than the one the instance runs, or that one when there
-// is none. It passes over a version it cannot tell to be newer, such as a
+// newerWithin returns the newest version within a constraint that the lock
+// pins for the instance and that is newer than the one it runs, or that one
+// when there is none. It passes over a version it cannot tell to be newer, such as a
 // pre-release next to a version that left the lock, for the next one down.
 func (e *Engine) newerWithin(i *instance, constraint, running string) string {
 	lock := i.recipe.Lock
@@ -1004,11 +997,11 @@ func (e *Engine) holdBack(i *instance, constraint string) {
 	}
 }
 
-// noBuild is the error for a version the lock lists with no build for the
-// machine and the variants. A request that changes one of the two keeps the
-// other, so the error names a way out on each side: the builds the version
-// has, and the newest version that has the variants.
-func (e *Engine) noBuild(i *instance) error {
+// notPinned is the error for a version the lock lists and pins nothing of
+// for the machine and the variants. A request that changes one of the two
+// keeps the other, so the error names a way out on each side: the variant
+// values the version has, and the newest version that has the variants.
+func (e *Engine) notPinned(i *instance) error {
 	var hints []string
 
 	version, _ := i.recipe.Lock.Find(i.version)
@@ -1024,12 +1017,18 @@ func (e *Engine) noBuild(i *instance) error {
 	}
 
 	for _, artifact := range version.Prebuilt {
-		if !i.contained() && artifact.Arch == e.arch {
+		if !i.contained() && !i.built() && artifact.Arch == e.arch {
 			built = append(built, recipe.FormatVariants(artifact.Variants))
 		}
 	}
 
-	// The version has builds for the machine only when the variants are
+	if i.built() {
+		for _, locked := range version.Builds {
+			built = append(built, recipe.FormatVariants(locked.Variants))
+		}
+	}
+
+	// The version has something for the machine only when the variants are
 	// what it lacks, so none of them is empty.
 	if len(built) > 0 {
 		hints = append(hints, "version "+i.version+" has "+strings.Join(built, " or "))
@@ -1040,14 +1039,14 @@ func (e *Engine) noBuild(i *instance) error {
 	}
 
 	if len(hints) == 0 {
-		return errors.Invalid("recipe %s has no %s %s of version %s%s", i.recipe.Name, e.arch, i.build(), i.version, withVariants(i.variants))
+		return errors.Invalid("recipe %s has no %s %s of version %s%s", i.recipe.Name, e.arch, i.pinned(), i.version, withVariants(i.variants))
 	}
 
-	return errors.Invalid("recipe %s has no %s %s of version %s%s: %s", i.recipe.Name, e.arch, i.build(), i.version, withVariants(i.variants), strings.Join(hints, ", and "))
+	return errors.Invalid("recipe %s has no %s %s of version %s%s: %s", i.recipe.Name, e.arch, i.pinned(), i.version, withVariants(i.variants), strings.Join(hints, ", and "))
 }
 
-// resolveRunning takes the build of the version an instance runs from state,
-// when the lock has no build of it for the machine. A later brrito may no
+// resolveRunning takes what the instance runs of its version from state,
+// when the lock pins nothing of it for the machine. A later brrito may no
 // longer list it, and the instance can still be changed, repaired and
 // checked on it. Only while the request changes no variant: other variants
 // are another download.
@@ -1064,14 +1063,14 @@ func (e *Engine) resolveRunning(i *instance) error {
 	}
 
 	if _, listed := i.recipe.Lock.Find(i.version); listed {
-		return e.noBuild(i)
+		return e.notPinned(i)
 	}
 
 	// The version is the one the instance runs, whether the request named it
 	// or not, so the error names one to move to.
 	newest, ok := i.recipe.Lock.Newest(i.source, e.arch, i.variants)
 	if !ok {
-		return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s %s%s", i.key, i.recipe.Name, i.version, e.arch, i.build(), withVariants(i.variants))
+		return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists, and the recipe has no %s %s%s", i.key, i.recipe.Name, i.version, e.arch, i.pinned(), withVariants(i.variants))
 	}
 
 	return errors.Invalid("instance %s runs %s %s, which the recipe no longer lists: install a version it lists, such as %s", i.key, i.recipe.Name, i.version, newest.Version)
@@ -1087,8 +1086,8 @@ func withVariants(variants map[string]string) string {
 	return " with " + recipe.FormatVariants(variants)
 }
 
-// keepRunning points the instance at the build state recorded of the
-// version it runs, and reports whether state holds one.
+// keepRunning points the instance at what state recorded of the version it
+// runs, and reports whether state holds it.
 func (e *Engine) keepRunning(i *instance) (bool, error) {
 	if i.contained() {
 		running, err := e.recordedImage(i.recorded)
@@ -1105,6 +1104,16 @@ func (e *Engine) keepRunning(i *instance) (bool, error) {
 	running, err := e.recordedArtifact(i.recorded)
 	if err != nil || running == nil {
 		return false, err
+	}
+
+	if i.built() {
+		// State from an apply that was cut off before its first build has
+		// an instance and no build.
+		if running.Build == nil {
+			return false, nil
+		}
+
+		return true, e.keepBuilt(i, running)
 	}
 
 	i.artifact = recipe.Artifact{URL: running.URL, SHA256: running.SHA256}

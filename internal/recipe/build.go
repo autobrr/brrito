@@ -227,6 +227,18 @@ func (r *Recipe) validateBuild() error {
 		return errors.New("source.build does not go with user: an app with no owner is downloaded")
 	}
 
+	// Which builder compiles and where the user's patches are is set as an
+	// input is, with names every instance from a build shares.
+	for _, name := range []string{SetBuilder, SetPatches} {
+		if _, ok := r.Inputs[name]; ok {
+			return errors.New("input '%s' has the name of the setting every app from a build takes", name)
+		}
+
+		if _, ok := r.Variants[name]; ok {
+			return errors.New("variant '%s' has the name of the setting every app from a build takes", name)
+		}
+	}
+
 	if len(build.Bins) == 0 {
 		return errors.New("source.build lists no bins")
 	}

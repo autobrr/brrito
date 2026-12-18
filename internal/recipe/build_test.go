@@ -1222,3 +1222,50 @@ func TestParse_Build_ErrorsSameOnEveryRun(t *testing.T) {
 		require.EqualError(t, err, first.Error())
 	}
 }
+
+// An instance built in a container cannot be upgraded or repaired without
+// what runs one, and one built on the host can. Before a builder is picked,
+// a recipe that lists the container is ordered after what provides it.
+func TestRecipe_RequiresWith(t *testing.T) {
+	got, err := Parse(toFS(newBuildFS()))
+	require.NoError(t, err)
+
+	assert.Empty(t, got.RequiresFor(SourceBuild))
+	assert.Empty(t, got.RequiresWith(SourceBuild, BuilderHost))
+	assert.Equal(t, []string{CapabilityContainerRuntime}, got.RequiresWith(SourceBuild, BuilderContainer))
+	assert.Empty(t, got.RequiresWith(SourcePrebuilt, BuilderContainer), "a download has no builder")
+	assert.Equal(t, []string{CapabilityContainerRuntime}, got.Needs(SourceBuild))
+	assert.Empty(t, got.Needs(SourcePrebuilt))
+	assert.Empty(t, got.Requires, "the recipe's own list is left as it is")
+
+	only, err := Parse(toFS(newBuildOnlyFS()))
+	require.NoError(t, err)
+	assert.Empty(t, only.Needs(""), "a recipe built on the host alone waits for nothing")
+}
+
+// Which builder compiles and where the patches are is set as an input is, so
+// a recipe with a build has neither name for an input or a variant of its
+// own.
+func TestParse_Build_SettingNames(t *testing.T) {
+	for name, tt := range map[string]struct {
+		edit    func(t *testing.T, files map[string]string)
+		wantErr string
+	}{
+		"input_builder": {
+			edit:    edit("recipe.toml", "[inputs.port]", "[inputs.builder]\ntype    = \"string\"\ndefault = \"host\"\n\n[inputs.port]"),
+			wantErr: "input 'builder' has the name of the setting every app from a build takes",
+		},
+		"input_patches": {
+			edit:    edit("recipe.toml", "[inputs.port]", "[inputs.patches]\ntype    = \"string\"\ndefault = \"/tmp\"\n\n[inputs.port]"),
+			wantErr: "input 'patches' has the name of the setting every app from a build takes",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := newBuildFS()
+			tt.edit(t, files)
+
+			_, err := Parse(toFS(files))
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

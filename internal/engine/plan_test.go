@@ -392,7 +392,7 @@ func TestPlan_Errors(t *testing.T) {
 				e.arch = "arm64"
 			},
 			request: Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"},
-			wantErr: "recipe demo has no arm64 build of version 1.0.0",
+			wantErr: "recipe demo has no arm64 download of version 1.0.0",
 		},
 		{
 			name:    "required_input",
@@ -503,7 +503,7 @@ func TestPlan_Errors(t *testing.T) {
 				require.NoError(t, repo.Store(recordedDemo()))
 			},
 			request: demoRequest,
-			wantErr: "recipe demo has no arm64 build of version 1.0.0",
+			wantErr: "recipe demo has no arm64 download of version 1.0.0",
 		},
 	}
 	for _, tt := range tests {

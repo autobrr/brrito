@@ -92,7 +92,7 @@ func TestInstall_ImageBesideTheDownload(t *testing.T) {
 	assert.Equal(t, recipe.SourcePrebuilt, instance.Source)
 
 	_, err = e.Plan(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "3.0.0"})
-	require.EqualError(t, err, "recipe demo has no amd64 build of version 3.0.0: the newest version with one is 2.0.0")
+	require.EqualError(t, err, "recipe demo has no amd64 download of version 3.0.0: the newest version with one is 2.0.0")
 	assert.True(t, errors.IsInvalid(err))
 }
 

@@ -80,6 +80,9 @@ type Plan struct {
 	// Route is the path a proxy serves the app under, such as /autobrr/. It
 	// is empty for an app with no route and on a machine with no proxy.
 	Route string
+	// Build is the build the instance is to run, nil for an app brrito does
+	// not compile.
+	Build *Build
 
 	// recorded is the instance as state held it when the plan was made, nil
 	// for a new one.
@@ -143,6 +146,10 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		plan.Instance.URL, plan.Instance.SHA256 = i.artifact.URL, i.artifact.SHA256
 	}
 
+	if i.built() {
+		plan.Build = shown(&i.program.Build)
+	}
+
 	if i.recorded != nil {
 		plan.Running = i.recorded.Version
 	}
@@ -198,7 +205,12 @@ func (e *Engine) steps(ctx context.Context, i *instance, desired []managed) ([]S
 		// The artifact's difference names two store directories, and nothing
 		// in them says which variant each one is.
 		if _, ok := r.(*resource.Artifact); ok && change.Action == resource.ActionUpdate {
-			change.Differences = append(variantChanges(i), change.Differences...)
+			built, err := e.buildChanges(i)
+			if err != nil {
+				return nil, err
+			}
+
+			change.Differences = slices.Concat(variantChanges(i), built, change.Differences)
 		}
 
 		steps = append(steps, Step{
@@ -481,7 +493,20 @@ func (e *Engine) program(i *instance) []managed {
 		return nil
 	}
 
+	if i.built() {
+		return []managed{resource.NewBuiltArtifact(e.host, e.link(i.key), *i.program, e.compile(i))}
+	}
+
 	return []managed{resource.NewArtifact(e.host, e.store, e.link(i.key), i.storeArtifact())}
+}
+
+// dir is the directory in the store of what a native instance runs.
+func (e *Engine) dir(i *instance) string {
+	if i.built() {
+		return i.program.Dir
+	}
+
+	return e.store.Dir(i.storeArtifact())
 }
 
 // service builds the unit the instance runs as: the one its package ships,
@@ -673,7 +698,7 @@ func (e *Engine) build(i *instance) string {
 		return i.reference()
 	}
 
-	return e.store.Dir(i.storeArtifact())
+	return e.dir(i)
 }
 
 // changesImage is changesBuild for an instance in a container. What says
@@ -724,7 +749,7 @@ func (e *Engine) changesBuild(i *instance) (bool, error) {
 		return e.changesImage(i)
 	}
 
-	want := e.store.Dir(i.storeArtifact())
+	want := e.dir(i)
 
 	target, err := e.host.Readlink(e.link(i.key))
 	if err == nil {

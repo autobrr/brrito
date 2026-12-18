@@ -32,6 +32,20 @@ or the one --set data_root names. An instance stays on the source it was
 installed from. To move one, remove it and install it with the other source,
 which keeps its config directory.
 
+An app that brrito can compile is built on this machine with --source build,
+from the sources the recipe pins by their sha256, in a container with no
+network or, with --set builder=host, on the machine against the release's own
+libraries. With no builder set it is the first the recipe lists that this
+machine can run, and the instance stays on it. Every .patch file in
+/etc/brrito/patches/<name>/<source>/ is applied to that source before the
+build, in name order, where <name> is the instance's and a file straight in
+/etc/brrito/patches/<name>/ is for the source named after the recipe. --set
+patches=<directory> names another directory, which two instances can share.
+The build comes before anything else changes: one that fails, as on a patch
+that no longer applies, leaves the app running as it was. A change to the
+patches is a change to the instance, which the next install, apply or repair
+builds, and brrito doctor reports.
+
 An install that fails puts back everything it changed, short of removing a
 package it installed, which it leaves to apt autoremove. One exception is a
 hook that fails on an instance that was installed before: the rest of the
@@ -73,6 +87,7 @@ func CommandInstall(a *app) *cobra.Command {
   brrito install qbittorrent --owner ze0s --url /root/qbittorrent-nox --sha256 <sha256> --version 5.3.1-own
   brrito install qbittorrent --owner ze0s --secret-file webui_password=/root/qbittorrent-password
   brrito install autobrr --owner ze0s --source image --set data_root=/mnt/media
+  brrito install qbittorrent --owner ze0s --name qbittorrent-racing --source build --set builder=host
   brrito install autobrr --owner ze0s --dry-run
   brrito install nginx`,
 		Args: cobra.ExactArgs(1),
@@ -93,7 +108,7 @@ func CommandInstall(a *app) *cobra.Command {
 
 	command.Flags().StringVar(&owner, "owner", "", "user the app runs as (default: the user who ran sudo, and none for an app from a package)")
 	command.Flags().StringVar(&name, "name", "", "instance name (default: the recipe's name)")
-	command.Flags().StringVar(&source, "source", "", "what the app is installed from, such as prebuilt or image, which runs it in a container (default: the one it was installed from, or the recipe's default)")
+	command.Flags().StringVar(&source, "source", "", "what the app is installed from, such as prebuilt, image, which runs it in a container, or build, which compiles it here (default: the one it was installed from, or the recipe's default)")
 	command.Flags().StringVar(&version, "version", "", "version to install and to keep to: a version, a line such as 5.3, or latest (default: the one installed, or the newest built for the variants), or with --url a name for the build (default: the name the build has, or custom)")
 	command.Flags().StringVar(&url, "url", "", "install the build at this https URL or absolute path, in place of the recipe's")
 	command.Flags().StringVar(&sha256, "sha256", "", "sha256 of the build --url names")

@@ -74,7 +74,11 @@ type eventJSON struct {
 	Kind   string `json:"kind,omitzero"`
 	ID     string `json:"id,omitzero"`
 	URL    string `json:"url,omitzero"`
-	Error  string `json:"error,omitzero"`
+	// Builder and Log are of a build event: the builder that compiles, and
+	// the file the build's output goes to.
+	Builder string `json:"builder,omitzero"`
+	Log     string `json:"log,omitzero"`
+	Error   string `json:"error,omitzero"`
 }
 
 // event writes what the engine does while it does it. As JSON every event
@@ -82,13 +86,15 @@ type eventJSON struct {
 func (p *printer) event(event engine.Event) {
 	if p.json {
 		line := eventJSON{
-			Type:   event.Type.String(),
-			Owner:  event.Instance.Owner,
-			Name:   event.Instance.Name,
-			Action: event.Action.String(),
-			Kind:   event.Kind,
-			ID:     event.ID,
-			URL:    event.URL,
+			Type:    event.Type.String(),
+			Owner:   event.Instance.Owner,
+			Name:    event.Instance.Name,
+			Action:  event.Action.String(),
+			Kind:    event.Kind,
+			ID:      event.ID,
+			URL:     event.URL,
+			Builder: event.Builder,
+			Log:     event.Log,
 		}
 
 		if event.Err != nil {
@@ -109,9 +115,11 @@ func (p *printer) event(event engine.Event) {
 		p.line("restart %s %s", event.Kind, event.ID)
 	case engine.EventHealthWait:
 		p.line("wait up to %s for %s", shortDuration(event.Timeout), event.URL)
+	case engine.EventBuild:
+		p.line("build %s on the %s builder, which can take a while: its output goes to %s", event.ID, event.Builder, event.Log)
 	case engine.EventRollback:
 		p.line("failed, undoing the changes")
-	case engine.EventStepDone, engine.EventHealthy:
+	case engine.EventStepDone, engine.EventHealthy, engine.EventBuilt:
 	}
 }
 
@@ -134,8 +142,27 @@ type planJSON struct {
 	URL      string            `json:"url,omitzero"`
 	Health   string            `json:"health,omitzero"`
 	Route    string            `json:"route,omitzero"`
+	Build    *buildJSON        `json:"build,omitzero"`
 	Changes  bool              `json:"changes"`
 	Steps    []stepJSON        `json:"steps"`
+}
+
+// buildJSON is what an instance brrito compiles is built on and with: the
+// builder, the user's patches as source/name in the order they apply, and
+// the recipe's patches the build leaves out.
+type buildJSON struct {
+	Builder string   `json:"builder"`
+	Patches []string `json:"patches"`
+	Skipped []string `json:"skipped,omitzero"`
+}
+
+func newBuildJSON(built *engine.Build) *buildJSON {
+	if built == nil {
+		return nil
+	}
+
+	// No patches is an empty list and not a null, for whoever reads it.
+	return &buildJSON{Builder: built.Builder, Patches: append([]string{}, built.Patches...), Skipped: built.Skipped}
 }
 
 type stepJSON struct {
@@ -164,6 +191,7 @@ func newPlanJSON(plan *engine.Plan) planJSON {
 		URL:      plan.Instance.URL,
 		Health:   plan.Health,
 		Route:    plan.Route,
+		Build:    newBuildJSON(plan.Build),
 		Changes:  plan.Changes(),
 		Steps:    make([]stepJSON, 0, len(plan.Steps)),
 	}
@@ -267,6 +295,12 @@ func (p *printer) steps(plan *engine.Plan, indent string) {
 
 		p.line("%s%s %s %s", indent, step.Action, step.Kind, step.ID)
 
+		// Which builder compiles is the machine's to pick, and one takes
+		// minutes where the other takes half an hour.
+		if step.Kind == "artifact" && plan.Build != nil {
+			p.line("%s  build: %s", indent, plan.Build.Where())
+		}
+
 		for _, difference := range step.Differences {
 			p.line("%s  %s: %s -> %s", indent, difference.Field, difference.Have, difference.Want)
 		}
@@ -282,6 +316,7 @@ type statusJSON struct {
 	Inputs   map[string]string `json:"inputs"`
 	Variants map[string]string `json:"variants,omitzero"`
 	URL      string            `json:"url,omitzero"`
+	Build    *buildJSON        `json:"build,omitzero"`
 	Unit     string            `json:"unit,omitzero"`
 	Enabled  bool              `json:"enabled"`
 	Active   string            `json:"active,omitzero"`
@@ -304,6 +339,7 @@ func newStatusJSON(status *engine.Status) statusJSON {
 		Inputs:   status.Instance.Inputs,
 		Variants: status.Instance.Variants,
 		URL:      status.Instance.URL,
+		Build:    newBuildJSON(status.Build),
 		Unit:     status.Unit,
 		Enabled:  status.Enabled,
 		Active:   status.Active,
@@ -340,6 +376,10 @@ func (p *printer) status(status *engine.Status) error {
 		p.line("Build:    custom, from %s", status.Instance.URL)
 	}
 
+	if status.Build != nil {
+		p.line("Build:    %s", status.Build.Summary())
+	}
+
 	if status.Unit != "" {
 		enabled := "enabled"
 		if !status.Enabled {
@@ -357,10 +397,29 @@ func (p *printer) status(status *engine.Status) error {
 		p.line("Health:   unhealthy, %s", status.Health.Detail)
 	}
 
+	if status.Build != nil {
+		p.names("Patches:", status.Build.Patches)
+		p.names("Patches left out, for sources the build does not fetch:", status.Build.Skipped)
+	}
+
 	p.pairs("Variants:", status.Instance.Variants)
 	p.pairs("Inputs:", status.Instance.Inputs)
 
 	return nil
+}
+
+// names writes a heading and one line per name, in the order given, and
+// nothing when there are no names.
+func (p *printer) names(heading string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+
+	p.line("%s", heading)
+
+	for _, name := range names {
+		p.line("  %s", name)
+	}
 }
 
 // pairs writes a heading and one line per value, in name order, and
