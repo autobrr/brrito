@@ -403,6 +403,31 @@ func TestLocal_HTTPStatus(t *testing.T) {
 	assert.ErrorContains(t, err, "could not reach: "+server.URL+"/healthz")
 }
 
+func TestLocal_DialSocket(t *testing.T) {
+	l := NewLocal()
+
+	socket := filepath.Join(t.TempDir(), "rpc.socket")
+
+	err := l.DialSocket(t.Context(), socket)
+	require.ErrorIs(t, err, syscall.ENOENT)
+	assert.ErrorContains(t, err, "could not reach socket: "+socket)
+
+	var config net.ListenConfig
+
+	listener, err := config.Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+
+	// The kernel takes the connection for a program that listens, whether
+	// or not it has got to accepting it.
+	require.NoError(t, l.DialSocket(t.Context(), socket))
+
+	// A program that was killed leaves its socket behind, with nobody on it.
+	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+	require.NoError(t, listener.Close())
+
+	require.ErrorIs(t, l.DialSocket(t.Context(), socket), syscall.ECONNREFUSED)
+}
+
 // A program that is not on the machine is told apart from one that ran and
 // failed: the caller may have nothing to run it for.
 func TestLocal_Run_NoProgram(t *testing.T) {

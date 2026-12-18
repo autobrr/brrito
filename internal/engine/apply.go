@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/autobrr/brrito/internal/host"
@@ -906,7 +907,7 @@ func changed(steps []Step) bool {
 	})
 }
 
-// waitHealthy waits until the app answers its health URL with a 2xx, for the
+// waitHealthy waits until the app answers at its health URL, for the
 // time the recipe gives it or the engine's own. A unit that started says
 // little: the app may still be reading its config, or be about to give up on
 // it.
@@ -1018,8 +1019,8 @@ func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, str
 	before := watch.run
 	watch.run = unit.InvocationID
 
-	status, err := e.host.HTTPStatus(ctx, watch.url)
-	if err == nil && status >= 200 && status < 300 {
+	got := e.ask(ctx, watch.url)
+	if got.up {
 		switch {
 		// A systemd that named no runs would get the one check brrito made
 		// before. Every systemd brrito supports names them.
@@ -1037,16 +1038,44 @@ func (e *Engine) checkHealth(ctx context.Context, watch *healthWatch) (bool, str
 		return false, "", nil
 	}
 
-	return false, healthResult(watch.url, status, err), nil
-}
-
-// healthResult says what a health check got.
-func healthResult(url string, status int, err error) string {
-	if err != nil {
-		return err.Error()
+	if !got.reached {
+		return false, got.text, nil
 	}
 
-	return url + " answered " + strconv.Itoa(status)
+	return false, watch.url + " " + got.text, nil
+}
+
+// answer is what an app said to one check of its health URL.
+type answer struct {
+	// reached is whether anything answered at all.
+	reached bool
+	// up is whether the answer is that of an app that is ready.
+	up bool
+	// text is the answer in words, such as "answered 503", or why there
+	// was none.
+	text string
+}
+
+// ask asks an app once at its health URL.
+//
+// An app with a port is asked over HTTP and is up when it answers 2xx. One
+// with a socket is up when it takes a connection there: the engine speaks
+// no protocol but HTTP, and a program that listens is all a socket tells.
+func (e *Engine) ask(ctx context.Context, url string) answer {
+	if socket, ok := strings.CutPrefix(url, socketScheme); ok {
+		if err := e.host.DialSocket(ctx, socket); err != nil {
+			return answer{text: err.Error()}
+		}
+
+		return answer{reached: true, up: true, text: "took a connection"}
+	}
+
+	status, err := e.host.HTTPStatus(ctx, url)
+	if err != nil {
+		return answer{text: err.Error()}
+	}
+
+	return answer{reached: true, up: status >= 200 && status < 300, text: "answered " + strconv.Itoa(status)}
 }
 
 // rollback puts back what a failed apply changed, and then the instance's

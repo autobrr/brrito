@@ -23,6 +23,11 @@ const (
 	// It differs from plain INI: a value that starts with @ has a type, and
 	// an unquoted comma makes a list.
 	FileFormatQtINI FileFormat = "qt-ini"
+	// FileFormatText is a file in a syntax brrito does not know, such as
+	// rTorrent's config. Its template takes no value, since nothing says
+	// how one is escaped there, and the file is written as the template
+	// has it.
+	FileFormatText FileFormat = "text"
 )
 
 func (f FileFormat) String() string {
@@ -91,7 +96,7 @@ func CheckValue(value string) error {
 // format. For QSettings it also reports whether a value there starts an
 // element of the key's value, where QSettings reads a leading @ as a type.
 // XML has no position that changes the escaping, since one escape serves
-// text and attributes alike.
+// text and attributes alike, and a text file has no placeholder.
 func (f FileFormat) position(before string) (position, bool) {
 	switch f {
 	case FileFormatTOML:
@@ -110,7 +115,7 @@ func (f FileFormat) position(before string) (position, bool) {
 		at := s.position()
 
 		return at, at == positionQuoted && s.empty
-	case FileFormatXML:
+	case FileFormatXML, FileFormatText:
 	}
 
 	return positionQuoted, false

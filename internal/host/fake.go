@@ -61,6 +61,7 @@ type Fake struct {
 	ports    map[int]struct{}
 	address  string
 	onHTTP   func(url string) (int, error)
+	sockets  map[string]struct{}
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
 	// onIsolated and onContainer play the commands of RunIsolated and
@@ -124,6 +125,7 @@ func NewFake() *Fake {
 		members: make(map[string][]string),
 		groups:  make(map[string]int),
 		ports:   make(map[int]struct{}),
+		sockets: make(map[string]struct{}),
 		// An address set aside for documentation, RFC 5737.
 		address: "192.0.2.10",
 
@@ -749,6 +751,40 @@ func (f *Fake) HTTPStatus(ctx context.Context, url string) (int, error) {
 	}
 
 	return status, nil
+}
+
+// ListenSocket makes DialSocket find a program that listens on the Unix
+// socket at name, and CloseSocket takes it away again.
+func (f *Fake) ListenSocket(name string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.sockets[name] = struct{}{}
+}
+
+func (f *Fake) CloseSocket(name string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	delete(f.sockets, name)
+}
+
+func (f *Fake) DialSocket(ctx context.Context, name string) error {
+	f.m.Lock()
+	_, listens := f.sockets[name]
+	f.m.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, "could not reach socket: %s", name)
+	}
+
+	// A socket nobody ever made is no file, and one a program left behind
+	// refuses. The fake keeps no file for either, and says the first.
+	if !listens {
+		return errors.Wrap(syscall.ENOENT, "could not reach socket: %s", name)
+	}
+
+	return nil
 }
 
 // OccupyPort makes PortFree report the port as taken.

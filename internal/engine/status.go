@@ -165,18 +165,16 @@ func (e *Engine) health(ctx context.Context, status *Status) (*Health, error) {
 
 	health := &Health{URL: url}
 
-	code, err := e.host.HTTPStatus(ctx, url)
+	got := e.ask(ctx, url)
 
 	switch {
-	case err != nil:
-		health.Detail = err.Error()
-	case code < 200 || code >= 300:
-		health.Detail = "answered " + strconv.Itoa(code)
+	case !got.up:
+		health.Detail = got.text
 	case status.Unit == "":
 		// An apply that was cut short can leave an instance without its unit.
-		health.Detail = "answered " + strconv.Itoa(code) + ", but the instance has no unit"
+		health.Detail = got.text + ", but the instance has no unit"
 	case status.Active != host.UnitActive:
-		health.Detail = "answered " + strconv.Itoa(code) + ", but unit " + status.Unit + " is " + status.Active
+		health.Detail = got.text + ", but unit " + status.Unit + " is " + status.Active
 	default:
 		health.OK = true
 	}
