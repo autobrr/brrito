@@ -45,6 +45,8 @@ func newPHPEngine(t *testing.T, osReleaseFile string) (*Engine, *host.Fake) {
 		f.AddMirrorPackage(name)
 	}
 
+	f.ListenSocket("/run/brrito-phpdemo/php.sock")
+
 	if osReleaseFile != "" {
 		require.NoError(t, f.WriteFile(osRelease, []byte(osReleaseFile), 0o644))
 	}

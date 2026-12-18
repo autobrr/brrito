@@ -231,3 +231,23 @@ func TestParse_Files(t *testing.T) {
 	_, err = Parse(toFS(image))
 	require.ErrorContains(t, err, "variable 'files' is the directory of a download, which an install from the image does not have")
 }
+
+// A PHP route's app is up once PHP-FPM listens for the proxy, so its health
+// check can be that socket, which no other recipe has.
+func TestParse_RoutePHP_Health(t *testing.T) {
+	health := "[health]\nhttp = \"/api/healthz/liveness\"\nport = \"{{inputs.port}}\"\n"
+
+	for _, socket := range []string{"{{php_socket}}", "{{ php_socket }}", "{{config_dir}}/php.sock"} {
+		got, err := Parse(toFS(routedPHP(t, health, "[health]\nsocket = \""+socket+"\"\n")))
+		require.NoError(t, err, socket)
+		assert.Equal(t, socket, got.Health.Socket)
+	}
+
+	for _, socket := range []string{"{{php_socket}}/x", "{{php_socket}}.old", "/run/brrito-autobrr/php.sock"} {
+		_, err := Parse(toFS(routedPHP(t, health, "[health]\nsocket = \""+socket+"\"\n")))
+		require.ErrorContains(t, err, "health socket '"+socket+"': path must start with {{config_dir}}", socket)
+	}
+
+	_, err := Parse(toFS(routed(t, health, "[health]\nsocket = \"{{php_socket}}\"\n")))
+	require.ErrorContains(t, err, "health socket '{{php_socket}}': path must start with {{config_dir}}")
+}

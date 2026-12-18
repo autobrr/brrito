@@ -89,6 +89,9 @@ PHPDEMO_SOCKET = "{{php_socket}}"
 PHPDEMO_PROXY  = "{{proxy_user}}"
 PHPDEMO_LOG    = "{{config_dir}}/fpm.log"
 
+[health]
+socket = "{{php_socket}}"
+
 [route]
 skip_auth = ["/api"]
 

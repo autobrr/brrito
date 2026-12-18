@@ -620,6 +620,8 @@ type Health struct {
 	// ready, for an app with no HTTP port, such as rTorrent. It is below
 	// the config directory, and takes the place of HTTP and Port. The
 	// engine connects and asks nothing, as it knows no protocol but HTTP.
+	// For a route with php it can be {{php_socket}} instead, which is
+	// where PHP-FPM listens and the one path outside the config directory.
 	Socket string `toml:"socket"`
 	// Timeout is how long the app gets to answer after its unit started. An
 	// app that migrates its database before it listens needs more than the
@@ -2121,6 +2123,10 @@ func (r *Recipe) validateHealth() error {
 	return r.validateHealthPort()
 }
 
+// rxpPHPSocket matches the socket of a PHP route as a template names it,
+// and nothing beside it.
+var rxpPHPSocket = regexp.MustCompile(`^\{\{\s*` + VarPHPSocket + `\s*\}\}$`)
+
 // validateHealthSocket holds the socket to a path the app makes below the
 // config directory, which is the instance's own on the machine and in a
 // container alike. A recipe has one way to ask its app.
@@ -2129,6 +2135,12 @@ func (r *Recipe) validateHealthSocket() error {
 
 	if r.Health.HTTP != "" || r.Health.Port != "" {
 		return errors.New("health has a socket, and so no http and no port")
+	}
+
+	// PHP-FPM is up once it listens for the proxy, on a socket in a
+	// directory systemd makes, which holds nothing of brrito's.
+	if r.Route != nil && r.Route.PHP != nil && rxpPHPSocket.MatchString(socket) {
+		return nil
 	}
 
 	if err := r.validatePath(socket); err != nil {
