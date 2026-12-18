@@ -1051,3 +1051,285 @@ func TestRemove_Built(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "auto", m.installed(t, "libssl3")["libssl3"])
 }
+
+const ubuntu2404 = "PRETTY_NAME=\"Ubuntu 24.04\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n"
+
+// Where an app answers does not depend on what it would be built from now:
+// a file that is no patch among its patches, or a patch added to a version
+// nothing can build again, keeps it from neither a status nor a restart.
+func TestStatus_Built_PatchesNotRead(t *testing.T) {
+	t.Run("stray_file", func(t *testing.T) {
+		m := newForge(t, debian13)
+
+		_, err := m.e.Install(t.Context(), forgeRequest)
+		require.NoError(t, err)
+
+		m.writePatch(t, testPatchesDir+"/forge/README", "notes\n")
+
+		status, err := m.e.Status(t.Context(), forgeKey)
+		require.NoError(t, err)
+		assert.Equal(t, "built on the host, no patches of your own", status.Build.Summary())
+		require.NoError(t, m.e.Restart(t.Context(), forgeKey))
+
+		// An apply does read them, and says what is in the way.
+		_, err = m.e.Doctor(t.Context(), forgeKey)
+		require.ErrorContains(t, err, "could not use the patches of instance ze0s/forge")
+	})
+
+	t.Run("version_left_the_lock", func(t *testing.T) {
+		m := newForge(t, debian13)
+
+		req := forgeRequest
+		req.Version = "1.0.0"
+
+		_, err := m.e.Install(t.Context(), req)
+		require.NoError(t, err)
+
+		m.e.recipes = m.catalog(t, "1.1.0")
+		m.writePatch(t, forgePatch, forgeDiff)
+
+		_, err = m.e.Status(t.Context(), forgeKey)
+		require.NoError(t, err)
+		require.NoError(t, m.e.Restart(t.Context(), forgeKey))
+	})
+}
+
+// A version the lock dropped is not compiled again, and need not be while
+// the store holds its build: a repair puts back the link that is gone.
+func TestRepair_Built_VersionLeftTheLock_LinkGone(t *testing.T) {
+	m := newForge(t, debian13)
+
+	req := forgeRequest
+	req.Version = "1.0.0"
+
+	_, err := m.e.Install(t.Context(), req)
+	require.NoError(t, err)
+
+	before := m.built(t, forgeKey)
+
+	m.e.recipes = m.catalog(t, "1.1.0")
+	require.NoError(t, m.f.Remove(forgeLink))
+
+	_, err = m.e.Repair(t.Context(), forgeKey)
+	require.NoError(t, err)
+	assert.Equal(t, "forge 1.0.0 host\n", m.program(t, forgeLink))
+	assert.Equal(t, before.Build, m.built(t, forgeKey).Build)
+	assert.Equal(t, 1, m.compiles)
+
+	// With the build gone too, nothing is left to point at.
+	require.NoError(t, m.f.Remove(forgeLink))
+	require.NoError(t, m.f.RemoveAll(before.Dir))
+
+	_, err = m.e.Repair(t.Context(), forgeKey)
+	require.ErrorContains(t, err, "is gone from the store: install a version the recipe builds")
+}
+
+// unstable makes the compiler write another program at each compile, as a
+// real one does.
+func (m *forge) unstable() {
+	m.f.OnIsolated(func(context.Context, []string) (string, int) {
+		m.compiles++
+
+		if err := m.f.MkdirAll(forgeTree+"/out/bin", 0o755); err != nil {
+			return err.Error(), 1
+		}
+
+		if err := m.f.WriteFile(forgeTree+"/out/bin/forge", fmt.Appendf(nil, "forge compile %d\n", m.compiles), 0o755); err != nil {
+			return err.Error(), 1
+		}
+
+		return "compiled\n", 0
+	})
+}
+
+// Two instances share a build. When the store loses it and one of them
+// compiles it again, to a program with other bytes, the other's record
+// follows: its program is not one that changed after it was built.
+func TestRepair_Built_SharedBuildCompiledAgain(t *testing.T) {
+	m := newForge(t, debian13)
+	m.unstable()
+
+	second := forgeRequest
+	second.Name = "forge2"
+	forge2 := state.Key{Owner: "ze0s", Name: "forge2"}
+
+	_, err := m.e.Install(t.Context(), forgeRequest)
+	require.NoError(t, err)
+	_, err = m.e.Install(t.Context(), second)
+	require.NoError(t, err)
+	require.Equal(t, m.built(t, forgeKey).Dir, m.built(t, forge2).Dir)
+	require.Equal(t, 1, m.compiles)
+
+	first := m.built(t, forge2).Build.Outputs
+
+	require.NoError(t, m.f.RemoveAll(m.built(t, forgeKey).Dir))
+
+	_, err = m.e.Repair(t.Context(), forgeKey)
+	require.NoError(t, err)
+	require.Equal(t, 2, m.compiles)
+
+	assert.NotEqual(t, first, m.built(t, forge2).Build.Outputs)
+	assert.Equal(t, m.built(t, forgeKey).Build.Outputs, m.built(t, forge2).Build.Outputs)
+
+	for _, key := range []state.Key{forgeKey, forge2} {
+		plan, err := m.e.Doctor(t.Context(), key)
+		require.NoError(t, err)
+		assert.False(t, plan.Changes(), key.String())
+	}
+}
+
+// A repair that leaves a build that changed after it was made does not say
+// that all is well, as doctor does not.
+func TestRepair_Built_AlteredProgram(t *testing.T) {
+	m := newForge(t, debian13)
+
+	_, err := m.e.Install(t.Context(), forgeRequest)
+	require.NoError(t, err)
+
+	dir := m.built(t, forgeKey).Dir
+	require.NoError(t, m.f.WriteFile(dir+"/bin/forge", []byte("something else\n"), 0o755))
+
+	_, err = m.e.Repair(t.Context(), forgeKey)
+	require.EqualError(t, err, "instance ze0s/forge runs a build that changed after it was made, and a repair compiles only what the store lacks: remove "+dir+" and run brrito repair again")
+	assert.False(t, errors.IsInvalid(err))
+
+	require.NoError(t, m.f.RemoveAll(dir))
+
+	_, err = m.e.Repair(t.Context(), forgeKey)
+	require.NoError(t, err)
+	assert.Equal(t, 2, m.compiles)
+}
+
+// An instance kept on the host builder that moves to a variant value the
+// release has no library for is told so, and which builder has it.
+func TestInstall_Built_KeptBuilderCannotBuildTheVariant(t *testing.T) {
+	m := newForge(t, ubuntu2404)
+
+	_, err := m.e.Install(t.Context(), forgeRequest)
+	require.NoError(t, err)
+	require.Equal(t, recipe.BuilderHost, m.built(t, forgeKey).Build.Builder)
+
+	req := forgeRequest
+	req.Set = map[string]string{"tls": "wolfssl"}
+
+	_, err = m.e.Plan(t.Context(), req)
+	require.EqualError(t, err, "instance ze0s/forge is built on the host builder, which does not run on ubuntu-24.04 with tls=wolfssl: its wolfSSL is too old")
+	assert.True(t, errors.IsInvalid(err))
+
+	_, err = m.e.Install(t.Context(), Request{Recipe: "podman"})
+	require.NoError(t, err)
+
+	_, err = m.e.Plan(t.Context(), req)
+	require.EqualError(t, err, "instance ze0s/forge is built on the host builder, which does not run on ubuntu-24.04 with tls=wolfssl: its wolfSSL is too old: build it in a container with --set builder=container")
+
+	req.Set[recipe.SetBuilder] = recipe.BuilderContainer
+
+	plan, err := m.e.Plan(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, recipe.BuilderContainer, plan.Build.Builder)
+
+	// The instance as it is still plans, checks and answers.
+	plan, err = m.e.Doctor(t.Context(), forgeKey)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes())
+}
+
+// An upgrade whose build works and whose app then does not answer goes back
+// to the build it ran, in state too, whether the lock still has it or not.
+func TestUpgrade_Built_RolledBack(t *testing.T) {
+	for name, dropped := range map[string]bool{"listed": false, "version_left_the_lock": true} {
+		t.Run(name, func(t *testing.T) {
+			m := newForge(t, debian13)
+
+			req := forgeRequest
+			req.Version = "1.0.0"
+
+			_, err := m.e.Install(t.Context(), req)
+			require.NoError(t, err)
+
+			before := m.built(t, forgeKey)
+
+			if dropped {
+				m.e.recipes = m.catalog(t, "1.1.0")
+			}
+
+			m.f.OnHTTP(func(string) (int, error) { return http.StatusInternalServerError, nil })
+			m.e.healthTimeout = 1
+
+			upgrade := forgeRequest
+			upgrade.Upgrade = true
+
+			_, err = m.e.Install(t.Context(), upgrade)
+			require.ErrorContains(t, err, "did not become healthy")
+
+			after := m.built(t, forgeKey)
+			assert.Equal(t, before.Dir, after.Dir)
+			assert.Equal(t, before.Build, after.Build)
+			assert.Equal(t, "forge 1.0.0 host\n", m.program(t, forgeLink))
+
+			m.f.OnHTTP(func(string) (int, error) { return http.StatusOK, nil })
+
+			plan, err := m.e.Doctor(t.Context(), forgeKey)
+			require.NoError(t, err)
+			assert.False(t, plan.Changes())
+		})
+	}
+}
+
+// patch is the instance's whether the build or the instance's own step
+// installed it: with a patch to apply the build does, ahead of every step.
+func TestRemove_Built_PatchPackage(t *testing.T) {
+	for name, patched := range map[string]bool{"no_patch": false, "patched": true} {
+		t.Run(name, func(t *testing.T) {
+			m := newForge(t, debian13)
+
+			if patched {
+				m.writePatch(t, forgePatch, forgeDiff)
+			}
+
+			_, err := m.e.Install(t.Context(), forgeRequest)
+			require.NoError(t, err)
+			assert.Equal(t, "manual", m.installed(t, "patch")["patch"])
+
+			require.NoError(t, m.e.Remove(t.Context(), forgeKey, false))
+			assert.Equal(t, "auto", m.installed(t, "patch")["patch"])
+		})
+	}
+}
+
+// An installed instance moves to another builder when asked, and what runs
+// a container is its to require only while it is built in one.
+func TestInstall_Built_BuilderChange(t *testing.T) {
+	m := newForge(t, debian13)
+
+	_, err := m.e.Install(t.Context(), Request{Recipe: "podman"})
+	require.NoError(t, err)
+
+	_, err = m.e.Install(t.Context(), forgeRequest)
+	require.NoError(t, err)
+	require.Equal(t, recipe.BuilderContainer, m.built(t, forgeKey).Build.Builder)
+
+	podman := state.Key{Name: "podman"}
+
+	err = m.e.Remove(t.Context(), podman, false)
+	require.ErrorContains(t, err, "ze0s/forge requires container-runtime, which podman alone provides: remove ze0s/forge first")
+
+	req := forgeRequest
+	req.Set = map[string]string{recipe.SetBuilder: recipe.BuilderHost}
+
+	_, err = m.e.Install(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, recipe.BuilderHost, m.built(t, forgeKey).Build.Builder)
+	assert.Equal(t, "manual", m.installed(t, "libssl3")["libssl3"])
+
+	require.NoError(t, m.e.Remove(t.Context(), podman, false))
+
+	plan, err := m.e.Doctor(t.Context(), forgeKey)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes())
+
+	req.Set = map[string]string{recipe.SetBuilder: recipe.BuilderContainer}
+
+	_, err = m.e.Plan(t.Context(), req)
+	require.ErrorContains(t, err, "instance ze0s/forge cannot be built on the container builder: requires container-runtime")
+}

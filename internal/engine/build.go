@@ -14,6 +14,7 @@ import (
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/resource"
 	"github.com/autobrr/brrito/internal/state"
+	"github.com/autobrr/brrito/internal/store"
 	"github.com/autobrr/brrito/pkg/errors"
 )
 
@@ -84,6 +85,11 @@ func (e *Engine) resolveBuildSettings(i *instance, set map[string]string) (map[s
 
 	if hasPatches {
 		i.patchDir = patches
+	}
+
+	// What runs is built already, with the patches that were there then.
+	if i.asRuns {
+		return set, builder, nil
 	}
 
 	if err := e.checkPatchDir(i); err != nil {
@@ -160,7 +166,7 @@ func (e *Engine) pickBuilder(i *instance, asked string, provided []string) error
 	case asked != "" && asked == kept, asked == "" && kept != "":
 		i.builder = kept
 
-		return nil
+		return e.checkKept(i, provided)
 	case asked != "":
 		if reason := e.cannotBuild(i, asked, provided); reason != "" {
 			return errors.Invalid("instance %s cannot be built on the %s builder: %s", i.key, asked, reason)
@@ -172,6 +178,30 @@ func (e *Engine) pickBuilder(i *instance, asked string, provided []string) error
 	}
 
 	return e.firstBuilder(i, provided)
+}
+
+// checkKept refuses a change that the builder an instance keeps cannot
+// compile: the host's, for a variant value its release has no library for.
+// Left to the build, the refusal would name neither the value nor the other
+// builder. What a container requires is checked with the rest the instance
+// requires.
+func (e *Engine) checkKept(i *instance, provided []string) error {
+	if i.asRuns || i.builder != recipe.BuilderHost || maps.Equal(i.variants, i.keptVariants()) {
+		return nil
+	}
+
+	reason := e.cannotBuild(i, i.builder, provided)
+	if reason == "" {
+		return nil
+	}
+
+	refusal := "instance " + i.key.String() + " is built on the host builder, which " + reason
+
+	if slices.Contains(i.recipe.Source.Build.Builders, recipe.BuilderContainer) && e.cannotBuild(i, recipe.BuilderContainer, provided) == "" {
+		return errors.Invalid("%s: build it in a container with --set %s=%s", refusal, recipe.SetBuilder, recipe.BuilderContainer)
+	}
+
+	return errors.Invalid("%s", refusal)
 }
 
 // firstBuilder gives an instance the first of its recipe's builders the
@@ -373,6 +403,10 @@ func (e *Engine) useSources(i *instance) error {
 
 // patches reads the patches in the instance's directory.
 func (e *Engine) patches(i *instance) ([]build.Patch, error) {
+	if i.asRuns {
+		return nil, nil
+	}
+
 	patches, err := build.LoadPatches(e.host, i.patchDir, i.recipe.Name)
 	if err != nil {
 		// A file among the patches that is no patch is the user's to move.
@@ -461,6 +495,13 @@ func (e *Engine) keepBuilt(i *instance, running *resource.Artifact) error {
 		return errors.Invalid("%s: nothing can build it again, so move it to a version the recipe builds, such as %s", refusal, newest.Version)
 	}
 
+	i.runBuilt(running)
+
+	return nil
+}
+
+// runBuilt points the instance at a build state recorded, as it is.
+func (i *instance) runBuilt(running *resource.Artifact) {
 	i.bins, i.format = running.Bins, running.Format
 	i.program = &resource.BuiltArtifact{
 		App:     running.App,
@@ -469,6 +510,29 @@ func (e *Engine) keepBuilt(i *instance, running *resource.Artifact) error {
 		Dir:     running.Dir,
 		Build:   *running.Build,
 	}
+}
+
+// resolveBuilt picks the version of an instance from a build, in the lock.
+// One that is resolved as it runs is pointed at the version and the build
+// state recorded of it instead, without a look at its patches. State from
+// an apply that was cut off before its first build has none, and the
+// instance is then resolved as a new one would be, with no patches.
+func (e *Engine) resolveBuilt(i *instance, req Request) error {
+	if !i.asRuns || i.recorded == nil {
+		return e.resolveVersion(i, req)
+	}
+
+	running, err := e.recordedArtifact(i.recorded)
+	if err != nil {
+		return err
+	}
+
+	if running == nil || running.Build == nil {
+		return e.resolveVersion(i, req)
+	}
+
+	i.version = i.recorded.Version
+	i.runBuilt(running)
 
 	return nil
 }
@@ -479,8 +543,15 @@ func (e *Engine) compile(i *instance) func(ctx context.Context) (map[string]stri
 	key, spec, program := i.key, i.spec, i.program
 
 	return func(ctx context.Context) (map[string]string, error) {
+		// A version the lock dropped cannot be compiled again, and need not
+		// be while the store holds its build: a link that is gone is put
+		// back to it.
 		if spec == nil {
-			return nil, errors.New("instance %s runs %s %s, which the recipe no longer has the sources of, and %s is gone from the store: install a version the recipe builds", key, program.App, program.Version, program.Dir)
+			if _, err := e.host.Stat(program.Dir); err != nil {
+				return nil, errors.New("instance %s runs %s %s, which the recipe no longer has the sources of, and %s is gone from the store: install a version the recipe builds", key, program.App, program.Version, program.Dir)
+			}
+
+			return program.Build.Outputs, nil
 		}
 
 		// A build the store holds takes a moment, and one it lacks can take
@@ -503,10 +574,77 @@ func (e *Engine) compile(i *instance) func(ctx context.Context) (map[string]stri
 		if compiles {
 			event.Type = EventBuilt
 			e.listener(event)
+
+			if err := e.rebuilt(key, program.Dir, res.Outputs); err != nil {
+				return nil, err
+			}
 		}
 
 		return res.Outputs, nil
 	}
+}
+
+// rebuilt gives every other instance that runs the build in dir the hashes
+// of what was just compiled into it. A build is not the same bit for bit
+// twice, so one that was compiled again after its directory left the store
+// would read as altered to the instances that recorded the first.
+func (e *Engine) rebuilt(key state.Key, dir string, outputs map[string]string) error {
+	keys, err := e.state.List()
+	if err != nil {
+		return errors.Wrap(err, "could not record build: %s", dir)
+	}
+
+	for _, other := range keys {
+		if other == key {
+			continue
+		}
+
+		// The build is done and in the store. An instance whose state does
+		// not read keeps what it has, and is no reason to fail this one.
+		instance, err := e.state.FindByKey(other)
+		if err != nil {
+			continue
+		}
+
+		if err := e.follow(instance, dir, outputs); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// follow records the hashes of what dir holds now for an instance that runs
+// from it.
+func (e *Engine) follow(instance *state.Instance, dir string, outputs map[string]string) error {
+	for _, r := range instance.Resources {
+		if r.Kind != resource.KindArtifact {
+			continue
+		}
+
+		loaded, err := e.load(r)
+		if err != nil {
+			continue
+		}
+
+		theirs, ok := loaded.(*resource.Artifact)
+		if !ok || theirs.Build == nil || theirs.Dir != dir || maps.Equal(theirs.Build.Outputs, outputs) {
+			continue
+		}
+
+		theirs.Build.Outputs = outputs
+
+		attrs, err := theirs.Attrs()
+		if err != nil {
+			return errors.Wrap(err, "could not record build: %s", dir)
+		}
+
+		if err := e.record(instance, state.Resource{Kind: r.Kind, ID: r.ID, Attrs: attrs}); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // buildError adds the way out to a build the machine refused to isolate.
@@ -535,6 +673,8 @@ func (e *Engine) buildError(i *instance, err error) error {
 // it against are a package of the instance, which the step before installs,
 // where a build installs what it needs itself.
 func (e *Engine) buildFirst(ctx context.Context, plan *Plan) error {
+	built := false
+
 	for _, step := range plan.Steps {
 		artifact, ok := step.resource.(*resource.Artifact)
 		if !ok || artifact.Build == nil || (step.Action != ActionCreate && step.Action != ActionUpdate) {
@@ -543,6 +683,23 @@ func (e *Engine) buildFirst(ctx context.Context, plan *Plan) error {
 
 		if err := artifact.Fetch(ctx); err != nil {
 			return errors.Wrap(err, "could not apply instance: %s", plan.Instance.Key)
+		}
+
+		built = true
+	}
+
+	if !built {
+		return nil
+	}
+
+	// A build installs what fetches and patches its sources when the
+	// machine lacks it, ahead of the instance's own steps for the same
+	// packages. Those would then find them installed, as if by hand, and
+	// a remove would leave them.
+	for _, step := range plan.Steps {
+		p, ok := step.resource.(*resource.Package)
+		if ok && step.Action == ActionCreate && (step.ID == build.PatchPackage || step.ID == store.CAPackage) {
+			p.Claim()
 		}
 	}
 
@@ -626,6 +783,29 @@ func alter(plan *Plan) error {
 	return nil
 }
 
+// unaltered is the answer of a repair to a build that alter would report: a
+// repair found it in the store and left it, so it does not say that all is
+// well.
+func unaltered(plan *Plan) error {
+	for _, step := range plan.Steps {
+		artifact, ok := step.resource.(*resource.Artifact)
+		if !ok || step.Action != ActionNone {
+			continue
+		}
+
+		differences, err := artifact.Altered()
+		if err != nil {
+			return errors.Wrap(err, "could not check instance: %s", plan.Instance.Key)
+		}
+
+		if len(differences) > 0 {
+			return errors.New("instance %s runs a build that changed after it was made, and a repair compiles only what the store lacks: remove %s and run brrito repair again", plan.Instance.Key, artifact.Dir)
+		}
+	}
+
+	return nil
+}
+
 // Build is what status shows of an instance brrito compiled.
 type Build struct {
 	// Builder is the builder it was compiled on.
@@ -637,12 +817,18 @@ type Build struct {
 }
 
 // Summary says the build in a line, such as "built on the host, 1 patch of
-// your own". The count is of the user's patches: the recipe's are part of
-// every build of the app.
+// your own".
 func (b *Build) Summary() string {
-	where := "built on the host"
+	return "built " + b.Where()
+}
+
+// Where says where the build is compiled and with how many of the user's
+// patches, such as "in a container, no patches of your own". The recipe's
+// patches are part of every build of the app, and are not counted.
+func (b *Build) Where() string {
+	where := "on the host"
 	if b.Builder == recipe.BuilderContainer {
-		where = "built in a container"
+		where = "in a container"
 	}
 
 	switch len(b.Patches) {

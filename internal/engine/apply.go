@@ -82,6 +82,9 @@ func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
 	// whose home moved or a recipe that is gone, comes from the machine and
 	// not from the user.
 	plan, err := e.install(ctx, req)
+	if err == nil {
+		err = unaltered(plan)
+	}
 
 	return plan, errors.MarkFailed(err)
 }

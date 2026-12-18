@@ -95,11 +95,18 @@ type Request struct {
 	// them serves no route of this one. The remove of a proxy sets it for
 	// the apps it serves, and a dry run for a file that drops instances.
 	Leaving []state.Key
+
+	// asRuns resolves an instance from a build as state has it, whatever is
+	// among its patches now. What only asks where the app answers sets it.
+	asRuns bool
 }
 
 // instance is a request resolved against the recipe, the machine and what
 // state holds of an earlier apply.
 type instance struct {
+	// asRuns is the request's: the build is the one state recorded.
+	asRuns bool
+
 	key    state.Key
 	recipe *recipe.Recipe
 	// source is the kind of source the instance runs from, which the
@@ -196,6 +203,7 @@ func (e *Engine) resolveOwned(ctx context.Context, r *recipe.Recipe, req Request
 	}
 
 	i := &instance{
+		asRuns:   req.asRuns,
 		key:      key,
 		recipe:   r,
 		source:   source,
@@ -663,7 +671,7 @@ func (e *Engine) resolveProgram(i *instance, req Request) error {
 	case i.built() && (req.URL != "" || req.SHA256 != ""):
 		return errors.Invalid("instance %s is built from the sources the recipe's lock pins, and takes no url or sha256", i.key)
 	case i.built():
-		return e.resolveVersion(i, req)
+		return e.resolveBuilt(i, req)
 	// The lock pins an image by its digest, and brrito runs no other.
 	case i.contained() && (req.URL != "" || req.SHA256 != ""):
 		return errors.Invalid("instance %s runs from an image, which the recipe's lock pins, and takes no url or sha256", i.key)

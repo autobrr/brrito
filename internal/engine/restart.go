@@ -106,8 +106,10 @@ func (e *Engine) answers(ctx context.Context, instance *state.Instance) (string,
 		return "", 0, nil //nolint:nilerr // Without the recipe nothing says where the app answers.
 	}
 
-	// The request is state's, as Repair's is.
-	i, err := e.resolve(ctx, Request{Recipe: instance.Recipe, Owner: instance.Owner, Name: instance.Name})
+	// The request is state's, as Repair's is. Where an app answers does not
+	// depend on what it would be built from now, so a file that is no patch
+	// among its patches does not keep it from a restart.
+	i, err := e.resolve(ctx, Request{Recipe: instance.Recipe, Owner: instance.Owner, Name: instance.Name, asRuns: true})
 	if err != nil {
 		return "", 0, errors.MarkFailed(err)
 	}

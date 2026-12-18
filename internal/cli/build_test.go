@@ -181,7 +181,7 @@ func TestInstall_Build(t *testing.T) {
 	require.NoError(t, f.WriteFile(testBuiltPatch, []byte(testDiff), 0o644))
 
 	out := mustRun(t, a, "install", "built", "--owner", "ze0s", "--dry-run")
-	assert.Contains(t, out, "create artifact "+testBuiltLink+"\n")
+	assert.Contains(t, out, "create artifact "+testBuiltLink+"\n  build: on the host, 1 patch of your own\n")
 
 	_, err := f.Stat(desiredPath)
 	require.Error(t, err)

@@ -295,6 +295,12 @@ func (p *printer) steps(plan *engine.Plan, indent string) {
 
 		p.line("%s%s %s %s", indent, step.Action, step.Kind, step.ID)
 
+		// Which builder compiles is the machine's to pick, and one takes
+		// minutes where the other takes half an hour.
+		if step.Kind == "artifact" && plan.Build != nil {
+			p.line("%s  build: %s", indent, plan.Build.Where())
+		}
+
 		for _, difference := range step.Differences {
 			p.line("%s  %s: %s -> %s", indent, difference.Field, difference.Have, difference.Want)
 		}
