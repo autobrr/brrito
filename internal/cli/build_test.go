@@ -7,9 +7,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/v2"
 	"io"
 	"net/http"
+	"os"
 	"path"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,6 +21,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/acme"
 	builder "github.com/autobrr/brrito/internal/build"
+	"github.com/autobrr/brrito/internal/buildinfo"
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/desired"
 	"github.com/autobrr/brrito/internal/engine"
@@ -286,4 +291,161 @@ func TestInstall_Build_Failed(t *testing.T) {
 
 	assert.Empty(t, readDesired(t, f))
 	assert.Equal(t, "NAME  OWNER  RECIPE  VERSION  STATE\n", mustRun(t, a, "list"))
+}
+
+// A build with no instance writes its three files and says where, and
+// leaves the machine without an instance or an entry in brrito.toml.
+func TestBuild(t *testing.T) {
+	a, f := newBuildApp(t)
+
+	const dir = "/srv/out"
+
+	name := dir + "/built-2.0.0-" + runtime.GOARCH + "-debian-13"
+
+	out := mustRun(t, a, "build", "built", "--set", "builder=host", "--out-dir", dir)
+
+	got := lines(out)
+	require.Len(t, got, 4)
+
+	id := strings.TrimSuffix(path.Base(strings.Fields(got[0])[len(strings.Fields(got[0]))-1]), ".log")
+
+	assert.Equal(t, []string{
+		"build " + id + " on the host builder, which can take a while: its output goes to " + buildLogDir + "/built/" + id + ".log",
+		"wrote " + name + ".tar.gz",
+		"wrote " + name + ".tar.gz.sha256",
+		"wrote " + name + ".manifest.json",
+	}, got)
+
+	archive := readFile(t, f, name+".tar.gz")
+	sum := sha256.Sum256([]byte(archive))
+
+	assert.Equal(t, hex.EncodeToString(sum[:])+"  "+path.Base(name)+".tar.gz\n", readFile(t, f, name+".tar.gz.sha256"))
+
+	manifest := readFile(t, f, name+".manifest.json")
+	assert.Contains(t, manifest, `"sha256": "`+hex.EncodeToString(sum[:])+`"`)
+	assert.Contains(t, manifest, `"id": "`+id+`"`)
+	assert.Contains(t, manifest, `"version": "`+buildinfo.Version+`"`)
+
+	assert.Equal(t, "NAME  OWNER  RECIPE  VERSION  STATE\n", mustRun(t, a, "list"))
+
+	_, err := f.Stat(desiredPath)
+	require.Error(t, err)
+
+	// The store has the build now, and the files come from there.
+	out = mustRun(t, a, "build", "built", "--version", "2.0.0", "--arch", runtime.GOARCH, "--set", "builder=host", "--out-dir", dir)
+	assert.Equal(t, "build "+id+" is in the store already, and was not compiled again", lines(out)[0])
+	assert.Equal(t, archive, readFile(t, f, name+".tar.gz"))
+
+	// A program gets one value for a build from the store, and no line of
+	// text beside it.
+	assert.JSONEq(t, `{
+  "id": "`+id+`",
+  "compiled": false,
+  "archive": "`+name+`.tar.gz",
+  "checksum": "`+name+`.tar.gz.sha256",
+  "manifest": "`+name+`.manifest.json",
+  "sha256": "`+hex.EncodeToString(sum[:])+`",
+  "size": `+strconv.Itoa(len(archive))+`
+}`, mustRun(t, a, "build", "built", "--set", "builder=host", "--out-dir", dir, "--output=json"))
+
+	// And an instance of the same inputs installs from it.
+	out = mustRun(t, a, "install", "built", "--owner", "ze0s")
+	assert.NotContains(t, out, "which can take a while")
+	assert.Equal(t, "built", readFile(t, f, testBuiltLink+"/bin/demo"))
+}
+
+// A directory given by a relative path is the one under where brrito runs.
+func TestBuild_RelativeOutput(t *testing.T) {
+	a, f := newBuildApp(t)
+
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+
+	out := mustRun(t, a, "build", "built", "--set", "builder=host", "--out-dir", "out/")
+	assert.Contains(t, out, "wrote "+wd+"/out/built-2.0.0-"+runtime.GOARCH+"-debian-13.tar.gz\n")
+
+	_, err = f.Stat(wd + "/out/built-2.0.0-" + runtime.GOARCH + "-debian-13.manifest.json")
+	require.NoError(t, err)
+}
+
+func TestBuild_Refused(t *testing.T) {
+	other := "arm64"
+	if runtime.GOARCH == other {
+		other = "amd64"
+	}
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no_output", []string{"build", "built"}, "build writes files and needs --out-dir, a directory for them"},
+		{"no_recipe", []string{"build", "--out-dir", "/srv/out"}, "accepts 1 arg(s), received 0"},
+		{"set_twice", []string{"build", "built", "--set", "builder=host", "--set", "builder=host", "--out-dir", "/srv/out"}, "invalid --set 'builder=host': 'builder' is set twice"},
+		{"container_by_default", []string{"build", "built", "--out-dir", "/srv/out"}, "recipe built does not build on the container builder, which brrito build takes unless told otherwise: build it with --set builder=host"},
+		{"another_architecture", []string{"build", "built", "--set", "builder=host", "--arch", other, "--out-dir", "/srv/out"}, "so it cannot build for '" + other + "'"},
+		{"input", []string{"build", "built", "--set", "builder=host", "--set", "port=7000", "--out-dir", "/srv/out"}, "'port' is an input of an instance of built, and a build has no instance"},
+		{"output_is_no_directory", []string{"build", "built", "--set", "builder=host", "--out-dir", "/srv/out", "--output", "/srv/out"}, "unsupported output '/srv/out': must be text or json"},
+		{"owner", []string{"build", "built", "--owner", "ze0s", "--out-dir", "/srv/out"}, "unknown flag: --owner"},
+		{"version", []string{"build", "built", "--set", "builder=host", "--version", "9.9.9", "--out-dir", "/srv/out"}, "the lock of built has no version 9.9.9"},
+		{"output_in_the_store", []string{"build", "built", "--set", "builder=host", "--out-dir", storeDir + "/built/out"}, "--out-dir '" + storeDir + "/built/out' is inside " + storeDir + ", which is brrito's own: name a directory outside it"},
+		{"output_is_the_work_directory", []string{"build", "built", "--set", "builder=host", "--out-dir", buildDir + "/tree/out"}, "is inside " + stateDir + ", which is brrito's own"},
+		{"output_is_the_state_directory", []string{"build", "built", "--set", "builder=host", "--out-dir", stateDir + "/"}, "is inside " + stateDir + ", which is brrito's own"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, f := newBuildApp(t)
+
+			_, err := run(t, a, tt.args...)
+			require.ErrorContains(t, err, tt.want)
+			assert.Equal(t, exitInvalid, exitCode(err))
+
+			_, err = f.Stat("/srv/out")
+			require.Error(t, err)
+		})
+	}
+}
+
+// A build that fails is a failure of the machine's, with the log named,
+// and writes no file.
+func TestBuild_Failed(t *testing.T) {
+	a, f := newBuildApp(t)
+
+	f.OnIsolated(func(context.Context, []string) (string, int) { return "make: *** [all] Error 2\n", 2 })
+
+	_, err := run(t, a, "build", "built", "--set", "builder=host", "--out-dir", "/srv/out")
+	require.ErrorContains(t, err, "could not build built 2.0.0, the log is "+buildLogDir+"/built/2.0.0-")
+	assert.Equal(t, exitFailed, exitCode(err))
+
+	names, err := f.ReadDir("/srv/out")
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
+// A run that compiles says so in its JSON result, with the log.
+func TestBuild_JSON(t *testing.T) {
+	a, f := newBuildApp(t)
+
+	out := mustRun(t, a, "build", "built", "--set", "builder=host", "--out-dir", "/srv/out", "-o", "json")
+
+	// The events of the compile come first, as an install's do, and the
+	// result is the last line.
+	got3 := lines(out)
+	require.Len(t, got3, 3)
+	assert.Contains(t, got3[0], `"type":"build"`)
+	assert.Contains(t, got3[1], `"type":"built"`)
+
+	var got builtJSON
+
+	require.NoError(t, json.Unmarshal([]byte(got3[2]), &got))
+	assert.True(t, got.Compiled)
+	assert.Equal(t, buildLogDir+"/built/"+got.ID+".log", got.Log)
+	assert.Equal(t, "/srv/out/built-2.0.0-"+runtime.GOARCH+"-debian-13.tar.gz", got.Archive)
+
+	archive := readFile(t, f, got.Archive)
+	sum := sha256.Sum256([]byte(archive))
+
+	assert.Equal(t, hex.EncodeToString(sum[:]), got.SHA256)
+	assert.Equal(t, int64(len(archive)), got.Size)
 }

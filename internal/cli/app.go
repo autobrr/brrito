@@ -51,6 +51,7 @@ type engineService interface {
 	Repair(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Doctor(ctx context.Context, key state.Key) (*engine.Plan, error)
 	Renew(ctx context.Context) ([]*engine.Plan, error)
+	Export(ctx context.Context, req engine.ExportRequest) (*engine.Export, error)
 	Restart(ctx context.Context, key state.Key) error
 	Remove(ctx context.Context, key state.Key, purge bool) error
 	CheckRemove(key state.Key, gone []state.Key) error
