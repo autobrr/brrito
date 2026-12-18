@@ -216,7 +216,7 @@ func (s *Store) AddBuild(ctx context.Context, b Build, out string) (_ string, er
 		return "", errors.New("could not add build: %s %s: the build's output %s is not a directory", b.App, b.Version, out)
 	}
 
-	partial := dir + ".partial"
+	partial := dir + partialSuffix
 
 	// A run that was killed may have left one.
 	if err = s.files.RemoveAll(partial); err != nil {

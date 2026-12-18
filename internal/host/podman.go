@@ -2,9 +2,12 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/autobrr/brrito/pkg/errors"
@@ -38,6 +41,14 @@ const (
 // ErrNoPodman reports a machine without a Podman that runs a container from
 // a Quadlet file: none at all, or one from before 4.4.
 var ErrNoPodman = errors.Sentinel("podman 4.4 or later is not installed")
+
+// ErrImageInUse reports an image that a container was made of, running or
+// not, which Podman removes only by force.
+var ErrImageInUse = errors.Sentinel("image is in use by a container")
+
+// What podman image rm says of an image whose layers it deleted. One that
+// has another name only loses the name it was removed by.
+const podmanDeleted = "Deleted: "
 
 // ImageExists reports whether the machine's container storage holds an
 // image. The reference names it with a digest, and may name a tag too, which
@@ -75,6 +86,108 @@ func (l *Local) PullImage(ctx context.Context, reference string) error {
 		return errors.Wrap(ErrNoPodman, "could not pull image: %s", reference)
 	default:
 		return errors.Wrap(err, "could not pull image: %s", reference)
+	}
+}
+
+// ImageSize returns the size of an image in the machine's container
+// storage, in bytes, as Podman gives it. Layers it shares with another
+// image count in full for both.
+func (l *Local) ImageSize(ctx context.Context, reference string) (int64, error) {
+	out, err := l.inspectImage(ctx, reference, "{{.Size}}")
+	if err != nil {
+		return 0, errors.Wrap(err, "could not read size of image: %s", reference)
+	}
+
+	size, err := strconv.ParseInt(out, 10, 64)
+	if err != nil {
+		return 0, errors.New("could not read size of image: %s: podman answered '%s'", reference, out)
+	}
+
+	return size, nil
+}
+
+// ImageTags returns the tags of an image in the machine's container
+// storage, as busybox:latest is one. A pull by digest, which is how brrito
+// pulls, gives an image none, so a tag is a name someone else gave it.
+func (l *Local) ImageTags(ctx context.Context, reference string) ([]string, error) {
+	out, err := l.inspectImage(ctx, reference, "{{json .RepoTags}}")
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read tags of image: %s", reference)
+	}
+
+	var tags []string
+
+	if err := json.Unmarshal([]byte(out), &tags); err != nil {
+		return nil, errors.New("could not read tags of image: %s: podman answered '%s'", reference, out)
+	}
+
+	return tags, nil
+}
+
+// ImageInUse reports whether a container was made of an image in the
+// machine's container storage, running or stopped, by Podman or by another
+// tool that shares the storage.
+func (l *Local) ImageInUse(ctx context.Context, reference string) (bool, error) {
+	id, err := l.inspectImage(ctx, reference, "{{.Id}}")
+	if err != nil {
+		return false, errors.Wrap(err, "could not read containers of image: %s", reference)
+	}
+
+	res, err := l.Run(ctx, Command{Name: l.podman, Args: []string{"ps", "--all", "--external", "--no-trunc", "--format", "{{.ImageID}}"}})
+	if err != nil {
+		return false, errors.Wrap(podmanErr(ctx, err), "could not read containers of image: %s", reference)
+	}
+
+	return id != "" && slices.Contains(strings.Fields(res.Stdout), id), nil
+}
+
+// inspectImage returns one line of what Podman knows of an image.
+func (l *Local) inspectImage(ctx context.Context, reference, format string) (string, error) {
+	res, err := l.Run(ctx, Command{Name: l.podman, Args: []string{"image", "inspect", "--format", format, reference}})
+	if err != nil {
+		return "", podmanErr(ctx, err)
+	}
+
+	return strings.TrimSpace(res.Stdout), nil
+}
+
+// podmanErr names why a run of Podman failed: the caller gave up, or the
+// machine has no Podman.
+func podmanErr(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err() //nolint:wrapcheck // The caller says what it asked of Podman.
+	case errors.Is(err, fs.ErrNotExist):
+		return ErrNoPodman //nolint:wrapcheck // As above.
+	default:
+		return err
+	}
+}
+
+// RemoveImage removes an image from the machine's container storage, and
+// never by force. It reports whether the image went. It did not when the
+// storage has none of the name, and when the image has another name too, a
+// tag someone gave it: Podman then drops the name it was asked by and keeps
+// the image. An image a container was made of stays, with an error that
+// matches ErrImageInUse.
+func (l *Local) RemoveImage(ctx context.Context, reference string) (bool, error) {
+	res, err := l.Run(ctx, Command{Name: l.podman, Args: []string{"image", "rm", reference}})
+
+	switch {
+	case err == nil:
+		return strings.Contains(res.Stdout, podmanDeleted), nil
+	case ctx.Err() != nil:
+		return false, errors.Wrap(ctx.Err(), "could not remove image: %s", reference)
+	case errors.Is(err, fs.ErrNotExist):
+		return false, errors.Wrap(ErrNoPodman, "could not remove image: %s", reference)
+	// Podman answers 1 for an image it does not have, and 2 for one a
+	// container uses.
+	case res.ExitCode == 1:
+		return false, nil
+	case res.ExitCode == 2:
+		return false, errors.Wrap(ErrImageInUse, "could not remove image: %s", reference)
+	default:
+		return false, errors.Wrap(err, "could not remove image: %s", reference)
 	}
 }
 

@@ -11,5 +11,6 @@ Interim documentation for brrito until a dedicated documentation site exists.
   - [Caddy](caddy.md): install, system user, automatic HTTPS, Caddyfile and admin socket.
 - [Containers and Podman](containers.md): installing Podman, running apps with `--source image`, mounts, permissions and networking.
 - [Building from source](builds.md): `--source build`, the container and host builders, your own patches, and upgrades of a patched build.
+- [Freeing disk space (`brrito gc`)](gc.md): what gc removes, keeps and leaves alone, and images pulled before gc existed.
 - [Configuration (`brrito.toml`)](config.md): `/etc/brrito/brrito.toml`, `brrito apply`, unattended setup and file security checks.
 - [Exit status](exit-status.md): exit codes `0`, `1` and `2` for scripting.

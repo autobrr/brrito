@@ -49,13 +49,12 @@ type runner interface {
 // it changed, but for a hook that fails on an instance that was there before
 // it: see HookError.
 func (e *Engine) Install(ctx context.Context, req Request) (*Plan, error) {
-	unlock, err := e.state.Lock()
+	unlock, err := e.lock("could not start apply")
 	if err != nil {
-		return nil, errors.Wrap(err, "could not start apply")
+		return nil, err
 	}
 
-	// The kernel drops the lock with the process, so a failed unlock costs nothing.
-	defer func() { _ = unlock() }()
+	defer unlock()
 
 	return e.install(ctx, req)
 }
@@ -63,12 +62,12 @@ func (e *Engine) Install(ctx context.Context, req Request) (*Plan, error) {
 // Repair applies an instance again as state holds it, which puts back what
 // was deleted or changed on the machine since.
 func (e *Engine) Repair(ctx context.Context, key state.Key) (*Plan, error) {
-	unlock, err := e.state.Lock()
+	unlock, err := e.lock("could not start apply")
 	if err != nil {
-		return nil, errors.Wrap(err, "could not start apply")
+		return nil, err
 	}
 
-	defer func() { _ = unlock() }()
+	defer unlock()
 
 	// State is read under the lock. Read before it, a remove that ran in
 	// between would go unseen, and the repair would install the instance

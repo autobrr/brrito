@@ -23,7 +23,7 @@ const maxLinkHops = 40
 // directory is built under another name and renamed once it is complete and
 // on disk, so a directory with an artifact's name always holds all of it.
 func (s *Store) unpack(ctx context.Context, a Artifact, archive, dir string) (err error) {
-	partial := dir + ".partial"
+	partial := dir + partialSuffix
 
 	// A run that was killed may have left one.
 	if err = s.files.RemoveAll(partial); err != nil {

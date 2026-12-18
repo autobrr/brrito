@@ -104,7 +104,7 @@ A build runs one compiler per CPU, and the larger files of libtorrent and qBitto
 - The log of each build is in `/var/lib/brrito/builds/<app>/`.
 - A build needs a few GB of free space in `/var/lib/brrito/cache` while it runs, and frees it when it ends.
 
-brrito has no command yet that cleans these up.
+`sudo brrito gc` removes the builds no instance runs, their logs and the source tarballs. The next build then downloads its sources again. See [Freeing disk space](gc.md).
 
 ## `brrito.toml`
 
