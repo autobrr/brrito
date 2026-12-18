@@ -433,6 +433,23 @@ func testAutobrr(t *testing.T, src source) {
 		brrito(t, instance, "remove", "autobrr", "--purge")
 		sh(t, instance, "! test -e "+autobrrConfig)
 
+		// A remove leaves the artifacts and the images for the next install.
+		// A gc takes what brrito put there, now that no instance uses it.
+		if src == image {
+			sh(t, instance, "grep --quiet 'sha256:' /var/lib/brrito/images.json")
+
+			swept := brrito(t, instance, "gc")
+			assert.Contains(t, swept, "removed image ghcr.io/autobrr/autobrr@sha256:")
+			assert.NotContains(t, swept, "left image")
+			assert.Empty(t, strings.TrimSpace(sh(t, instance, "podman images --quiet")))
+			sh(t, instance, "! grep 'sha256:' /var/lib/brrito/images.json")
+		} else {
+			assert.Contains(t, brrito(t, instance, "gc"), "removed artifact /opt/brrito/store/autobrr/")
+			assert.Empty(t, sh(t, instance, "ls -A /opt/brrito/store"))
+		}
+
+		assert.Contains(t, brrito(t, instance, "gc"), "nothing to remove")
+
 		src.leave(t, instance)
 
 		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
@@ -446,12 +463,13 @@ func testAutobrr(t *testing.T, src source) {
 		assert.Equal(t, brokenLinks, sh(t, instance, "find /etc/systemd/system -xtype l | sort"))
 
 		// What brrito keeps for itself: the locks, the place for instances,
-		// downloads and artifacts for the next install, and a brrito.toml that
-		// lists no app. An image is Podman's to keep, so an install from one
-		// downloads nothing.
-		own := "cache\ndesired.lock\ninstances\nlock"
+		// downloads and artifacts for the next install, the record of the
+		// images it pulled, which a machine that pulled none has too, and a
+		// brrito.toml that lists no app. An image is Podman's to keep, so an
+		// install from one downloads nothing.
+		own := "cache\ndesired.lock\nimages.json\ninstances\nlock"
 		if src == image {
-			own = "desired.lock\ninstances\nlock"
+			own = "desired.lock\nimages.json\ninstances\nlock"
 		}
 
 		assert.Equal(t, own, sh(t, instance, "ls -A /var/lib/brrito"))
