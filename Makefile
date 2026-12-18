@@ -9,11 +9,11 @@ E2E_IMAGES  ?= images:debian/13 images:ubuntu/24.04
 # Set to 1 to launch virtual machines in place of system containers.
 E2E_VM      ?=
 # Set to native, container or build to run the e2e tests of that runtime
-# alone. CI runs each in a job of its own, with half an hour for it, and an
+# alone. CI runs each in a job of its own, with 45 minutes for it, and an
 # hour for the tests that compile an app. A run of all three gets two hours.
 # E2E_TIMEOUT sets another limit, as the container builder needs.
 E2E_RUNTIME ?=
-E2E_TIMEOUT ?= $(if $(E2E_RUNTIME),$(if $(filter build,$(E2E_RUNTIME)),60m,30m),120m)
+E2E_TIMEOUT ?= $(if $(E2E_RUNTIME),$(if $(filter build,$(E2E_RUNTIME)),60m,45m),120m)
 # The builder a test that compiles an app uses, host or container. The host
 # builder needs a machine whose systemd shuts a unit in, which is a virtual
 # machine: E2E_VM=1. The container builder takes more than twice as long.

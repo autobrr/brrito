@@ -197,10 +197,10 @@ jobs:
     name: e2e (${{ matrix.machine.name }}, ${{ matrix.runtime }})
     # GitHub's Linux runners have /dev/kvm, which the VM job needs.
     runs-on: ubuntu-24.04
-    # Above the time `make e2e` gives the tests of one runtime, 30 minutes
+    # Above the time `make e2e` gives the tests of one runtime, 45 minutes
     # or 60 for build, so a test that hangs ends with go's stack dump and not
-    # with the job cut off.
-    timeout-minutes: ${{ matrix.runtime == 'build' && 65 || 35 }}
+    # with the job cut off. The native tests take 31 minutes in a VM.
+    timeout-minutes: ${{ matrix.runtime == 'build' && 65 || 50 }}
     strategy:
       fail-fast: false
       matrix:
