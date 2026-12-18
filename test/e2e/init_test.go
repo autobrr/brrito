@@ -118,7 +118,7 @@ func TestInit(t *testing.T) {
 	step(t, "first_run", func(t *testing.T) {
 		out := initRun(t, instance,
 			owner,         // the owner: nobody ran sudo, so there is none to offer
-			"4", initDone, // qui
+			"5", initDone, // qui
 			initEnter, // behind nginx, the first proxy, and the default for an app with a route
 			initEnter, // the login's user, brrito
 			initEnter, // no domain, so no email is asked for
@@ -174,7 +174,7 @@ recipe = 'nginx'`, "nginx", "qui")
 	step(t, "second_run", func(t *testing.T) {
 		out := initRun(t, instance,
 			initEnter,          // the owner the file has
-			"1", "4", initDone, // autobrr on, qui off
+			"1", "5", initDone, // autobrr on, qui off
 			initEnter, // nginx stays
 			initEnter, // as does its user
 			initEnter, // and no domain
