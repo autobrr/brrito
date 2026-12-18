@@ -51,7 +51,7 @@ This deletes every image no container uses, including your own and the images of
 
 ## Running gc while something else runs
 
-gc takes the same lock as `install`, `upgrade`, `apply` and `remove`. If one of them is running, gc exits with an error and removes nothing. Run it again afterwards.
+gc takes the same lock as `install`, `upgrade`, `apply`, `remove` and `build`. If one of them is running, gc exits with an error and removes nothing. Run it again afterwards.
 
 ## Sizes
 

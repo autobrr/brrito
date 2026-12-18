@@ -177,6 +177,7 @@ With `--output json`, the last line `brrito build` prints is the result:
 `brrito build` puts the build in brrito's store at `/opt/brrito/store/<recipe>/<build id>`, as an install does, and packs the archive from there.
 
 - If the store already holds the build, brrito does not compile again. It says so and writes the files from the store.
+- No instance uses the build, so [`sudo brrito gc`](gc.md) removes it from the store, with its sources, its log and the image it was built in. The files in `--out-dir` are yours, and gc does not touch them. Until a gc runs, a second `brrito build` reuses the stored build.
 - brrito packs a stored build as it is on disk. If an installed instance runs that build and its programs no longer match what brrito recorded at install, `brrito build` refuses and names the directory to remove. For a build no instance runs, brrito has no record to compare with. Publish only archives from a run that compiled: one that printed the `build … on the … builder` line, or `"compiled": true` with `--output json`.
 - An instance with the same version, variants, builder and patches then installs with `--source build` without compiling.
 - The build log is `/var/lib/brrito/builds/<recipe>/<build id>.log`. brrito prints the path before it compiles.

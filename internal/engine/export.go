@@ -151,13 +151,12 @@ type ManifestBrrito struct {
 // It builds in a container unless the request sets the other builder. It
 // compiles for the machine it runs on alone.
 func (e *Engine) Export(ctx context.Context, req ExportRequest) (*Export, error) {
-	unlock, err := e.state.Lock()
+	unlock, err := e.lock("could not start build")
 	if err != nil {
-		return nil, errors.Wrap(err, "could not start build")
+		return nil, err
 	}
 
-	// The kernel drops the lock with the process, so a failed unlock costs nothing.
-	defer func() { _ = unlock() }()
+	defer unlock()
 
 	r, err := e.recipes.FindByName(req.Recipe)
 	if err != nil {
