@@ -35,7 +35,9 @@ func (r Route) caddyDenied() string {
 // The base URL is taken off the path, which then names a file in the
 // directory, and Caddy never serves one outside it. A directory is asked
 // for its index.php, after a redirect to its path with the slash where the
-// path came without. A script runs when the path ends in .php, holds .php
+// path came without. The redirect starts with the base URL as brrito
+// writes it, and never with the path as the client did: that one can start
+// with two slashes, which a browser reads as the name of another host. A script runs when the path ends in .php, holds .php
 // nowhere else in any case, and names a file: Caddy splits the path at the
 // first .php to find the script, and the path then has one place to split
 // at, its end. Any other path that ends in .php, in any case and with
@@ -62,7 +64,7 @@ func (r Route) caddyPHP(indent string, ordered bool) string {
 		"\tnot path */",
 		"\tfile {path}/index.php",
 		"}",
-		"redir @directory {http.request.orig_uri.path}/{?query} 301",
+		"redir @directory " + base + "{path}/{?query} 301",
 		"",
 		"@index {",
 		"\tpath */",
@@ -76,6 +78,7 @@ func (r Route) caddyPHP(indent string, ordered bool) string {
 		"\tfile {path}",
 		"}",
 		"reverse_proxy @script unix/" + r.PHP.Socket + " {",
+		"\theader_up X-Real-IP {remote_host}",
 		"\ttransport fastcgi {",
 		"\t\tsplit .php",
 		"\t\tenv SCRIPT_NAME " + base + "{path}",

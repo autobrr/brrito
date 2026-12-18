@@ -119,7 +119,7 @@ sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
 const phpServer = `<?php
 header('Content-Type: application/json');
 $told = [];
-foreach (['SCRIPT_NAME', 'SCRIPT_FILENAME', 'REQUEST_URI', 'DOCUMENT_ROOT', 'PATH_INFO', 'HTTP_AUTHORIZATION', 'PHP_AUTH_USER', 'REMOTE_USER', 'HTTP_PROXY', 'HTTP_X_FORWARDED_FOR', 'QUERY_STRING'] as $name) {
+foreach (['SCRIPT_NAME', 'SCRIPT_FILENAME', 'REQUEST_URI', 'DOCUMENT_ROOT', 'PATH_INFO', 'HTTP_AUTHORIZATION', 'PHP_AUTH_USER', 'REMOTE_USER', 'HTTP_PROXY', 'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_REAL_IP', 'QUERY_STRING'] as $name) {
     $told[$name] = $_SERVER[$name] ?? '';
 }
 $told['user'] = posix_getpwuid(posix_geteuid())['name'];
@@ -257,6 +257,15 @@ func phpProxy(t *testing.T, e *Engine, name string) *recipe.Recipe {
 func phpAsk(t *testing.T, method, path string, login bool, headers ...string) (int, string) {
 	t.Helper()
 
+	code, body, _ := phpSend(t, method, path, login, headers...)
+
+	return code, body
+}
+
+// phpSend is phpAsk with the headers of the answer.
+func phpSend(t *testing.T, method, path string, login bool, headers ...string) (int, string, http.Header) {
+	t.Helper()
+
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 
 	conn, err := dialer.DialContext(t.Context(), "tcp", "127.0.0.1:80")
@@ -292,7 +301,7 @@ func phpAsk(t *testing.T, method, path string, login bool, headers ...string) (i
 	answer, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 
-	return response.StatusCode, string(answer)
+	return response.StatusCode, string(answer), response.Header
 }
 
 // phpTold asks a script that prints what PHP was told of the request.
@@ -392,8 +401,12 @@ func TestRoutePHP_Local(t *testing.T) {
 		assert.Empty(t, told["HTTP_PROXY"], "a Proxy header would steer the requests PHP makes itself")
 
 		// The address the proxy saw is the last, whatever the client claims.
-		told = phpTold(t, http.MethodGet, "/phpdemo/server.php", true, "X-Forwarded-For: 192.0.2.1")
+		told = phpTold(t, http.MethodGet, "/phpdemo/server.php", true,
+			"X-Forwarded-For: 192.0.2.1", "X-Real-IP: 192.0.2.1", "X-Forwarded-Host: example.org", "X-Forwarded-Proto: https")
 		assert.Regexp(t, `(^|, )127\.0\.0\.1$`, told["HTTP_X_FORWARDED_FOR"])
+		assert.Equal(t, "127.0.0.1", told["HTTP_X_REAL_IP"])
+		assert.Equal(t, "localhost", told["HTTP_X_FORWARDED_HOST"])
+		assert.Equal(t, "http", told["HTTP_X_FORWARDED_PROTO"])
 	})
 
 	// FastCGI has no login: whoever reaches PHP-FPM names the file it runs,
@@ -449,8 +462,18 @@ func TestRoutePHP_Local(t *testing.T) {
 
 		// A directory asked for without its slash is sent on to it.
 		for _, path := range []string{"/phpdemo", "/phpdemo/app"} {
-			code, _ = phpAsk(t, http.MethodGet, path, true)
+			code, _, header := phpSend(t, http.MethodGet, path+"?a=1", true)
 			assert.Equal(t, http.StatusMovedPermanently, code, path)
+			assert.Equal(t, path+"/?a=1", header.Get("Location"), path)
+		}
+
+		// A path can start as the name of another host does, and what a
+		// proxy sends a browser on to never does.
+		for _, path := range []string{"//phpdemo/app", "//example.org/../phpdemo/app", "/%5cexample.org/../phpdemo/app", "/%2fexample.org/../phpdemo/app"} {
+			_, _, header := phpSend(t, http.MethodGet, path, true)
+			if location := header.Get("Location"); location != "" {
+				assert.Regexp(t, `^/phpdemo/`, location, path)
+			}
 		}
 
 		code, _ = phpAsk(t, http.MethodGet, "/phpdemo/missing.txt", true)

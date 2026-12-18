@@ -170,8 +170,9 @@ func (r Route) nginxFile(b *strings.Builder, path, refuse string) {
 //
 // The parameters are the ones nginx ships as fastcgi_params, written out
 // since that file differs from one release to the next. PHP gets the Host
-// the client named, and the client's address after what X-Forwarded-For
-// came with, as the app of any other route does. The Proxy header is kept
+// the client named, and the X-Real-IP and X-Forwarded headers as nginx
+// sets them, as the app of any other route does, and none as a client
+// wrote them. The Proxy header is kept
 // from it, as an HTTP client in PHP would take it for the proxy to send its
 // own requests through.
 func (r Route) nginxScript(script, authorization string) string {
@@ -206,7 +207,10 @@ func (r Route) nginxScript(script, authorization string) string {
     fastcgi_param SERVER_NAME $host;
     fastcgi_param REDIRECT_STATUS 200;
     fastcgi_param HTTP_PROXY "";
+    fastcgi_param HTTP_X_REAL_IP $remote_addr;
     fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
+    fastcgi_param HTTP_X_FORWARDED_HOST $http_host;
+    fastcgi_param HTTP_X_FORWARDED_PROTO $scheme;
 ` + authorization + `
     # A script that sends a file or events sends them as they come, over
     # a connection that can stay quiet for a long time.

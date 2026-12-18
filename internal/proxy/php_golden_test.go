@@ -55,7 +55,10 @@ location /rutorrent/ {
         fastcgi_param SERVER_NAME $host;
         fastcgi_param REDIRECT_STATUS 200;
         fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_REAL_IP $remote_addr;
         fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
+        fastcgi_param HTTP_X_FORWARDED_HOST $http_host;
+        fastcgi_param HTTP_X_FORWARDED_PROTO $scheme;
 
         # The login is the proxy's, and the app has no use for it.
         fastcgi_param HTTP_AUTHORIZATION "";
@@ -139,7 +142,10 @@ location /rutorrent/api/ {
         fastcgi_param SERVER_NAME $host;
         fastcgi_param REDIRECT_STATUS 200;
         fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_REAL_IP $remote_addr;
         fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
+        fastcgi_param HTTP_X_FORWARDED_HOST $http_host;
+        fastcgi_param HTTP_X_FORWARDED_PROTO $scheme;
 
         # The proxy's login is kept from the app, and any other credentials
         # are for it.
@@ -189,7 +195,10 @@ location = /rutorrent/rss.php {
     fastcgi_param SERVER_NAME $host;
     fastcgi_param REDIRECT_STATUS 200;
     fastcgi_param HTTP_PROXY "";
+    fastcgi_param HTTP_X_REAL_IP $remote_addr;
     fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
+    fastcgi_param HTTP_X_FORWARDED_HOST $http_host;
+    fastcgi_param HTTP_X_FORWARDED_PROTO $scheme;
 
     # The proxy's login is kept from the app, and any other credentials
     # are for it.
@@ -251,7 +260,10 @@ location /rutorrent/rss.php/ {
         fastcgi_param SERVER_NAME $host;
         fastcgi_param REDIRECT_STATUS 200;
         fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_REAL_IP $remote_addr;
         fastcgi_param HTTP_X_FORWARDED_FOR $proxy_add_x_forwarded_for;
+        fastcgi_param HTTP_X_FORWARDED_HOST $http_host;
+        fastcgi_param HTTP_X_FORWARDED_PROTO $scheme;
 
         # The proxy's login is kept from the app, and any other credentials
         # are for it.
@@ -303,7 +315,7 @@ handle /rutorrent/* {
 						not path */
 						file {path}/index.php
 					}
-					redir @directory {http.request.orig_uri.path}/{?query} 301
+					redir @directory /rutorrent{path}/{?query} 301
 
 					@index {
 						path */
@@ -317,6 +329,7 @@ handle /rutorrent/* {
 						file {path}
 					}
 					reverse_proxy @script unix//run/brrito-rutorrent/php.sock {
+						header_up X-Real-IP {remote_host}
 						transport fastcgi {
 							split .php
 							env SCRIPT_NAME /rutorrent{path}
@@ -361,7 +374,7 @@ handle /rutorrent/* {
 						not path */
 						file {path}/index.php
 					}
-					redir @directory {http.request.orig_uri.path}/{?query} 301
+					redir @directory /rutorrent{path}/{?query} 301
 
 					@index {
 						path */
@@ -375,6 +388,7 @@ handle /rutorrent/* {
 						file {path}
 					}
 					reverse_proxy @script unix//run/brrito-rutorrent/php.sock {
+						header_up X-Real-IP {remote_host}
 						transport fastcgi {
 							split .php
 							env SCRIPT_NAME /rutorrent{path}
@@ -412,7 +426,7 @@ handle /rutorrent/* {
 				not path */
 				file {path}/index.php
 			}
-			redir @directory {http.request.orig_uri.path}/{?query} 301
+			redir @directory /rutorrent{path}/{?query} 301
 
 			@index {
 				path */
@@ -426,6 +440,7 @@ handle /rutorrent/* {
 				file {path}
 			}
 			reverse_proxy @script unix//run/brrito-rutorrent/php.sock {
+				header_up X-Real-IP {remote_host}
 				transport fastcgi {
 					split .php
 					env SCRIPT_NAME /rutorrent{path}
