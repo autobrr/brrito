@@ -14,3 +14,12 @@ const challengePath = "/.well-known/acme-challenge/"
 func ChallengeFile(token string) string {
 	return ChallengeDir + "/" + token
 }
+
+// LocalChallengeURL is where the proxy on this machine hands out the answer
+// for a token, asked over loopback. Port 80 is the one the authority asks
+// on. The request names no host, and the server that takes it is the one
+// for 127.0.0.1: brrito's, the default on port 80, unless the machine has a
+// server that listens on 127.0.0.1 or is named so.
+func LocalChallengeURL(token string) string {
+	return "http://127.0.0.1" + challengePath + token
+}

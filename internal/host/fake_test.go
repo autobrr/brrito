@@ -150,6 +150,42 @@ func TestFake_HTTPStatus(t *testing.T) {
 	assert.Equal(t, 200, status)
 }
 
+func TestFake_ServeDir(t *testing.T) {
+	f := NewFake()
+	f.OnHTTP(func(string) (int, error) { return 503, nil })
+	f.ServeDir("http://127.0.0.1/files/", "/srv/files")
+	f.ServeDir("http://127.0.0.1/files/sub/", "/srv/other")
+
+	require.NoError(t, f.MkdirAll("/srv/files/sub", 0o755))
+	require.NoError(t, f.MkdirAll("/srv/other", 0o755))
+	require.NoError(t, f.WriteFile("/srv/files/there", []byte("x"), 0o644))
+	require.NoError(t, f.WriteFile("/srv/files/sub/hidden", []byte("x"), 0o644))
+	require.NoError(t, f.WriteFile("/srv/other/elsewhere", []byte("x"), 0o644))
+	require.NoError(t, f.WriteFile("/srv/secret", []byte("x"), 0o600))
+
+	for url, want := range map[string]int{
+		"http://127.0.0.1/files/there":         200,
+		"http://127.0.0.1/files/there?q=1":     200,
+		"http://127.0.0.1/files/%74here":       200,
+		"http://127.0.0.1/files/missing":       404,
+		"http://127.0.0.1/files/sub":           404,
+		"http://127.0.0.1/files/../secret":     404,
+		"http://127.0.0.1/files/sub/elsewhere": 200,
+		"http://127.0.0.1/files/sub/hidden":    404,
+		"http://127.0.0.1/other":               503,
+	} {
+		status, err := f.HTTPStatus(t.Context(), url)
+		require.NoError(t, err, url)
+		assert.Equal(t, want, status, url)
+	}
+
+	f.ServeDir("http://127.0.0.1/files/", "")
+
+	status, err := f.HTTPStatus(t.Context(), "http://127.0.0.1/files/there")
+	require.NoError(t, err)
+	assert.Equal(t, 503, status)
+}
+
 func TestFake_DialSocket(t *testing.T) {
 	f := NewFake()
 

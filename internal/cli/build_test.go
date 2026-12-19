@@ -26,6 +26,7 @@ import (
 	"github.com/autobrr/brrito/internal/desired"
 	"github.com/autobrr/brrito/internal/engine"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/internal/store"
 	"github.com/autobrr/brrito/pkg/errors"
@@ -166,6 +167,7 @@ sha256 = "` + hex.EncodeToString(sum[:]) + `"
 	e := engine.NewEngine(f, recipes, state.NewRepo(f, stateDir), artifacts)
 	e.SetHealthInterval(time.Millisecond)
 	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/brrito")
+	f.ServeDir(proxy.LocalChallengeURL(""), proxy.ChallengeDir)
 	e.SetBuilder(builder.NewBuilder(f, artifacts, buildDir, buildLogDir), engine.DefaultPatchesDir)
 
 	return &app{

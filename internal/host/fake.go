@@ -6,6 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/http"
+	neturl "net/url"
 	"path"
 	"slices"
 	"strings"
@@ -60,10 +62,12 @@ type Fake struct {
 	imageSizes map[string]int64
 	removals   []string
 	// runs counts the runs of every unit, and names each new one.
-	runs     int
-	ports    map[int]struct{}
-	address  string
-	onHTTP   func(url string) (int, error)
+	runs    int
+	ports   map[int]struct{}
+	address string
+	onHTTP  func(url string) (int, error)
+	// served maps a URL prefix to the directory ServeDir hands out there.
+	served   map[string]string
 	sockets  map[string]struct{}
 	commands []Command
 	onRun    func(cmd Command) (Result, error)
@@ -735,13 +739,60 @@ func (f *Fake) OnHTTP(fn func(url string) (int, error)) {
 	f.onHTTP = fn
 }
 
+// ServeDir has HTTPStatus answer for a URL under prefix as a web server
+// that hands out dir does: 200 for a file that is there, and 404 for one
+// that is not. Other URLs go to the handler of OnHTTP. An empty dir stops
+// serving prefix, and its URLs go to that handler too.
+func (f *Fake) ServeDir(prefix, dir string) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	if dir == "" {
+		delete(f.served, prefix)
+
+		return
+	}
+
+	if f.served == nil {
+		f.served = map[string]string{}
+	}
+
+	f.served[prefix] = dir
+}
+
 func (f *Fake) HTTPStatus(ctx context.Context, url string) (int, error) {
 	f.m.Lock()
 	onHTTP := f.onHTTP
+
+	// The longest prefix is the one that serves, as a web server picks
+	// the location that names most of the path.
+	var file, served string
+
+	for prefix, dir := range f.served {
+		name, ok := strings.CutPrefix(url, prefix)
+		if !ok || len(prefix) <= len(served) {
+			continue
+		}
+
+		name, _, _ = strings.Cut(name, "?")
+		if unescaped, err := neturl.PathUnescape(name); err == nil {
+			name = unescaped
+		}
+
+		file, served = path.Join(dir, path.Clean("/"+name)), prefix
+	}
 	f.m.Unlock()
 
 	if err := ctx.Err(); err != nil {
 		return 0, errors.Wrap(err, "could not reach: %s", url)
+	}
+
+	if file != "" {
+		if info, err := f.Stat(file); err == nil && info.Mode.IsRegular() {
+			return http.StatusOK, nil
+		}
+
+		return http.StatusNotFound, nil
 	}
 
 	if onHTTP == nil {

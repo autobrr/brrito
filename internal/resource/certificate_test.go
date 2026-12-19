@@ -1,16 +1,20 @@
 package resource
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"io/fs"
+	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/autobrr/brrito/internal/acme"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
@@ -42,6 +46,11 @@ func newCertificate(t *testing.T) (*Certificate, *host.Fake, *acme.Fake, *time.T
 
 	f := newProxyHost(t, true)
 	require.NoError(t, f.MkdirAll("/var/lib/brrito/certificates", 0o700))
+	require.NoError(t, f.MkdirAll(proxy.ChallengeDir, 0o755))
+
+	// nginx hands out what is in the challenge directory, as the server on
+	// port 80 has it.
+	f.ServeDir(proxy.LocalChallengeURL(""), proxy.ChallengeDir)
 
 	now := testIssued
 	clock := func() time.Time { return now }
@@ -49,6 +58,7 @@ func newCertificate(t *testing.T) (*Certificate, *host.Fake, *acme.Fake, *time.T
 
 	c := NewCertificate(f, f, authority, testProxyCheck, testProxyUnit, testCertificateDir, testAccount, testDomain, testAuthority, testCertificateMail)
 	c.now = clock
+	c.probeEvery = time.Millisecond
 
 	return c, f, authority, &now
 }
@@ -496,4 +506,125 @@ func TestCertificate_Diff_Authority(t *testing.T) {
 	change, err = c.Diff(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, Change{Action: ActionNone}, change)
+}
+
+// stopServing has nginx's answers on port 80 come from the handler of
+// OnHTTP.
+func stopServing(f *host.Fake) {
+	f.ServeDir(proxy.LocalChallengeURL(""), "")
+}
+
+// probeURL is where Apply asks nginx for its probe.
+const probeURL = "http://127.0.0.1/.well-known/acme-challenge/brrito-probe-"
+
+// assertNoProbe checks that Apply took its probe away again.
+func assertNoProbe(t *testing.T, f *host.Fake) {
+	t.Helper()
+
+	names, err := f.ReadDir(proxy.ChallengeDir)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
+// A reload is a signal, and nginx takes a moment to read its config again
+// after systemctl returns. Until it does, port 80 may have nothing on it, or
+// the default site, which knows nothing of the challenge directory. The
+// authority is asked once nginx hands out the probe.
+func TestCertificate_Apply_WaitsForTheProxy(t *testing.T) {
+	c, f, authority, _ := newCertificate(t)
+
+	var asked []string
+
+	stopServing(f)
+	f.OnHTTP(func(url string) (int, error) {
+		asked = append(asked, url)
+
+		switch {
+		case len(asked) <= 2:
+			return 0, syscall.ECONNREFUSED
+		case len(asked) <= 4:
+			return http.StatusNotFound, nil
+		}
+
+		// From here on the new config is loaded: the probe is there.
+		token, ok := strings.CutPrefix(url, proxy.LocalChallengeURL(""))
+		require.True(t, ok, url)
+
+		data, err := f.ReadFile(proxy.ChallengeFile(token))
+		require.NoError(t, err)
+		assert.Equal(t, token+"\n", string(data))
+		assert.Empty(t, authority.Asked, "the authority is asked after nginx hands out the probe")
+
+		return http.StatusOK, nil
+	})
+
+	require.NoError(t, c.Apply(t.Context()))
+	require.Len(t, asked, 5)
+	assert.True(t, strings.HasPrefix(asked[0], probeURL), asked[0])
+	assert.Len(t, authority.Asked, 1)
+	assertNoProbe(t, f)
+}
+
+// A port 80 with nothing on it would fail the authority's validation, which
+// the authority counts against the name. It is not asked.
+func TestCertificate_Apply_ProxyNeverServes(t *testing.T) {
+	c, f, authority, _ := newCertificate(t)
+	c.probeTimeout = 20 * time.Millisecond
+
+	// An answer early on is the old config, which is gone by the end.
+	answers := 0
+
+	stopServing(f)
+	f.OnHTTP(func(string) (int, error) {
+		answers++
+		if answers == 1 {
+			return http.StatusNotFound, nil
+		}
+
+		return 0, syscall.ECONNREFUSED
+	})
+
+	err := c.Apply(t.Context())
+	require.ErrorContains(t, err, "nginx.service did not hand out the answers to the certificate authority within 20ms, so brrito asks for no certificate for box.example.com: could not reach: "+probeURL)
+	require.ErrorContains(t, err, ": connection refused")
+	assert.Empty(t, authority.Asked)
+	assertMissing(t, f, testCertificateDir)
+	assertNoProbe(t, f)
+}
+
+// A server of the admin's that listens on 127.0.0.1, as one for nginx's
+// status page can, answers the probe in place of brrito's. The authority
+// asks the public address and gets brrito's, so it is asked once the wait
+// is over.
+func TestCertificate_Apply_LoopbackTakenElsewhere(t *testing.T) {
+	c, f, authority, _ := newCertificate(t)
+	c.probeTimeout = 20 * time.Millisecond
+
+	stopServing(f)
+	f.OnHTTP(func(string) (int, error) { return http.StatusNotFound, nil })
+
+	require.NoError(t, c.Apply(t.Context()))
+	assert.Len(t, authority.Asked, 1)
+	assertNoProbe(t, f)
+}
+
+// An apply that is cut off stops waiting, and says so rather than blame
+// the proxy.
+func TestCertificate_Apply_ProbeCancelled(t *testing.T) {
+	c, f, authority, _ := newCertificate(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	stopServing(f)
+	f.OnHTTP(func(string) (int, error) {
+		cancel()
+
+		return 0, syscall.ECONNREFUSED
+	})
+
+	err := c.Apply(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, err.Error(), "did not hand out")
+	assert.Empty(t, authority.Asked)
+	assertNoProbe(t, f)
 }

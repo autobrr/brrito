@@ -23,6 +23,7 @@ import (
 	"github.com/autobrr/brrito/internal/engine"
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/images"
+	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/internal/store"
 
@@ -510,6 +511,7 @@ digest = "sha256:222222222222222222222222222222222222222222222222222222222222222
 
 	// The authority gives what it is asked for, and asks the machine nothing.
 	e.SetCertificates(&acme.Fake{}, "/usr/local/bin/brrito")
+	f.ServeDir(proxy.LocalChallengeURL(""), proxy.ChallengeDir)
 
 	// A test has no terminal, as a provisioning run has none.
 	return &app{
