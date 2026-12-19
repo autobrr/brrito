@@ -5,9 +5,8 @@ brrito can compile an app on your machine instead of downloading it. The reason 
 Four apps have a build so far:
 
 - **qBittorrent.** The download stays its default, and a build is a choice per instance, as below.
-- **rTorrent.** It has no download, so `sudo brrito install rtorrent` builds it. See [rTorrent](rtorrent.md).
-- **Transmission.** It has no download, so `sudo brrito install transmission` builds it. See [Transmission](transmission.md).
-- **Deluge.** It has no download either, and builds on the host builder alone, as a bundle with a Python of its own. See [Deluge](deluge.md).
+- **rTorrent** and **Transmission.** The download is brrito's own container build, published in [autobrr/brrito-builds](https://github.com/autobrr/brrito-builds), and a build is a choice per instance, as below. See [rTorrent](rtorrent.md) and [Transmission](transmission.md).
+- **Deluge.** It has no download, so `sudo brrito install deluge` builds it, on the host builder alone, as a bundle with a Python of its own. See [Deluge](deluge.md).
 
 ```sh
 sudo brrito install qbittorrent --name qbittorrent-racing --source build

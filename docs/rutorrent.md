@@ -91,7 +91,7 @@ brrito ships ruTorrent with the plugins upstream ships, all enabled. Some need a
 
 Install the package with `apt` and reload the page.
 
-Plugins such as `rss`, `ratio`, `scheduler`, `trafic`, `history`, `autotools` and `unpack` have rTorrent run a PHP script on a schedule or when a torrent finishes. That works with an rTorrent brrito built. It does not work with an rTorrent from `--source image`.
+Plugins such as `rss`, `ratio`, `scheduler`, `trafic`, `history`, `autotools` and `unpack` have rTorrent run a PHP script on a schedule or when a torrent finishes. That works with an rTorrent that runs natively, from the download or a build. It does not work with an rTorrent from `--source image`.
 
 ## Limits
 

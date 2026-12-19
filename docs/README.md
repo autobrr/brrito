@@ -12,9 +12,9 @@ Interim documentation for brrito until a dedicated documentation site exists.
 - [Containers and Podman](containers.md): installing Podman, running apps with `--source image`, mounts, permissions and networking.
 - [Building from source](builds.md): `--source build`, the container and host builders, your own patches, and upgrades of a patched build.
 - [Freeing disk space (`brrito gc`)](gc.md): what gc removes, keeps and leaves alone, and images pulled before gc existed.
-- [rTorrent](rtorrent.md): the build at install, the XML-RPC socket and who can reach it, config, session and downloads.
+- [rTorrent](rtorrent.md): the download and other sources, the XML-RPC socket and who can reach it, config, session and downloads.
 - [ruTorrent](rutorrent.md): pairing it with an rTorrent, the login it cannot go without, PHP per release, the profile and plugins.
-- [Transmission](transmission.md): the build at install, the login, the web UI and RPC addresses behind a proxy, config and downloads.
+- [Transmission](transmission.md): the download and the build, the login, the web UI and RPC addresses behind a proxy, config and downloads.
 - [Deluge](deluge.md): the bundle built at install, the libtorrent line, the web UI's password, the daemon port and who can reach it, config and downloads.
 - [Configuration (`brrito.toml`)](config.md): `/etc/brrito/brrito.toml`, `brrito apply`, unattended setup and file security checks.
 - [Exit status](exit-status.md): exit codes `0`, `1` and `2` for scripting.

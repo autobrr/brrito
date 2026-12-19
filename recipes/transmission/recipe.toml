@@ -31,12 +31,16 @@ description = "Password of the web UI and the RPC. Not one that starts with { an
 [apt]
 packages = ["ca-certificates"]
 
-# No release of the builds repo has Transmission yet, so the build is the
-# one source that installs on every release: in a container where Podman is
-# installed, and on the host where it is not. The download of that same
-# container build comes with a lock that pins it, and becomes the default.
+# Transmission publishes no Linux program, so the download is brrito's own
+# container build, which the builds repo publishes for both architectures:
+# static programs and the web UI, which run on every release, in a system
+# container too, and compile nothing on the machine.
 [source]
-default = "build"
+default = "prebuilt"
+
+[source.prebuilt]
+format = "tar.gz"
+bins   = ["bin/transmission-daemon", "bin/transmission-remote"]
 
 # brrito's own build of Transmission's source release, which upstream
 # publishes no Linux program of. The script has the two ways it compiles.

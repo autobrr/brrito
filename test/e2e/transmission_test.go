@@ -148,153 +148,112 @@ func besideApt(names []string) []string {
 	})
 }
 
-// TestTransmissionBuild compiles Transmission on the machine, which is the
-// one source it has, and takes it through what every app's test has: the
-// install, its login and what it listens on, a route, a restart, an upgrade
-// from the version before, which compiles a second time, and a remove that
-// leaves nothing.
-//
-// BRRITO_E2E_BUILDER names the builder, host unless set. The container
-// builder compiles the static programs the same script makes for every
-// release.
-func TestTransmissionBuild(t *testing.T) {
-	builder := cmp.Or(os.Getenv(envBuilder), recipe.BuilderHost)
-	require.Contains(t, []string{recipe.BuilderHost, recipe.BuilderContainer}, builder, "%s names no builder", envBuilder)
+// transmissionInstalled checks an instance of Transmission that was just
+// installed at version and returns its status: its login, the program that
+// runs, what it listens on, and its settings. Whatever the source, these
+// are the same.
+func transmissionInstalled(t *testing.T, instance *incus.Instance, version string) instanceStatus {
+	t.Helper()
 
-	instance := buildMachine(t, builder)
+	password := rpcPassword(t, instance, "transmission")
+
+	transmissionSaved(t, instance)
+	assertUp(t, instance, "transmission")
+	runsAs(t, instance, "transmission-daemon", owner)
+
+	got := status(t, instance, "transmission")
+	assert.Equal(t, version, got.Version)
+	assert.Equal(t, transmissionPort, got.Inputs["rpc_port"])
+	// The app's own login is the one in front of its route, so the
+	// instance has no setting for the proxy's.
+	assert.NotContains(t, got.Inputs, recipe.SetBasicAuth)
+
+	// The program that runs is the one of the version asked for.
+	assert.Contains(t, sh(t, instance, `"$(readlink /proc/$(systemctl show `+transmissionUnit+` --value --property=MainPID)/exe)" --version 2>&1`), "transmission-daemon "+version+" ")
+
+	// The RPC and the web UI listen on loopback alone. The peer port is
+	// on every address, where peers reach it.
+	peer := got.Inputs["peer_port"]
+	require.NotEmpty(t, peer)
+
+	var rpc, peers []string
+
+	for _, addr := range listening(t, instance) {
+		switch _, port, err := net.SplitHostPort(addr); {
+		case err != nil:
+		case port == transmissionPort:
+			rpc = append(rpc, addr)
+		case port == peer:
+			peers = append(peers, addr)
+		}
+	}
+
+	assert.Equal(t, []string{"127.0.0.1:" + transmissionPort}, rpc)
+	assert.Contains(t, peers, "0.0.0.0:"+peer)
+
+	// The settings hold the login, and are the owner's alone to reach.
+	// Transmission wrote the file back with the hash of the password.
+	assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+transmissionConfig))
+	assert.Equal(t, owner, sh(t, instance, "stat --format='%U' "+transmissionSettings))
+	assert.Equal(t, "0", sh(t, instance, "grep --count --fixed-strings '"+password+"' "+transmissionSettings+" || true"))
+	assert.Equal(t, "1", sh(t, instance, `grep --count --fixed-strings '"rpc-url": "/transmission/"' `+transmissionSettings))
+	assert.Equal(t, "1", sh(t, instance, `grep --count --fixed-strings '"download-dir": "`+transmissionConfig+`/downloads"' `+transmissionSettings))
+	assert.Equal(t, "1", sh(t, instance, `grep --count --fixed-strings '"port-forwarding-enabled": false' `+transmissionSettings))
+	assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' /var/lib/brrito/secrets/"+owner+"/transmission.json"))
+
+	// The web UI is served from the store, beside the program.
+	code, _, body := transmissionAsk(t, instance, transmissionPort, "127.0.0.1:"+transmissionPort, "/transmission/web/", owner, password, "", "")
+	assert.Equal(t, 200, code)
+	assert.Contains(t, body, "transmission-app.js")
+
+	return got
+}
+
+// TestTransmission takes Transmission from the builds repo's download
+// through what every app's test has: the install, its login and what it
+// listens on, a route, a restart, an upgrade from the version before, and a
+// remove that leaves nothing. The download is static programs and the web
+// UI, which install in a system container of every release, where the host
+// builder refuses and Debian 12 and Ubuntu 22.04 have no container builder.
+// There is no image, and TestTransmissionBuild compiles it.
+func TestTransmission(t *testing.T) {
+	instance := prebuilt.machine(t)
 
 	r := shipped(t, "transmission")
 	release := sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`)
 
-	// The build is what an install takes, with no --source.
-	require.Equal(t, recipe.SourceBuild, r.Source.Default)
+	// The download is what an install takes, with no --source.
+	require.Equal(t, recipe.SourcePrebuilt, r.Source.Default)
 
-	if builder == recipe.BuilderContainer {
-		if _, reason := quadlet(t, instance); reason != "" {
-			t.Skipf("the container build does not run on %s: %s", release, reason)
-		}
-
-		brrito(t, instance, "install", machinePodman)
-		// Podman 4.9 makes a lock under root's home at its first command,
-		// which is none of an install's to leave or to take.
-		sh(t, instance, "podman info >/dev/null")
-	}
-
-	newest, previous, ok := pins(r, built)
-	require.True(t, ok, "the lock has two versions with a build")
+	newest, previous, ok := pins(r, prebuilt)
+	require.True(t, ok, "the lock has two versions with a download")
 
 	// The older version first, so there is one to upgrade to.
 	first := previous
 
 	before := files(t, instance)
-	refused := false
 
 	step(t, "install", func(t *testing.T) {
-		start := time.Now()
-		res, err := instance.Exec(t.Context(), "brrito", "install", "transmission", "--owner", owner, "--version", first, "--set", recipe.SetBuilder+"="+builder)
+		out := brrito(t, instance, "install", "transmission", "--owner", owner, "--version", first)
 
-		if strings.Contains(res.Stderr, "does not shut the host builder in") {
-			// systemd in this system container leaves part of a unit's
-			// sandbox out, so brrito has to refuse, say what builds, and
-			// leave no instance. That is all there is to check here.
-			require.NotEqual(t, "1", os.Getenv(envVM), "systemd did not isolate the build in a virtual machine: %s", res.Stderr)
-			assert.Equal(t, recipe.BuilderHost, builder)
-			assert.Equal(t, 1, res.ExitCode)
-			assert.Contains(t, res.Stderr, "--set "+recipe.SetBuilder+"="+recipe.BuilderContainer)
-			assert.Empty(t, listed(t, instance))
+		assert.Contains(t, out, owner+"/transmission "+first+" is installed\n")
+		assert.Contains(t, out, "brrito secret transmission prints its rpc_password\n")
+		// The download compiles nothing.
+		assert.NotContains(t, out, "builder")
+		assert.NotContains(t, out, rpcPassword(t, instance, "transmission"))
 
-			t.Logf("systemd leaves part of the sandbox out in this container, and the build refused: %s", res.Stderr)
+		got := transmissionInstalled(t, instance, first)
+		assert.Equal(t, string(prebuilt), got.Source)
+		assert.NotContains(t, got.Inputs, recipe.SetBuilder)
 
-			refused = true
-
-			return
+		// Static programs, which need nothing of the release.
+		for _, bin := range r.Source.Prebuilt.Bins {
+			assert.Contains(t, sh(t, instance, "ldd "+transmissionLink+"/"+bin+" 2>&1 || true"), "statically linked", bin)
 		}
-
-		require.NoError(t, err, "stdout: %s", res.Stdout)
-		t.Logf("%s built %s on the %s builder and installed it in %s", release, first, builder, time.Since(start).Round(time.Second))
-
-		assert.Contains(t, res.Stdout, "on the "+builder+" builder")
-		assert.Contains(t, res.Stdout, owner+"/transmission "+first+" is installed\n")
-		assert.Contains(t, res.Stdout, "brrito secret transmission prints its rpc_password\n")
-
-		password := rpcPassword(t, instance, "transmission")
-		assert.NotContains(t, res.Stdout, password)
-
-		transmissionSaved(t, instance)
-		assertUp(t, instance, "transmission")
-		runsAs(t, instance, "transmission-daemon", owner)
-
-		got := status(t, instance, "transmission")
-		assert.Equal(t, string(built), got.Source)
-		assert.Equal(t, first, got.Version)
-		assert.Equal(t, builder, got.Inputs[recipe.SetBuilder])
-		assert.Equal(t, transmissionPort, got.Inputs["rpc_port"])
-		// The app's own login is the one in front of its route, so the
-		// instance has no setting for the proxy's.
-		assert.NotContains(t, got.Inputs, recipe.SetBasicAuth)
-
-		// The program that runs is the one of the version asked for.
-		assert.Contains(t, sh(t, instance, `"$(readlink /proc/$(systemctl show `+transmissionUnit+` --value --property=MainPID)/exe)" --version 2>&1`), "transmission-daemon "+first+" ")
-
-		program := transmissionLink + "/bin/transmission-daemon"
-
-		if builder == recipe.BuilderHost {
-			// It links the release's curl, which stays as a package of the
-			// instance, and what compiled it is left for apt to take.
-			assert.Contains(t, sh(t, instance, "ldd "+program), "libcurl.so.4")
-
-			runtime, err := r.Source.Build.Host.RuntimeFor(release)
-			require.NoError(t, err)
-			require.NotEmpty(t, runtime)
-
-			for name, mark := range aptMarks(t, instance, runtime) {
-				assert.Equal(t, "manual", mark, name)
-			}
-
-			assert.Equal(t, "auto", aptMarks(t, instance, []string{"libcurl4-openssl-dev"})["libcurl4-openssl-dev"])
-		} else {
-			// Static programs, which need nothing of the release.
-			assert.Contains(t, sh(t, instance, "ldd "+program+" 2>&1 || true"), "statically linked")
-			assert.Contains(t, sh(t, instance, "ldd "+transmissionLink+"/bin/transmission-remote 2>&1 || true"), "statically linked")
-		}
-
-		// The RPC and the web UI listen on loopback alone. The peer port is
-		// on every address, where peers reach it.
-		peer := got.Inputs["peer_port"]
-		require.NotEmpty(t, peer)
-
-		var rpc, peers []string
-
-		for _, addr := range listening(t, instance) {
-			switch _, port, err := net.SplitHostPort(addr); {
-			case err != nil:
-			case port == transmissionPort:
-				rpc = append(rpc, addr)
-			case port == peer:
-				peers = append(peers, addr)
-			}
-		}
-
-		assert.Equal(t, []string{"127.0.0.1:" + transmissionPort}, rpc)
-		assert.Contains(t, peers, "0.0.0.0:"+peer)
-
-		// The settings hold the login, and are the owner's alone to reach.
-		// Transmission wrote the file back with the hash of the password.
-		assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+transmissionConfig))
-		assert.Equal(t, owner, sh(t, instance, "stat --format='%U' "+transmissionSettings))
-		assert.Equal(t, "0", sh(t, instance, "grep --count --fixed-strings '"+password+"' "+transmissionSettings+" || true"))
-		assert.Equal(t, "1", sh(t, instance, `grep --count --fixed-strings '"rpc-url": "/transmission/"' `+transmissionSettings))
-		assert.Equal(t, "1", sh(t, instance, `grep --count --fixed-strings '"download-dir": "`+transmissionConfig+`/downloads"' `+transmissionSettings))
-		assert.Equal(t, "1", sh(t, instance, `grep --count --fixed-strings '"port-forwarding-enabled": false' `+transmissionSettings))
-		assert.Equal(t, "root 600", sh(t, instance, "stat --format='%U %a' /var/lib/brrito/secrets/"+owner+"/transmission.json"))
 
 		assert.Contains(t, brrito(t, instance, "install", "transmission", "--owner", owner, "--version", first), "is up to date")
 		brrito(t, instance, "doctor")
 	})
-
-	if refused {
-		return
-	}
 
 	password := rpcPassword(t, instance, "transmission")
 
@@ -415,14 +374,14 @@ func TestTransmissionBuild(t *testing.T) {
 
 		start := time.Now()
 		out := brrito(t, instance, "upgrade", "transmission")
-		t.Logf("%s built %s on the %s builder and upgraded to it in %s", release, newest, builder, time.Since(start).Round(time.Second))
+		t.Logf("%s downloaded %s and upgraded to it in %s", release, newest, time.Since(start).Round(time.Second))
 
 		assert.Contains(t, out, owner+"/transmission is moved from "+previous+" to "+newest+"\n")
 
 		assertUp(t, instance, "transmission")
 		assert.Equal(t, newest, status(t, instance, "transmission").Version)
 		assert.NotEqual(t, dir, sh(t, instance, "readlink "+transmissionLink))
-		// The build it left stays in the store for a move back.
+		// The download it left stays in the store for a move back.
 		sh(t, instance, "test -d "+dir)
 
 		// The login and the settings are the ones it had, through the
@@ -447,7 +406,7 @@ func TestTransmissionBuild(t *testing.T) {
 		assert.Empty(t, sh(t, instance, "pgrep --exact transmission-da || true"))
 
 		// That install takes them as they are, with the login they hold.
-		brrito(t, instance, "install", "transmission", "--owner", owner, "--set", recipe.SetBuilder+"="+builder)
+		brrito(t, instance, "install", "transmission", "--owner", owner)
 		assertUp(t, instance, "transmission")
 
 		code, body := transmissionRPC(t, instance, transmissionPort, "127.0.0.1:"+transmissionPort, "/transmission/", owner, password, "session-get")
@@ -466,6 +425,123 @@ func TestTransmissionBuild(t *testing.T) {
 		assert.Empty(t, sh(t, instance, "systemctl list-unit-files --no-legend 'brrito-*' 2>&1 || true"))
 
 		// Nothing listens where it did.
+		assert.NotContains(t, listening(t, instance), "127.0.0.1:"+transmissionPort)
+
+		assertNoStrays(t, besideApt(before), besideApt(files(t, instance)))
+	})
+}
+
+// TestTransmissionBuild compiles Transmission on the machine from --source
+// build, once, and checks what the build gave: the program of the builder,
+// what of the release it links and leaves installed, and that the instance
+// runs as one from the download does. TestTransmission takes the download,
+// which is the same script's container build, through the rest of the life
+// cycle.
+//
+// BRRITO_E2E_BUILDER names the builder, host unless set. The container
+// builder compiles the static programs the same script makes for every
+// release.
+func TestTransmissionBuild(t *testing.T) {
+	builder := cmp.Or(os.Getenv(envBuilder), recipe.BuilderHost)
+	require.Contains(t, []string{recipe.BuilderHost, recipe.BuilderContainer}, builder, "%s names no builder", envBuilder)
+
+	instance := buildMachine(t, builder)
+
+	r := shipped(t, "transmission")
+	release := sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`)
+
+	if builder == recipe.BuilderContainer {
+		if _, reason := quadlet(t, instance); reason != "" {
+			t.Skipf("the container build does not run on %s: %s", release, reason)
+		}
+
+		brrito(t, instance, "install", machinePodman)
+		// Podman 4.9 makes a lock under root's home at its first command,
+		// which is none of an install's to leave or to take.
+		sh(t, instance, "podman info >/dev/null")
+	}
+
+	newest, _, ok := pins(r, built)
+	require.True(t, ok, "the lock has two versions with a build")
+
+	before := files(t, instance)
+	refused := false
+
+	step(t, "install", func(t *testing.T) {
+		start := time.Now()
+		res, err := instance.Exec(t.Context(), "brrito", "install", "transmission", "--owner", owner, "--source", string(built), "--set", recipe.SetBuilder+"="+builder)
+
+		if strings.Contains(res.Stderr, "does not shut the host builder in") {
+			// systemd in this system container leaves part of a unit's
+			// sandbox out, so brrito has to refuse, say what builds, and
+			// leave no instance. That is all there is to check here.
+			require.NotEqual(t, "1", os.Getenv(envVM), "systemd did not isolate the build in a virtual machine: %s", res.Stderr)
+			assert.Equal(t, recipe.BuilderHost, builder)
+			assert.Equal(t, 1, res.ExitCode)
+			assert.Contains(t, res.Stderr, "--set "+recipe.SetBuilder+"="+recipe.BuilderContainer)
+			assert.Empty(t, listed(t, instance))
+
+			t.Logf("systemd leaves part of the sandbox out in this container, and the build refused: %s", res.Stderr)
+
+			refused = true
+
+			return
+		}
+
+		require.NoError(t, err, "stdout: %s", res.Stdout)
+		t.Logf("%s built %s on the %s builder and installed it in %s", release, newest, builder, time.Since(start).Round(time.Second))
+
+		assert.Contains(t, res.Stdout, "on the "+builder+" builder")
+		assert.Contains(t, res.Stdout, owner+"/transmission "+newest+" is installed\n")
+
+		got := transmissionInstalled(t, instance, newest)
+		assert.Equal(t, string(built), got.Source)
+		assert.Equal(t, builder, got.Inputs[recipe.SetBuilder])
+
+		program := transmissionLink + "/bin/transmission-daemon"
+
+		if builder == recipe.BuilderHost {
+			// It links the release's curl, which stays as a package of the
+			// instance, and what compiled it is left for apt to take.
+			assert.Contains(t, sh(t, instance, "ldd "+program), "libcurl.so.4")
+
+			runtime, err := r.Source.Build.Host.RuntimeFor(release)
+			require.NoError(t, err)
+			require.NotEmpty(t, runtime)
+
+			for name, mark := range aptMarks(t, instance, runtime) {
+				assert.Equal(t, "manual", mark, name)
+			}
+
+			assert.Equal(t, "auto", aptMarks(t, instance, []string{"libcurl4-openssl-dev"})["libcurl4-openssl-dev"])
+		} else {
+			// Static programs, which need nothing of the release.
+			assert.Contains(t, sh(t, instance, "ldd "+program+" 2>&1 || true"), "statically linked")
+			assert.Contains(t, sh(t, instance, "ldd "+transmissionLink+"/bin/transmission-remote 2>&1 || true"), "statically linked")
+		}
+
+		// The program that talks to it is the build's too.
+		password := rpcPassword(t, instance, "transmission")
+		assert.Contains(t, sh(t, instance, "runuser -u "+owner+" -- "+transmissionLink+"/bin/transmission-remote http://127.0.0.1:"+transmissionPort+"/transmission --auth "+owner+":"+password+" --session-info"), "Daemon version: "+newest+" ")
+
+		// An install that names no source leaves the instance on the build,
+		// though the recipe's default is the download.
+		assert.Contains(t, brrito(t, instance, "install", "transmission", "--owner", owner), "is up to date")
+		assert.Equal(t, string(built), status(t, instance, "transmission").Source)
+		brrito(t, instance, "doctor")
+	})
+
+	if refused {
+		return
+	}
+
+	step(t, "remove", func(t *testing.T) {
+		brrito(t, instance, "remove", "transmission", "--purge")
+
+		assert.Empty(t, listed(t, instance))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/instances/"+owner+" 2>/dev/null || true"))
+		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/secrets/"+owner+" 2>/dev/null || true"))
+		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'brrito-*.service'"))
 		assert.NotContains(t, listening(t, instance), "127.0.0.1:"+transmissionPort)
 
 		assertNoStrays(t, besideApt(before), besideApt(files(t, instance)))

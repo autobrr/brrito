@@ -206,9 +206,17 @@ func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.R
 		return
 	}
 
-	// The app made its database by now, and the next build ruins it.
-	database := strings.Replace(r.Data.Files[0], "{{config_dir}}", ownerHome+"/.config/"+name, 1)
-	require.Equal(t, sqliteHeader, sh(t, instance, "head --bytes 15 "+database))
+	// The app made its first data file by now, and the next build ruins it.
+	// A database is SQLite's, and Transmission's is its settings in JSON.
+	data := strings.Replace(r.Data.Files[0], "{{config_dir}}", ownerHome+"/.config/"+name, 1)
+	head := "head --bytes 15 " + data
+	kept := sh(t, instance, head)
+
+	if strings.HasSuffix(data, ".db") {
+		require.Equal(t, sqliteHeader, kept)
+	} else {
+		require.NotEmpty(t, kept)
+	}
 
 	build, sum := brokenBuild(t, instance, r, name)
 
@@ -217,9 +225,9 @@ func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.R
 	assert.Contains(t, res.Stdout, "keep data "+dir+"/data\n")
 	assert.Contains(t, res.Stdout, "failed, undoing the changes\n")
 
-	// The app is back on the version before, on the database as it was.
-	// A database that was still the ruined one would keep the app down.
-	assert.Equal(t, sqliteHeader, sh(t, instance, "head --bytes 15 "+database))
+	// The app is back on the version before, on the data as it was. Data
+	// that was still the ruined file would keep the app down.
+	assert.Equal(t, kept, sh(t, instance, head))
 	sh(t, instance, "[ ! -e "+dir+"/data ] && [ ! -e "+dir+"/journal.json ]")
 
 	settled(t, instance, name)
