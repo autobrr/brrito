@@ -1382,7 +1382,7 @@ func TestCatalog_Podman(t *testing.T) {
 	assert.Nil(t, r.Proxy)
 
 	// The two releases whose Podman has no Quadlet are named with the
-	// reason, and need no package beside it.
+	// reason, and need no release's package beside it.
 	old := []string{"debian-12", "ubuntu-22.04"}
 	assert.ElementsMatch(t, old, slices.Collect(maps.Keys(r.Unsupported)))
 
@@ -1390,11 +1390,14 @@ func TestCatalog_Podman(t *testing.T) {
 		names, err := r.Apt.For(release)
 		require.NoError(t, err, release)
 
-		// Podman checks a registry against the machine's certificates.
+		// Podman checks a registry against the machine's certificates, and
+		// a plain podman run as root, which the container builder is, needs
+		// the system bus.
 		assert.Contains(t, names, "ca-certificates", release)
+		assert.Contains(t, names, "dbus", release)
 
 		if slices.Contains(old, release) {
-			assert.Equal(t, []string{"ca-certificates"}, names, release)
+			assert.Equal(t, []string{"ca-certificates", "dbus"}, names, release)
 			assert.Contains(t, r.Unsupported[release], "Quadlet", release)
 
 			continue

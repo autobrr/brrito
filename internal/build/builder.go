@@ -80,6 +80,7 @@ type runner interface {
 	EndIsolated(ctx context.Context, unit string) error
 	RunContainer(ctx context.Context, run host.ContainerRun) error
 	EndContainer(ctx context.Context, name string) error
+	SystemBus() (bool, error)
 }
 
 type images interface {
@@ -313,6 +314,10 @@ func (r *run) handLog() error {
 }
 
 func (r *run) build(ctx context.Context) (err error) {
+	if err := r.checkBus(); err != nil {
+		return err
+	}
+
 	if err := r.clear(ctx); err != nil {
 		return err
 	}
@@ -343,6 +348,29 @@ func (r *run) build(ctx context.Context) (err error) {
 
 	if _, err := r.b.store.AddBuild(ctx, r.spec.stored(), filepath.Join(r.tree(), outDir)); err != nil {
 		return err //nolint:wrapcheck // The store's error says what failed, and Build's wrap which build.
+	}
+
+	return nil
+}
+
+// checkBus refuses a container build on a machine without the system bus.
+// The container builder is a plain podman run as root, which has systemd
+// make a scope for the container over D-Bus. Without the bus crun fails with
+// "cannot open sd-bus" and exit 127, which names neither D-Bus nor the fix,
+// and only after the sources were fetched and the image pulled. Quadlet
+// units need no bus, so a machine can run brrito's containers without one.
+func (r *run) checkBus() error {
+	if r.spec.Builder != recipe.BuilderContainer {
+		return nil
+	}
+
+	bus, err := r.b.host.SystemBus()
+	if err != nil {
+		return errors.Wrap(err, "could not check for the container builder's needs")
+	}
+
+	if !bus {
+		return errors.New("the container builder runs podman, which needs D-Bus's system bus, and this machine has none: install it with sudo apt install dbus, or build with --set builder=host")
 	}
 
 	return nil

@@ -14,7 +14,7 @@ import (
 func TestPrompter_PlainNumbersLineUp(t *testing.T) {
 	names := []string{"autobrr", "b", "c", "d", "e", "f", "g", "h", "i", "transmission"}
 
-	var options []option
+	options := make([]option, 0, len(names))
 	for _, name := range names {
 		options = append(options, option{label: name, value: name})
 	}

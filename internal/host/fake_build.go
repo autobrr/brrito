@@ -107,6 +107,23 @@ func (f *Fake) RunIsolated(ctx context.Context, run IsolatedRun) error {
 
 // RunContainer runs the command through OnContainer, on a fake that has
 // Podman and the image.
+// DropSystemBus takes D-Bus's system bus away, as on a minimal image that
+// has no dbus package. The fake has one until then.
+func (f *Fake) DropSystemBus() {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	f.noSystemBus = true
+}
+
+// SystemBus reports whether the machine has D-Bus's system bus.
+func (f *Fake) SystemBus() (bool, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return !f.noSystemBus, nil
+}
+
 func (f *Fake) RunContainer(ctx context.Context, run ContainerRun) error {
 	if err := run.check(); err != nil {
 		return errors.Wrap(err, "could not run in container: %s", run.Container)

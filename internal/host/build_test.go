@@ -1461,3 +1461,46 @@ func TestLocal_EndIsolated_Leftover(t *testing.T) {
 	// With no unit of the name there is nothing to do.
 	require.NoError(t, l.EndIsolated(t.Context(), testBuildUnit))
 }
+
+// SystemBus looks for the socket the environment names, as sd-bus does.
+func TestLocal_SystemBus(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "system_bus_socket")
+	require.NoError(t, os.WriteFile(socket, nil, 0o600))
+
+	tests := []struct {
+		name    string
+		address string
+		want    bool
+	}{
+		{name: "there", address: "unix:path=" + socket, want: true},
+		{name: "keys_after_the_path", address: "unix:path=" + socket + ",guid=0123", want: true},
+		{name: "missing", address: "unix:path=" + filepath.Join(dir, "missing")},
+		{name: "second_of_two", address: "unix:path=" + filepath.Join(dir, "missing") + ";unix:path=" + socket, want: true},
+		// Nothing to look at, so the bus is taken to be there.
+		{name: "not_a_path", address: "tcp:host=localhost,port=1234", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", tt.address)
+
+			got, err := NewLocal().SystemBus()
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestFake_SystemBus(t *testing.T) {
+	f := NewFake()
+
+	bus, err := f.SystemBus()
+	require.NoError(t, err)
+	assert.True(t, bus)
+
+	f.DropSystemBus()
+
+	bus, err = f.SystemBus()
+	require.NoError(t, err)
+	assert.False(t, bus)
+}

@@ -918,6 +918,47 @@ func dropCapabilities(root *os.Root, name string) error {
 	return nil
 }
 
+// systemBusSocket is where sd-bus finds D-Bus's system bus when
+// DBUS_SYSTEM_BUS_ADDRESS names none.
+const systemBusSocket = "/run/dbus/system_bus_socket"
+
+// SystemBus reports whether the machine has D-Bus's system bus. RunContainer
+// needs it: a plain podman run as root asks systemd for the container's
+// scope over D-Bus, and without the bus crun fails with "cannot open
+// sd-bus" and exit 127. A unit made from a Quadlet file needs no bus.
+//
+// It looks for the socket of each address DBUS_SYSTEM_BUS_ADDRESS gives, or
+// of the default one, and does not connect to it. An address that is no
+// unix path counts as a bus, since there is nothing to look at.
+func (l *Local) SystemBus() (bool, error) {
+	address := os.Getenv("DBUS_SYSTEM_BUS_ADDRESS")
+	if address == "" {
+		address = "unix:path=" + systemBusSocket
+	}
+
+	// sd-bus tries the addresses in turn.
+	for one := range strings.SplitSeq(address, ";") {
+		rest, ok := strings.CutPrefix(one, "unix:path=")
+		if !ok {
+			return true, nil
+		}
+
+		// Keys may follow the path.
+		socket, _, _ := strings.Cut(rest, ",")
+
+		_, err := os.Stat(socket)
+
+		switch {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, fs.ErrNotExist):
+			return false, errors.Wrap(cause(err), "could not look for the system bus: %s", socket)
+		}
+	}
+
+	return false, nil
+}
+
 // RunContainer runs a command in a container of an image and waits for it
 // to end. A command that exits non-zero returns an *ExitError. Podman exits
 // 125 for an error of its own, which is in the log with the output, and

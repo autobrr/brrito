@@ -62,7 +62,7 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 		b.err = err
 	}
 
-	return n, err
+	return n, err //nolint:wrapcheck // io.Copy reads io.EOF as the end, so it passes as it is.
 }
 
 // passing reports whether a request or a body failed in a way the network
@@ -130,7 +130,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return ctx.Err() //nolint:wrapcheck // The caller names the download.
 	case <-timer.C:
 		return nil
 	}

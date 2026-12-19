@@ -977,6 +977,27 @@ func TestBuilder_Build_Container_NoPackages(t *testing.T) {
 	assert.NotContains(t, script, "apk")
 }
 
+// A machine without D-Bus's system bus cannot run the container builder.
+// The build is refused before it fetches a source or pulls the image, with
+// what to install, and the host builder still runs there.
+func TestBuilder_Build_Container_NoSystemBus(t *testing.T) {
+	f := newFixture(t, nil)
+
+	m := newMachine(t, f)
+	m.DropSystemBus()
+
+	_, err := m.builder.Build(t.Context(), resolve(t, f.request(recipe.BuilderContainer)))
+	require.ErrorContains(t, err, "could not build demo 1.1.0: the container builder runs podman, which needs D-Bus's system bus, and this machine has none: install it with sudo apt install dbus, or build with --set builder=host")
+
+	assert.Empty(t, m.Pulls())
+	assert.Empty(t, m.ContainerRuns())
+	assert.False(t, m.exists(testCache+"/sources"), "no source was fetched")
+
+	res, err := m.builder.Build(t.Context(), resolve(t, f.request(recipe.BuilderHost)))
+	require.NoError(t, err)
+	assert.True(t, res.Built)
+}
+
 func TestBuilder_Build_Container_Errors(t *testing.T) {
 	f := newFixture(t, nil)
 

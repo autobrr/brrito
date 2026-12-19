@@ -167,6 +167,9 @@ func TestPodman(t *testing.T) {
 		sh(t, instance, "podman --version && test -x /usr/lib/systemd/system-generators/podman-system-generator")
 		assert.Equal(t, "netavark", sh(t, instance, "podman info --format '{{.Host.NetworkBackend}}'"))
 
+		// dbus is up, which a plain podman run as root needs for its scope.
+		sh(t, instance, "test -S /run/dbus/system_bus_socket")
+
 		got := status(t, instance, "podman")
 		assert.Empty(t, got.Owner)
 		assert.Empty(t, got.Version)

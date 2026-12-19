@@ -44,13 +44,13 @@ func (f *flaky) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 func reset(t *testing.T, w http.ResponseWriter) {
 	t.Helper()
 
-	conn, _, err := w.(http.Hijacker).Hijack() //nolint:forcetypeassert // httptest's HTTP/1 writer is a Hijacker.
+	conn, _, err := w.(http.Hijacker).Hijack()
 	if !assert.NoError(t, err) {
 		return
 	}
 
 	// A zero linger makes Close send RST in place of FIN.
-	assert.NoError(t, conn.(*net.TCPConn).SetLinger(0)) //nolint:forcetypeassert // httptest listens on TCP.
+	assert.NoError(t, conn.(*net.TCPConn).SetLinger(0))
 	assert.NoError(t, conn.Close())
 }
 
@@ -113,7 +113,7 @@ func TestStore_Add_Retry(t *testing.T) {
 				return func(w http.ResponseWriter) {
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 					_, _ = w.Write(data[:len(data)/2])
-					w.(http.Flusher).Flush() //nolint:forcetypeassert // httptest's writer flushes.
+					w.(http.Flusher).Flush()
 					reset(t, w)
 				}
 			},
