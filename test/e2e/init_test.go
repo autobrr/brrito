@@ -75,6 +75,10 @@ func initRun(t *testing.T, instance *incus.Instance, answers ...string) string {
 
 	out := sh(t, instance, "printf '%s\\n' "+strings.Join(typed, " ")+" | script --quiet --return --command 'BRRITO_ACCESSIBLE=1 brrito init' /dev/null")
 
+	// The answers pick the apps and the proxy, and init writes them to
+	// brrito.toml as it installs them.
+	usesFile(t, instance, desiredPath)
+
 	// A terminal ends its lines with a carriage return and a line break,
 	// and sh takes the last one off.
 	return strings.ReplaceAll(out, "\r", "") + "\n"
@@ -128,6 +132,9 @@ func assertSettled(t *testing.T, instance *incus.Instance, want string, names ..
 // finds both checked and filled in, adds autobrr and takes qui away. A
 // third picks Caddy, which takes the place of nginx.
 func TestInit(t *testing.T) {
+	uses(t, "qui", "nginx", "autobrr", "caddy")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 

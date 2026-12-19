@@ -16,11 +16,17 @@ import (
 // back, and paths that would run or read more on a proxy set up with less
 // care.
 func TestRoutePHP(t *testing.T) {
+	uses(t, "nginx")
+	t.Parallel()
+
 	routePHP(t, "nginx")
 }
 
 // TestRoutePHPCaddy is TestRoutePHP behind Caddy.
 func TestRoutePHPCaddy(t *testing.T) {
+	uses(t, "caddy")
+	t.Parallel()
+
 	routePHP(t, "caddy")
 }
 

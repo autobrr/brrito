@@ -169,6 +169,9 @@ func aged(t *testing.T, instance *incus.Instance) {
 // renews a certificate that is due. The domain goes and comes back, and a
 // purge leaves nothing.
 func TestTLS(t *testing.T) {
+	uses(t, "nginx", "autobrr")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 
@@ -184,7 +187,7 @@ func TestTLS(t *testing.T) {
 		// undone. The account brrito made with the authority is kept, and
 		// the next try makes no other.
 		for range 2 {
-			res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
+			res, err := runBrrito(t, instance, "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
 			require.Error(t, err, res.Stdout)
 			assert.Equal(t, 1, res.ExitCode)
 			assert.Contains(t, res.Stderr, "could not get a certificate for other.test")
@@ -230,7 +233,7 @@ func TestTLS(t *testing.T) {
 			{set: "domain=*." + tlsDomain, wantErr: "invalid domain '*." + tlsDomain + "'"},
 			{set: "domain=localhost", wantErr: "invalid domain 'localhost'"},
 		} {
-			res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", tt.set, "--set", tlsAuthority)
+			res, err := runBrrito(t, instance, "install", "nginx", "--set", tt.set, "--set", tlsAuthority)
 			require.Error(t, err, "%s: %s", tt.set, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, tt.set)
 			assert.Contains(t, res.Stderr, tt.wantErr)
@@ -241,7 +244,7 @@ func TestTLS(t *testing.T) {
 		// The authority cannot reach the name, and gives nothing. The
 		// machine serves http as before, and nothing of the try is kept
 		// but the account with the authority.
-		res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
+		res, err := runBrrito(t, instance, "install", "nginx", "--set", "domain=other.test", "--set", tlsAuthority)
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "could not get a certificate for other.test")
@@ -303,7 +306,7 @@ func TestTLS(t *testing.T) {
 
 		aged(t, instance)
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor", "nginx")
+		res, err := runBrrito(t, instance, "doctor", "nginx")
 		require.Error(t, err, res.Stdout)
 		assert.Contains(t, res.Stdout, "valid: until ")
 
@@ -338,7 +341,7 @@ func TestTLS(t *testing.T) {
 
 		before := sh(t, instance, "cat "+tlsChain)
 
-		res, err := instance.Exec(t.Context(), "brrito", "renew")
+		res, err := runBrrito(t, instance, "renew")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "nginx refuses its config")
@@ -356,7 +359,7 @@ func TestTLS(t *testing.T) {
 		// same, and the same for a key that goes with another certificate.
 		sh(t, instance, "mv "+tlsDir+" /root/gone")
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor", "nginx")
+		res, err := runBrrito(t, instance, "doctor", "nginx")
 		require.Error(t, err, res.Stdout)
 		assert.Contains(t, res.Stdout, "certificate "+tlsDomain+" is missing")
 

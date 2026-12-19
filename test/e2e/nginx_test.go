@@ -75,6 +75,9 @@ func assertRuns(t *testing.T, instance *incus.Instance) {
 // and with no owner, stops it and breaks its config behind brrito's back, and
 // removes it, which leaves the package to apt.
 func TestNginx(t *testing.T) {
+	uses(t, "nginx")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 
@@ -108,7 +111,7 @@ func TestNginx(t *testing.T) {
 			{args: []string{"--version", "1.26.3"}, wantErr: "takes no version, url or sha256"},
 			{args: []string{"--set", "port=8080"}, wantErr: "has no input or variant 'port'"},
 		} {
-			res, err := instance.Exec(t.Context(), append([]string{"brrito", "install", "nginx"}, tt.args...)...)
+			res, err := runBrrito(t, instance, append([]string{"install", "nginx"}, tt.args...)...)
 			require.Error(t, err, "%v: %s", tt.args, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, tt.args)
 			assert.Contains(t, res.Stderr, tt.wantErr)
@@ -120,7 +123,7 @@ func TestNginx(t *testing.T) {
 
 	step(t, "install", func(t *testing.T) {
 		// sudo names a user, and nginx still gets no owner.
-		out := sh(t, instance, "SUDO_USER="+owner+" brrito install nginx")
+		out := brritoAs(t, instance, owner, "install", "nginx")
 		assert.Contains(t, out, "nginx is installed")
 		assertRuns(t, instance)
 
@@ -147,7 +150,7 @@ func TestNginx(t *testing.T) {
 		assert.Contains(t, desired, "recipe = 'nginx'")
 		assert.NotContains(t, desired, "owner =")
 
-		assert.Contains(t, sh(t, instance, "SUDO_USER="+owner+" brrito install nginx"), "nginx is up to date")
+		assert.Contains(t, brritoAs(t, instance, owner, "install", "nginx"), "nginx is up to date")
 		assert.Regexp(t, `(?m)^nginx is up to date$`, brrito(t, instance, "apply"))
 		assert.Equal(t, "nginx: ok\n", brrito(t, instance, "doctor"))
 
@@ -158,7 +161,7 @@ func TestNginx(t *testing.T) {
 	step(t, "stopped", func(t *testing.T) {
 		sh(t, instance, "systemctl stop "+nginxUnit+" && systemctl disable "+nginxUnit)
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor")
+		res, err := runBrrito(t, instance, "doctor")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stdout, "unit "+nginxUnit+" is changed")
@@ -173,7 +176,7 @@ func TestNginx(t *testing.T) {
 		// and leaves the config, which is not its own, alone.
 		sh(t, instance, "systemctl stop "+nginxUnit+" && echo 'not a directive' >/etc/nginx/conf.d/broken.conf")
 
-		res, err := instance.Exec(t.Context(), "brrito", "repair", "nginx")
+		res, err := runBrrito(t, instance, "repair", "nginx")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		sh(t, instance, "test -e /etc/nginx/conf.d/broken.conf")

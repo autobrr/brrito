@@ -61,6 +61,8 @@ set    = { domain = "` + tlsDomain + `", acme_server = "https://localhost:14000/
 func unattended(t *testing.T, instance *incus.Instance, args ...string) string {
 	t.Helper()
 
+	usesIn(t, instance, args)
+
 	// The output is kept whole, with the line break at its end.
 	res, err := instance.Exec(t.Context(), "bash", "-c", `
 setsid --wait env --ignore-environment PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash -c '
@@ -92,12 +94,18 @@ func mainPIDs(t *testing.T, instance *incus.Instance, units ...string) string {
 // Before the apply the machine gets its owner, and what stands in for the
 // world around it: the certificate authority, and a name that leads to it.
 func TestFreshMachine(t *testing.T) {
+	uses(t, "nginx", "qbittorrent", "sonarr", "radarr", "prowlarr", "qui", "autobrr")
+	t.Parallel()
+
 	freshMachine(t, behindNginx)
 }
 
 // TestFreshMachineCaddy is TestFreshMachine with Caddy as the proxy, which
 // gets the certificate for the domain itself, once it runs.
 func TestFreshMachineCaddy(t *testing.T) {
+	uses(t, "caddy", "qbittorrent", "sonarr", "radarr", "prowlarr", "qui", "autobrr")
+	t.Parallel()
+
 	freshMachine(t, behindCaddy)
 }
 

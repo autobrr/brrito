@@ -15,9 +15,6 @@ import (
 )
 
 const (
-	owner     = "seedbox"
-	ownerHome = "/home/" + owner
-
 	autobrrDir     = "/var/lib/brrito/instances/" + owner + "/autobrr"
 	autobrrState   = autobrrDir + "/state.json"
 	autobrrJournal = autobrrDir + "/journal.json"
@@ -27,22 +24,6 @@ const (
 	autobrr2Journal = autobrr2Dir + "/journal.json"
 	autobrr2Config  = ownerHome + "/.config/autobrr2"
 )
-
-// instanceStatus is the part of `brrito status` and `brrito list` the tests read.
-type instanceStatus struct {
-	Name    string            `json:"name"`
-	Owner   string            `json:"owner"`
-	Source  string            `json:"source"`
-	Version string            `json:"version"`
-	Inputs  map[string]string `json:"inputs"`
-	Unit    string            `json:"unit"`
-	Enabled bool              `json:"enabled"`
-	Active  string            `json:"active"`
-	Health  *struct {
-		OK     bool   `json:"ok"`
-		Detail string `json:"detail"`
-	} `json:"health"`
-}
 
 // doctorReport is the part of `brrito doctor` the tests read.
 type doctorReport struct {
@@ -57,57 +38,14 @@ type doctorStep struct {
 	ID     string `json:"id"`
 }
 
-// sh runs a shell script in the instance that has to succeed, and returns
-// what it printed.
-func sh(t *testing.T, instance *incus.Instance, script string) string {
-	t.Helper()
-
-	res, err := instance.Exec(t.Context(), "bash", "-c", script)
-	require.NoError(t, err, "stdout: %s", res.Stdout)
-
-	return strings.TrimSpace(res.Stdout)
-}
-
-// brrito runs a brrito command in the instance that has to succeed, and returns
-// what it printed.
-func brrito(t *testing.T, instance *incus.Instance, args ...string) string {
-	t.Helper()
-
-	res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
-	require.NoError(t, err, "stdout: %s", res.Stdout)
-
-	return res.Stdout
-}
-
-func status(t *testing.T, instance *incus.Instance, name string) instanceStatus {
-	t.Helper()
-
-	var got instanceStatus
-	require.NoError(t, json.Unmarshal([]byte(brrito(t, instance, "status", name, "--output=json")), &got))
-
-	return got
-}
-
-// assertUp checks that an instance runs under systemd and answers.
-func assertUp(t *testing.T, instance *incus.Instance, name string) {
-	t.Helper()
-
-	got := status(t, instance, name)
-
-	assert.Equal(t, "active", got.Active, "unit of %s", name)
-	assert.True(t, got.Enabled, "unit of %s starts at boot", name)
-
-	if assert.NotNil(t, got.Health, "health of %s", name) {
-		assert.True(t, got.Health.OK, "health of %s: %s", name, got.Health.Detail)
-	}
-}
-
 // killMidApply runs brrito with args in the background and kills it with
 // SIGKILL as soon as the shell test until holds. An apply removes its journal
 // when it commits, so a journal that is still there after the kill shows the
 // kill came in the middle of the apply.
 func killMidApply(t *testing.T, instance *incus.Instance, until, journal string, args ...string) {
 	t.Helper()
+
+	usesIn(t, instance, args)
 
 	// brrito's output goes to a file, so that the test log says why when brrito
 	// ends on its own.
@@ -132,32 +70,14 @@ rm -f "$log"
 `)
 }
 
-// files lists every path where an install may leave something behind.
-func files(t *testing.T, instance *incus.Instance) []string {
-	t.Helper()
-
-	// A directory that is missing makes find fail, and what it found is
-	// still the answer.
-	out := sh(t, instance, "find /etc /home /opt /root /srv /usr/local /var/lib/brrito -xdev 2>/dev/null | sort; true")
-
-	return strings.Split(out, "\n")
-}
-
-// step runs one part of a test that the parts after it build on, and ends
-// the test when it fails.
-func step(t *testing.T, name string, fn func(t *testing.T)) {
-	t.Helper()
-
-	if !t.Run(name, fn) {
-		t.FailNow()
-	}
-}
-
 // TestAutobrr takes one machine through the life of an install: a first try
 // that is killed, the install itself, a second instance, a restart, a changed
 // input, a change that is killed, drift and its repair, a unit systemd has
 // not read, an app that exits at its start, and removal.
 func TestAutobrr(t *testing.T) {
+	uses(t, "autobrr", machinePodman)
+	t.Parallel()
+
 	eachSource(t, testAutobrr)
 }
 
@@ -300,12 +220,12 @@ func testAutobrr(t *testing.T, src source) {
 
 		killMidApply(t, instance, "grep -qs AUTOBRR__PORT=7481 "+autobrr2Unit, autobrr2Journal, change...)
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor")
+		res, err := runBrrito(t, instance, "doctor")
 		require.Error(t, err, "doctor finds nothing wrong after the kill: %s", res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 
 		// A restart would run the app on whatever the kill left.
-		res, err = instance.Exec(t.Context(), "brrito", "restart", "autobrr2")
+		res, err = runBrrito(t, instance, "restart", "autobrr2")
 		require.Error(t, err, "a restart went ahead after the kill: %s", res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "brrito repair autobrr2 finishes it")
@@ -322,7 +242,7 @@ func testAutobrr(t *testing.T, src source) {
 	step(t, "doctor_and_repair", func(t *testing.T) {
 		sh(t, instance, "rm "+autobrr2Unit)
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor", "--output=json")
+		res, err := runBrrito(t, instance, "doctor", "--output=json")
 		require.Error(t, err)
 		assert.Equal(t, 1, res.ExitCode)
 
@@ -369,7 +289,7 @@ func testAutobrr(t *testing.T, src source) {
 		sh(t, instance, "touch "+autobrr2Unit)
 		assert.Equal(t, "yes", property("NeedDaemonReload"))
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor")
+		res, err := runBrrito(t, instance, "doctor")
 		require.Error(t, err)
 		assert.Equal(t, 1, res.ExitCode)
 
@@ -393,7 +313,7 @@ func testAutobrr(t *testing.T, src source) {
 		config := ownerHome + "/.config/autobrr3"
 		sh(t, instance, "install --directory --owner="+owner+" --group="+owner+" --mode=700 "+config+" "+config+"/autobrr.db")
 
-		res, err := instance.Exec(t.Context(), src.args("brrito", "install", "autobrr", "--owner", owner, "--name", "autobrr3")...)
+		res, err := runBrrito(t, instance, src.args("install", "autobrr", "--owner", owner, "--name", "autobrr3")...)
 		require.Error(t, err, "stdout: %s", res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "instance "+owner+"/autobrr3 stopped before it became healthy")
@@ -476,51 +396,6 @@ func testAutobrr(t *testing.T, src source) {
 		assert.Empty(t, sh(t, instance, "ls -A /var/lib/brrito/instances"))
 		assert.Equal(t, "0", sh(t, instance, "grep --count --fixed-strings '[[instance]]' /etc/brrito/brrito.toml || true"))
 
-		assertNoStrays(t, before, files(t, instance))
+		assertNoStrays(t, before, files(t, instance), autobrr2Config)
 	})
-}
-
-// assertNoStrays compares the machine after the removes with the machine
-// before the first install.
-func assertNoStrays(t *testing.T, before, after []string) {
-	t.Helper()
-
-	under := func(name, dir string) bool {
-		return name == dir || strings.HasPrefix(name, dir+"/")
-	}
-
-	// brrito's own directories are checked on their own.
-	own := func(name string) bool {
-		return under(name, "/opt/brrito") || under(name, "/var/lib/brrito") || under(name, "/etc/brrito")
-	}
-
-	kept := func(name string) bool {
-		return own(name) ||
-			// The directory above an app's config is the owner's, and brrito
-			// leaves it once it made it.
-			name == ownerHome+"/.config" ||
-			// The remove without a purge kept this one on purpose.
-			under(name, autobrr2Config)
-	}
-
-	var strays []string
-
-	for _, name := range after {
-		if !slices.Contains(before, name) && !kept(name) {
-			strays = append(strays, name)
-		}
-	}
-
-	assert.Empty(t, strays, "paths an install left behind")
-
-	var gone []string
-
-	for _, name := range before {
-		// The Podman a test from an image starts with is removed at its end.
-		if !slices.Contains(after, name) && !under(name, "/var/lib/brrito/instances/@machine") {
-			gone = append(gone, name)
-		}
-	}
-
-	assert.Empty(t, gone, "paths that were there before the install")
 }

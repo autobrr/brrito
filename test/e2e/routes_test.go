@@ -211,11 +211,17 @@ func assertAPIKeys(t *testing.T, instance *incus.Instance, ask routeAsk, passwor
 // it, and the API of Sonarr, Radarr and Prowlarr takes its key with no
 // login of nginx. nginx then goes, and each app is back on its own port.
 func TestRouteApps(t *testing.T) {
+	uses(t, "nginx", "sonarr", "radarr", "prowlarr", "qui", "qbittorrent")
+	t.Parallel()
+
 	routeApps(t, behindNginx)
 }
 
 // TestRouteAppsCaddy is TestRouteApps with Caddy as the proxy.
 func TestRouteAppsCaddy(t *testing.T) {
+	uses(t, "caddy", "sonarr", "radarr", "prowlarr", "qui", "qbittorrent")
+	t.Parallel()
+
 	routeApps(t, behindCaddy)
 }
 

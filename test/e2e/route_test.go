@@ -76,6 +76,9 @@ func proxyPassword(t *testing.T, instance *incus.Instance) string {
 // which puts autobrr back on its own port and nginx as its package set it
 // up.
 func TestRoute(t *testing.T) {
+	uses(t, "nginx", "autobrr")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 
@@ -209,7 +212,7 @@ func TestRoute(t *testing.T) {
 		code, _ = routeGet(t, instance, "/autobrr"+liveness, "brrito", password)
 		assert.Equal(t, 401, code)
 
-		res, err := instance.Exec(t.Context(), "brrito", "install", "nginx", "--set", "user=a:b")
+		res, err := runBrrito(t, instance, "install", "nginx", "--set", "user=a:b")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 2, res.ExitCode)
 		assert.Contains(t, res.Stderr, "invalid user 'a:b' for the proxy's login")
@@ -244,7 +247,7 @@ func TestRoute(t *testing.T) {
 
 		before := sh(t, instance, "cat "+autobrrRoute)
 
-		res, err := instance.Exec(t.Context(), "brrito", "install", "autobrr", "--owner", owner, "--set", "basic_auth=false")
+		res, err := runBrrito(t, instance, "install", "autobrr", "--owner", owner, "--set", "basic_auth=false")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "nginx refuses its config with "+autobrrRoute)
@@ -265,7 +268,7 @@ func TestRoute(t *testing.T) {
 		// and nginx takes one of the two. A repair turns it off again.
 		sh(t, instance, "ln -s /etc/nginx/sites-available/default "+nginxSite)
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor")
+		res, err := runBrrito(t, instance, "doctor")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stdout, "disabled_site "+nginxSite)

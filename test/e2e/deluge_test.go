@@ -271,6 +271,9 @@ func assertDeluge(t *testing.T, instance *incus.Instance, name, version, libtorr
 // line, a kill and removal. The build has a test of its own,
 // TestDelugeBuild, since it compiles.
 func TestDeluge(t *testing.T) {
+	uses(t, "deluge", "nginx", machinePodman)
+	t.Parallel()
+
 	instance := image.machine(t)
 
 	r := shipped(t, "deluge")
@@ -518,6 +521,12 @@ func builtDeluge(t *testing.T, instance *incus.Instance, r *recipe.Recipe, versi
 //
 // A build of Deluge takes about seven minutes on four CPUs.
 func TestDelugeBuild(t *testing.T) {
+	uses(t, "deluge")
+
+	// Not parallel: the compile takes the whole runner. The host builder's
+	// machine is a VM of four CPUs and 12 GiB, and the container builder
+	// compiles on every CPU its machine has.
+
 	if os.Getenv(envBuilder) == recipe.BuilderContainer {
 		t.Skip("Deluge builds on the host alone")
 	}
@@ -532,7 +541,7 @@ func TestDelugeBuild(t *testing.T) {
 
 	step(t, "install", func(t *testing.T) {
 		start := time.Now()
-		res, err := instance.Exec(t.Context(), "brrito", "install", "deluge", "--owner", owner)
+		res, err := runBrrito(t, instance, "install", "deluge", "--owner", owner)
 
 		if strings.Contains(res.Stderr, "does not shut the host builder in") {
 			// systemd in this system container leaves part of a unit's

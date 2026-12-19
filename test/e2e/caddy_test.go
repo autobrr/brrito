@@ -37,6 +37,9 @@ func caddyPID(t *testing.T, instance *incus.Instance) string {
 // refuses a second proxy beside it and a config it cannot read, and goes
 // again: a remove keeps its user and its data, and a purge takes both.
 func TestCaddy(t *testing.T) {
+	uses(t, "caddy", "autobrr", "nginx")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 
@@ -78,7 +81,7 @@ func TestCaddy(t *testing.T) {
 			{args: []string{"--name", "caddy2"}, wantErr: "takes no other name"},
 			{args: []string{"--set", "port=8080"}, wantErr: "has no input or variant 'port'"},
 		} {
-			res, err := instance.Exec(t.Context(), append([]string{"brrito", "install", "caddy"}, tt.args...)...)
+			res, err := runBrrito(t, instance, append([]string{"install", "caddy"}, tt.args...)...)
 			require.Error(t, err, "%v: %s", tt.args, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, tt.args)
 			assert.Contains(t, res.Stderr, tt.wantErr)
@@ -89,7 +92,7 @@ func TestCaddy(t *testing.T) {
 
 	step(t, "install", func(t *testing.T) {
 		// sudo names a user, and Caddy still gets no owner.
-		out := sh(t, instance, "SUDO_USER="+owner+" brrito install caddy")
+		out := brritoAs(t, instance, owner, "install", "caddy")
 		assert.Regexp(t, `(?m)^caddy \S+ is installed$`, out)
 		assert.Contains(t, out, "brrito secret caddy prints its password")
 
@@ -155,7 +158,7 @@ func TestCaddy(t *testing.T) {
 		assert.Contains(t, desired, "recipe = 'caddy'")
 		assert.NotContains(t, desired, "owner =")
 
-		assert.Regexp(t, `(?m)^caddy \S+ is up to date$`, sh(t, instance, "SUDO_USER="+owner+" brrito install caddy"))
+		assert.Regexp(t, `(?m)^caddy \S+ is up to date$`, brritoAs(t, instance, owner, "install", "caddy"))
 		assert.Regexp(t, `(?m)^caddy \S+ is up to date$`, brrito(t, instance, "apply"))
 		assert.Equal(t, "caddy: ok\n", brrito(t, instance, "doctor"))
 		assert.Regexp(t, `(?m)^caddy\s+-\s+caddy\s+\S+\s+active$`, brrito(t, instance, "list"))
@@ -170,7 +173,7 @@ func TestCaddy(t *testing.T) {
 
 	step(t, "second_proxy", func(t *testing.T) {
 		// A machine has one proxy: the two would take the same ports.
-		res, err := instance.Exec(t.Context(), "brrito", "install", "nginx")
+		res, err := runBrrito(t, instance, "install", "nginx")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 2, res.ExitCode)
 		assert.Contains(t, res.Stderr, "caddy is the proxy of this machine, and a machine has one: remove caddy before nginx is installed")
@@ -242,7 +245,7 @@ func TestCaddy(t *testing.T) {
 
 		before := sh(t, instance, "cat "+autobrrRoute)
 
-		res, err := instance.Exec(t.Context(), "brrito", "install", "autobrr", "--owner", owner, "--set", "basic_auth=false")
+		res, err := runBrrito(t, instance, "install", "autobrr", "--owner", owner, "--set", "basic_auth=false")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "caddy refuses its config with "+autobrrRoute)
@@ -261,7 +264,7 @@ func TestCaddy(t *testing.T) {
 	step(t, "stopped", func(t *testing.T) {
 		sh(t, instance, "systemctl stop "+caddyUnit+" && systemctl disable "+caddyUnit)
 
-		res, err := instance.Exec(t.Context(), "brrito", "doctor", "caddy")
+		res, err := runBrrito(t, instance, "doctor", "caddy")
 		require.Error(t, err, res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stdout, "unit "+caddyUnit+" is changed")
@@ -349,6 +352,9 @@ func caddySerial(t *testing.T, instance *incus.Instance) string {
 // certificate and renews none. The domain goes and comes back, the
 // certificate stays through a remove, and a purge leaves nothing.
 func TestCaddyTLS(t *testing.T) {
+	uses(t, "caddy", "autobrr")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 
@@ -384,7 +390,7 @@ func TestCaddyTLS(t *testing.T) {
 			{set: "domain=*." + tlsDomain, wantErr: "invalid domain '*." + tlsDomain + "'"},
 			{set: "email=not an address", wantErr: "invalid email"},
 		} {
-			res, err := instance.Exec(t.Context(), "brrito", "install", "caddy", "--set", tt.set, "--set", tlsAuthority)
+			res, err := runBrrito(t, instance, "install", "caddy", "--set", tt.set, "--set", tlsAuthority)
 			require.Error(t, err, "%s: %s", tt.set, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, tt.set)
 			assert.Contains(t, res.Stderr, tt.wantErr)
@@ -501,6 +507,9 @@ func switchConfig(proxy string) string {
 // base URLs and the API keys then work as they did, behind the login of
 // Caddy. The same change back takes the machine to nginx again.
 func TestSwitchProxy(t *testing.T) {
+	uses(t, "nginx", "caddy", "qbittorrent", "sonarr", "radarr", "prowlarr", "qui", "autobrr")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 

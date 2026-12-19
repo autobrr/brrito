@@ -91,6 +91,9 @@ func ownRun(t *testing.T, instance *incus.Instance) string {
 // release whose Podman is too old, the install is refused with the reason
 // and an app still installs natively.
 func TestPodman(t *testing.T) {
+	uses(t, append([]string{machinePodman}, imageApps...)...)
+	t.Parallel()
+
 	instance := launchNesting(t)
 
 	// The image may come without CA certificates, which the recipe lists
@@ -145,7 +148,7 @@ func TestPodman(t *testing.T) {
 			{args: []string{"--owner", owner}, wantErr: "installed once for the machine, and takes no owner"},
 			{args: []string{"--version", "5.4.2"}, wantErr: "takes no version, url or sha256"},
 		} {
-			res, err := instance.Exec(t.Context(), append([]string{"brrito", "install", "podman"}, tt.args...)...)
+			res, err := runBrrito(t, instance, append([]string{"install", "podman"}, tt.args...)...)
 			require.Error(t, err, "%v: %s", tt.args, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, tt.args)
 			assert.Contains(t, res.Stderr, tt.wantErr)
@@ -155,7 +158,7 @@ func TestPodman(t *testing.T) {
 	})
 
 	step(t, "install", func(t *testing.T) {
-		out := sh(t, instance, "SUDO_USER="+owner+" brrito install podman")
+		out := brritoAs(t, instance, owner, "install", "podman")
 		assert.Contains(t, out, "podman is installed")
 
 		for name, mark := range aptMarks(t, instance, packages) {
@@ -264,7 +267,7 @@ func podmanRefused(t *testing.T, instance *incus.Instance, release, reason strin
 	refused := func(wantErr string, args ...string) {
 		t.Helper()
 
-		res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
+		res, err := runBrrito(t, instance, args...)
 		require.Error(t, err, "%v: %s", args, res.Stdout)
 		assert.Equal(t, 2, res.ExitCode, args)
 		assert.Contains(t, res.Stderr, wantErr, args)
@@ -311,6 +314,12 @@ const (
 // has both. Last it runs a container whose
 // arguments and environment the engine quoted, which no fake can vouch for.
 func TestHostPodman(t *testing.T) {
+	uses(t, machinePodman)
+
+	// Not parallel: TestConformance_Podman_StartLimit counts six starts
+	// against systemd's limit of five in ten seconds, which other machines
+	// on the runner could slow past the ten seconds.
+
 	// The machine comes first: a run that leaves the test out, or a release
 	// without Quadlet, then builds no suite.
 	instance := image.machine(t)

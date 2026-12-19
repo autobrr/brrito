@@ -11,10 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/incus"
-	"github.com/autobrr/brrito/internal/recipe"
-	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,71 +108,6 @@ exec 3<>/dev/tcp/127.0.0.1/`+port+`
 printf 'POST /login HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n\r\n%s' '`+port+`' '`+strconv.Itoa(len(form))+`' '`+form+`' >&3
 tr -d '\r' <&3 | sed --quiet 's/^Location: //Ip'
 `)
-}
-
-// apiKey returns the API key brrito keeps for an instance.
-func apiKey(t *testing.T, instance *incus.Instance, name string) string {
-	t.Helper()
-
-	out := brrito(t, instance, "secret", name, "api_key")
-	require.Regexp(t, `^[A-Z2-7]{26}\n$`, out)
-
-	return strings.TrimSpace(out)
-}
-
-// shipped returns the recipe brrito ships under name.
-func shipped(t *testing.T, name string) *recipe.Recipe {
-	t.Helper()
-
-	c, err := catalog.NewCatalog(recipes.FS)
-	require.NoError(t, err)
-
-	r, err := c.FindByName(name)
-	require.NoError(t, err)
-
-	return r
-}
-
-// aptPackages returns the apt packages the shipped recipe name needs on the
-// instance's release: the program's, then the ones its hooks call.
-func aptPackages(t *testing.T, instance *incus.Instance, name string) []string {
-	t.Helper()
-
-	r := shipped(t, name)
-
-	names, err := r.Apt.For(sh(t, instance, `. /etc/os-release && echo "$ID-$VERSION_ID"`))
-	require.NoError(t, err)
-
-	return slices.Concat(names, r.Hooks.Packages())
-}
-
-// aptMarks says of each package whether apt holds it as installed by hand,
-// installed for another's sake, or not installed at all.
-func aptMarks(t *testing.T, instance *incus.Instance, names []string) map[string]string {
-	t.Helper()
-
-	out := sh(t, instance, `
-for name in `+strings.Join(names, " ")+`; do
-	if [ "$(dpkg-query --show --showformat='${db:Status-Status}' "$name" 2>/dev/null)" != installed ]; then
-		echo "$name missing"
-	elif apt-mark showauto "$name" | grep -qx "$name"; then
-		echo "$name auto"
-	else
-		echo "$name manual"
-	fi
-done
-`)
-
-	marks := make(map[string]string, len(names))
-
-	for line := range strings.Lines(out) {
-		name, mark, ok := strings.Cut(strings.TrimSpace(line), " ")
-		require.True(t, ok, line)
-
-		marks[name] = mark
-	}
-
-	return marks
 }
 
 // testArr installs an arr app with the apt packages it needs, checks what it
@@ -476,18 +408,27 @@ exit 1
 }
 
 func TestSonarr(t *testing.T) {
+	uses(t, "sonarr", machinePodman)
+	t.Parallel()
+
 	eachSource(t, func(t *testing.T, src source) {
 		testArr(t, arr{name: "sonarr", program: "Sonarr", port: "8989", api: "v3"}, src)
 	})
 }
 
 func TestRadarr(t *testing.T) {
+	uses(t, "radarr", machinePodman)
+	t.Parallel()
+
 	eachSource(t, func(t *testing.T, src source) {
 		testArr(t, arr{name: "radarr", program: "Radarr", port: "7878", api: "v3"}, src)
 	})
 }
 
 func TestProwlarr(t *testing.T) {
+	uses(t, "prowlarr", machinePodman)
+	t.Parallel()
+
 	eachSource(t, func(t *testing.T, src source) {
 		testArr(t, arr{name: "prowlarr", program: "Prowlarr", port: "9696", api: "v1"}, src)
 	})

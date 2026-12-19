@@ -102,12 +102,12 @@ func rutorrentBehind(t *testing.T, instance *incus.Instance, p proxied, rtorrent
 
 	// With no login the route would hand rTorrent, and so a shell of the
 	// owner's, to whoever reaches the proxy.
-	res, err := instance.Exec(t.Context(), append([]string{"brrito"}, append(install, "--set", "basic_auth=false")...)...)
+	res, err := runBrrito(t, instance, append(install, "--set", "basic_auth=false")...)
 	require.Error(t, err)
 	assert.Equal(t, 2, res.ExitCode)
 	assert.Contains(t, res.Stderr, "recipe rutorrent has no login of its own, so basic_auth cannot be false")
 
-	res, err = instance.Exec(t.Context(), "brrito", "install", "rutorrent", "--owner", owner, "--set", "rtorrent=nothing-here")
+	res, err = runBrrito(t, instance, "install", "rutorrent", "--owner", owner, "--set", "rtorrent=nothing-here")
 	require.Error(t, err)
 	assert.Equal(t, 2, res.ExitCode)
 	assert.Contains(t, res.Stderr, "input 'rtorrent' names 'nothing-here', and "+owner+" has no instance of that name that provides rtorrent")
@@ -240,7 +240,7 @@ func rutorrentBehind(t *testing.T, instance *incus.Instance, p proxied, rtorrent
 	assert.Equal(t, owner+" 700", sh(t, instance, "stat --format='%U %a' "+rutorrentConfig))
 
 	// The rTorrent it drives stays while it does.
-	res, err = instance.Exec(t.Context(), "brrito", "remove", rtorrent)
+	res, err = runBrrito(t, instance, "remove", rtorrent)
 	require.Error(t, err)
 	assert.Equal(t, 2, res.ExitCode)
 	assert.Contains(t, res.Stderr, owner+"/rutorrent uses "+owner+"/"+rtorrent)
@@ -269,6 +269,9 @@ func rutorrentBehind(t *testing.T, instance *incus.Instance, p proxied, rtorrent
 // plugins with the release's PHP, and swizzin's image, which has no PHP.
 // TestRtorrentBuild does the same with the rTorrent it compiled.
 func TestRutorrent(t *testing.T) {
+	uses(t, "rutorrent", "rtorrent", "nginx", "caddy", machinePodman)
+	t.Parallel()
+
 	eachSource(t, testRutorrent)
 }
 
@@ -276,7 +279,7 @@ func testRutorrent(t *testing.T, src source) {
 	instance := src.machine(t)
 
 	// Without an rTorrent of the owner's there is nothing to drive.
-	res, err := instance.Exec(t.Context(), "brrito", "install", "rutorrent", "--owner", owner)
+	res, err := runBrrito(t, instance, "install", "rutorrent", "--owner", owner)
 	require.Error(t, err)
 	assert.Equal(t, 2, res.ExitCode)
 	assert.Contains(t, res.Stderr, "recipe rutorrent requires rtorrent, which nothing installed provides to "+owner+"/rutorrent: install rtorrent first")

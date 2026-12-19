@@ -192,6 +192,9 @@ func password(t *testing.T, instance *incus.Instance, name string) string {
 // TestQbittorrent runs two qBittorrent instances side by side on different
 // versions and libtorrent lines, moves one to another line, and removes both.
 func TestQbittorrent(t *testing.T) {
+	uses(t, "qbittorrent", machinePodman)
+	t.Parallel()
+
 	eachSource(t, testQbittorrent)
 }
 
@@ -297,7 +300,7 @@ func testQbittorrent(t *testing.T, src source) {
 
 		// The lock alone says which image an instance runs.
 		if src == image {
-			res, err := instance.Exec(t.Context(), "brrito", "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
+			res, err := runBrrito(t, instance, "install", "qbittorrent", "--owner", owner, "--name", "qbittorrent-racing",
 				"--url", own, "--sha256", strings.Repeat("0", 64), "--version", "5.3.1-own")
 			require.Error(t, err, "stdout: %s", res.Stdout)
 			assert.Equal(t, 2, res.ExitCode)

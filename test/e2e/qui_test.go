@@ -74,6 +74,9 @@ tr -d '\r' <&3 || true
 // TestQui installs qui with the apt package it needs, checks what it takes
 // from brrito and from its unit, signs up its first user, and removes it.
 func TestQui(t *testing.T) {
+	uses(t, "qui", machinePodman)
+	t.Parallel()
+
 	eachSource(t, testQui)
 }
 

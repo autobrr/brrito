@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/autobrr/brrito/internal/incus"
@@ -40,9 +41,23 @@ const machinePodman = "podman"
 var withoutQuadlet = []string{"debian-12", "ubuntu-22.04"}
 
 // noQuadlet is the reason the machines of this run take no container, once a
-// test has found it. Every test of a run launches the same image, so the next
-// one skips before it launches a machine.
-var noQuadlet string
+// test has found it. Every test of a run launches the same image, so a test
+// that starts after it skips before it launches a machine. Tests that run in
+// parallel share it, and the ones already launching find out for themselves.
+var noQuadlet struct {
+	sync.Mutex
+
+	reason string
+}
+
+// quadletRefused returns the reason noQuadlet holds, empty until a test
+// found one.
+func quadletRefused() string {
+	noQuadlet.Lock()
+	defer noQuadlet.Unlock()
+
+	return noQuadlet.reason
+}
 
 // quadlet returns the instance's release, and the reason Podman's recipe
 // gives for not installing on it, which is empty for a release that runs
@@ -58,10 +73,29 @@ func quadlet(t *testing.T, instance *incus.Instance) (release, reason string) {
 	return release, reason
 }
 
-// eachSource runs an app's test from its release and from its image.
+// eachSource runs an app's test from its release and from its image, each
+// on a machine of its own, at the same time. The test lists the Podman the
+// image's machine installs, and only the image's subtest keeps it, so a run
+// held to Podman leaves the release's out. A test that goes through the
+// catalog lists its recipes in each source's subtest itself.
 func eachSource(t *testing.T, test func(t *testing.T, src source)) {
+	track(t)
+
+	names, listed := usedBy(t)
+
 	for _, src := range []source{prebuilt, image} {
 		t.Run(string(src), func(t *testing.T) {
+			switch {
+			case !listed:
+				track(t)
+			case src == image:
+				uses(t, names...)
+			default:
+				uses(t, slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == machinePodman })...)
+			}
+
+			t.Parallel()
+
 			test(t, src)
 		})
 	}
@@ -99,8 +133,8 @@ func (s source) machine(t *testing.T) *incus.Instance {
 func containerMachine(t *testing.T) *incus.Instance {
 	t.Helper()
 
-	if noQuadlet != "" {
-		t.Skip(noQuadlet)
+	if reason := quadletRefused(); reason != "" {
+		t.Skip(reason)
 	}
 
 	instance := launchNesting(t)
@@ -109,8 +143,11 @@ func containerMachine(t *testing.T) *incus.Instance {
 	connected(t, instance)
 
 	if release, reason := quadlet(t, instance); reason != "" {
-		noQuadlet = release + " has no Podman that reads a Quadlet file"
-		t.Skip(noQuadlet)
+		noQuadlet.Lock()
+		noQuadlet.reason = release + " has no Podman that reads a Quadlet file"
+		noQuadlet.Unlock()
+
+		t.Skip(quadletRefused())
 	}
 
 	sh(t, instance, "useradd --create-home --shell /bin/bash "+owner)
