@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/pkg/errors"
@@ -22,41 +21,45 @@ type Catalog struct {
 // recipe. One recipe that does not parse fails the whole catalog, so a broken
 // recipe is found at build time by the tests and not on a user's machine.
 func NewCatalog(fsys fs.FS) (*Catalog, error) {
-	entries, err := fs.ReadDir(fsys, ".")
+	names, err := Names(fsys)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not list recipes")
+		return nil, err
 	}
 
 	c := &Catalog{
-		recipes: make(map[string]*recipe.Recipe, len(entries)),
+		recipes: make(map[string]*recipe.Recipe, len(names)),
 	}
 
-	for _, entry := range entries {
-		// A name that starts with a dot or an underscore is not a recipe, as
-		// with Go's packages. The shipped tree is embedded whole, and what an
-		// editor or a tool left in it would otherwise fail the catalog.
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_") {
-			continue
-		}
-
-		dir, err := fs.Sub(fsys, entry.Name())
+	for _, name := range names {
+		r, err := Load(fsys, name)
 		if err != nil {
-			return nil, errors.Wrap(err, "could not open recipe: %s", entry.Name())
-		}
-
-		r, err := recipe.Parse(dir)
-		if err != nil {
-			return nil, errors.Wrap(err, "could not load recipe: %s", entry.Name())
-		}
-
-		if r.Name != entry.Name() {
-			return nil, errors.New("could not load recipe %s: its name is '%s', which must match the directory", entry.Name(), r.Name)
+			return nil, err
 		}
 
 		c.recipes[r.Name] = r
 	}
 
 	return c, nil
+}
+
+// Load parses the recipe in the directory of its name in fsys, and holds
+// the recipe's name to the directory's.
+func Load(fsys fs.FS, name string) (*recipe.Recipe, error) {
+	dir, err := fs.Sub(fsys, name)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not open recipe: %s", name)
+	}
+
+	r, err := recipe.Parse(dir)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not load recipe: %s", name)
+	}
+
+	if r.Name != name {
+		return nil, errors.New("could not load recipe %s: its name is '%s', which must match the directory", name, r.Name)
+	}
+
+	return r, nil
 }
 
 // FindByName returns one recipe, or an error that matches ErrNotFound.

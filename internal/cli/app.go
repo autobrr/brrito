@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"time"
@@ -37,6 +38,8 @@ const (
 	// A download may take as long as it needs. A server that accepts the
 	// connection and then says nothing may not.
 	downloadHeaderTimeout = 30 * time.Second
+	// A URL lint --online asks for answers in this time, or is reported.
+	lintTimeout = 30 * time.Second
 )
 
 // engineService is what the commands ask of the engine, a method or two
@@ -83,6 +86,12 @@ type app struct {
 	machine machine
 	// terminal reports whether a command has a terminal to ask on.
 	terminal func(in io.Reader, out io.Writer) bool
+	// recipes is the catalog's tree, which brrito recipe reads.
+	recipes fs.FS
+	// files is what brrito recipe lint reads and writes on disk.
+	files recipeFiles
+	// client asks upstream for what a lock pins, for lint --online.
+	client *http.Client
 }
 
 // machine is the host as brrito init uses it: for the owner its form checks,
@@ -102,6 +111,9 @@ func newApp() *app {
 		environ:  os.Environ(),
 		machine:  local,
 		terminal: isTerminal,
+		recipes:  recipes.FS,
+		files:    local,
+		client:   &http.Client{Timeout: lintTimeout},
 	}
 }
 

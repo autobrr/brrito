@@ -54,7 +54,7 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 	}
 
 	if err := r.validate(); err != nil {
-		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
+		return nil, errors.Wrap(&FileError{File: recipeFile, Err: err}, "invalid recipe %s", r.Name)
 	}
 
 	if r.Packaged() {
@@ -81,7 +81,7 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 	}
 
 	if err := lock.validate(&r); err != nil {
-		return nil, errors.Wrap(err, "invalid recipe %s: %s", r.Name, lockFile)
+		return nil, errors.Wrap(&FileError{File: lockFile, Err: err}, "invalid recipe %s: %s", r.Name, lockFile)
 	}
 
 	r.Lock = &lock
@@ -212,7 +212,7 @@ func (r *Recipe) checkUnlistedPatches(fsys fs.FS) error {
 func decode(fsys fs.FS, name string, schema int, target any) error {
 	data, err := fs.ReadFile(fsys, name)
 	if err != nil {
-		return errors.Wrap(err, "could not read %s", name)
+		return &FileError{File: name, Err: errors.Wrap(err, "could not read %s", name)}
 	}
 
 	var header struct {
@@ -223,7 +223,7 @@ func decode(fsys fs.FS, name string, schema int, target any) error {
 	}
 
 	if header.Schema != schema {
-		return errors.New("%s has schema %d, and this brrito reads %d", name, header.Schema, schema)
+		return &FileError{File: name, Err: errors.New("%s has schema %d, and this brrito reads %d", name, header.Schema, schema)}
 	}
 
 	decoder := toml.NewDecoder(bytes.NewReader(data))
@@ -236,16 +236,42 @@ func decode(fsys fs.FS, name string, schema int, target any) error {
 	return nil
 }
 
+// FileError is an error in one file of a recipe, at the line the TOML
+// decoder found it on when it gave one. Its message is the error's own, so
+// a caller that has no use for the file and line prints what it did before.
+type FileError struct {
+	// File is the path in the recipe, such as recipe.toml.
+	File string
+	// Line counts from 1, and is 0 when the error is about no one line.
+	Line int
+	Err  error
+}
+
+func (e *FileError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *FileError) Unwrap() error {
+	return e.Err
+}
+
 func parseError(name string, err error) error {
 	// Both error types render the offending lines with a marker, which
 	// tells a recipe author more than the one-line message does.
 	if strict, ok := errors.AsType[*toml.StrictMissingError](err); ok {
-		return errors.New("could not parse %s: unknown key\n%s", name, strict.String())
+		line := 0
+		if len(strict.Errors) > 0 {
+			line, _ = strict.Errors[0].Position()
+		}
+
+		return &FileError{File: name, Line: line, Err: errors.New("could not parse %s: unknown key\n%s", name, strict.String())}
 	}
 
 	if syntax, ok := errors.AsType[*toml.DecodeError](err); ok {
-		return errors.New("could not parse %s\n%s", name, syntax.String())
+		line, _ := syntax.Position()
+
+		return &FileError{File: name, Line: line, Err: errors.New("could not parse %s\n%s", name, syntax.String())}
 	}
 
-	return errors.Wrap(err, "could not parse %s", name)
+	return &FileError{File: name, Err: errors.Wrap(err, "could not parse %s", name)}
 }
