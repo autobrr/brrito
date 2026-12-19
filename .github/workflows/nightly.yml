@@ -1,0 +1,20 @@
+name: nightly
+
+# The whole e2e matrix, every runtime on every release, the long builds
+# included. A pull request runs part of it and a push to main none, so this
+# is the only run of Debian 12, Ubuntu 24.04 and Ubuntu 26.04 natively, of
+# the container runtime on Debian 13 and Ubuntu 26.04, and of the builds
+# that take longest.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
