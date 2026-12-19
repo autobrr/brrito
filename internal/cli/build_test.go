@@ -325,6 +325,7 @@ func TestBuild(t *testing.T) {
 	assert.Contains(t, manifest, `"sha256": "`+hex.EncodeToString(sum[:])+`"`)
 	assert.Contains(t, manifest, `"id": "`+id+`"`)
 	assert.Contains(t, manifest, `"version": "`+buildinfo.Version+`"`)
+	assert.Regexp(t, `"identity": "[0-9a-f]{64}"`, manifest)
 
 	assert.Equal(t, "NAME  OWNER  RECIPE  VERSION  STATE\n", mustRun(t, a, "list"))
 
@@ -337,7 +338,8 @@ func TestBuild(t *testing.T) {
 	assert.Equal(t, archive, readFile(t, f, name+".tar.gz"))
 
 	// A program gets one value for a build from the store, and no line of
-	// text beside it.
+	// text beside it. A build from the store has no identity, since it may
+	// have been compiled with other packages than the recipe has now.
 	assert.JSONEq(t, `{
   "id": "`+id+`",
   "compiled": false,
@@ -352,6 +354,28 @@ func TestBuild(t *testing.T) {
 	out = mustRun(t, a, "install", "built", "--owner", "ze0s")
 	assert.NotContains(t, out, "which can take a while")
 	assert.Equal(t, "built", readFile(t, f, testBuiltLink+"/bin/demo"))
+}
+
+// A build compiled with --output=json says what it is published by, as its
+// manifest does.
+func TestBuild_Identity(t *testing.T) {
+	a, f := newBuildApp(t)
+
+	const dir = "/srv/out"
+
+	got := lines(mustRun(t, a, "build", "built", "--set", "builder=host", "--out-dir", dir, "--output=json"))
+	require.NotEmpty(t, got)
+
+	var result struct {
+		Compiled bool   `json:"compiled"`
+		Identity string `json:"identity"`
+		Manifest string `json:"manifest"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(got[len(got)-1]), &result))
+	assert.True(t, result.Compiled)
+	assert.Regexp(t, `^[0-9a-f]{64}$`, result.Identity)
+	assert.Contains(t, readFile(t, f, result.Manifest), `"identity": "`+result.Identity+`"`)
 }
 
 // A directory given by a relative path is the one under where brrito runs.

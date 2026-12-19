@@ -15,10 +15,12 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/store"
 	"github.com/autobrr/brrito/pkg/errors"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -583,6 +585,308 @@ func TestResolve_Hash(t *testing.T) {
 		hash(base, recipe.BuilderHost, func(req *Request) { req.Patches = []Patch{a, b} }),
 		hash(base, recipe.BuilderHost, func(req *Request) { req.Patches = []Patch{b, a} }),
 	)
+}
+
+// wheels are a source for each architecture under one name, as a wheel with
+// a C extension is.
+func wheels(amd64, arm64 string) string {
+	wheel := func(machine, arch, digest string) string {
+		return fmt.Sprintf("[[version.build.source]]\nname   = \"ext\"\nurl    = \"https://example.com/ext-1.0-cp313-cp313-manylinux_2_17_%s.whl\"\nsha256 = %q\narch   = %q\n\n",
+			machine, digest, arch)
+	}
+
+	return wheel("x86_64", "amd64", amd64) + wheel("aarch64", "arm64", arm64)
+}
+
+// withWheels gives the openssl build of 1.1.0 wheels.
+func withWheels(amd64, arm64 string) func(files map[string]string) {
+	return func(files map[string]string) {
+		const header = "[[version.build]]\nvariants = { tls = \"openssl\" }\n\n"
+
+		files["versions.lock"] = strings.Replace(files["versions.lock"], header, header+wheels(amd64, arm64), 1)
+	}
+}
+
+func TestResolve_Identity(t *testing.T) {
+	amd64Wheel, arm64Wheel := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	f := newFixture(t, withWheels(amd64Wheel, arm64Wheel))
+
+	t.Run("host", func(t *testing.T) {
+		req := f.request(recipe.BuilderHost)
+		req.Patches = []Patch{{Source: "demo", Name: "100-mine.patch", Content: testPatch}}
+
+		// What the identity is of is a contract with every published
+		// release: a later brrito that gives another for the same lock
+		// publishes every build again.
+		want := "publish\n" +
+			"version 1.1.0\n" +
+			"source demo " + f.sha(t, "demo") + "\n" +
+			"source ext " + amd64Wheel + " amd64\n" +
+			"source ext " + arm64Wheel + " arm64\n" +
+			"source lib " + f.sha(t, "lib") + "\n" +
+			"script " + sum(testScript) + "\n" +
+			"patch build/patches/demo/010-fix.patch " + sum(testPatch) + "\n" +
+			"patch build/patches/demo/020-more.patch " + sum("Subject: more\n\n"+testPatch) + "\n" +
+			"bin bin/demo\n" +
+			"bin bin/democtl\n" +
+			"variants tls=openssl\n" +
+			"builder host debian-13\n" +
+			"package build-essential\n" +
+			"package cmake\n" +
+			"package qt6-base-dev\n"
+
+		for _, arch := range []string{"amd64", "arm64"} {
+			req.Arch = arch
+			spec := resolve(t, req)
+
+			assert.Equal(t, sum(want), spec.Identity(), arch)
+		}
+	})
+
+	t.Run("container", func(t *testing.T) {
+		want := "publish\n" +
+			"version 1.1.0\n" +
+			"source demo " + f.sha(t, "demo") + "\n" +
+			"source ext " + amd64Wheel + " amd64\n" +
+			"source ext " + arm64Wheel + " arm64\n" +
+			"source lib " + f.sha(t, "lib") + "\n" +
+			"source qt " + f.sha(t, "qt") + "\n" +
+			"script " + sum(testScript) + "\n" +
+			"patch build/patches/demo/010-fix.patch " + sum(testPatch) + "\n" +
+			"patch build/patches/demo/020-more.patch " + sum("Subject: more\n\n"+testPatch) + "\n" +
+			"patch build/patches/qt/010-qt.patch " + sum(strings.ReplaceAll(testPatch, "main.c", "qt.c")) + "\n" +
+			"bin bin/demo\n" +
+			"bin bin/democtl\n" +
+			"variants tls=openssl\n" +
+			"builder container sha256:" + testDigest + "\n" +
+			"package build-base\n" +
+			"package cmake\n"
+
+		assert.Equal(t, sum(want), resolve(t, f.request(recipe.BuilderContainer)).Identity())
+	})
+}
+
+// The amd64 and arm64 builds of one version have one identity, which is
+// what lets one release hold both, where each has a hash and an ID of its
+// own.
+func TestResolve_IdentityAcrossArchs(t *testing.T) {
+	f := newFixture(t, withWheels(strings.Repeat("a", 64), strings.Repeat("b", 64)))
+
+	for _, builder := range []string{recipe.BuilderContainer, recipe.BuilderHost} {
+		amd64 := f.request(builder)
+		arm64 := f.request(builder)
+		arm64.Arch = "arm64"
+
+		a, b := resolve(t, amd64), resolve(t, arm64)
+
+		require.NotEqual(t, a.Sources, b.Sources, builder)
+		assert.NotEqual(t, a.Hash(), b.Hash(), builder)
+		assert.NotEqual(t, a.ID(), b.ID(), builder)
+		assert.Equal(t, a.Identity(), b.Identity(), builder)
+
+		identity, err := Identity(f.recipe, "1.1.0", map[string]string{"tls": "openssl"}, builder, amd64.Release)
+		require.NoError(t, err)
+		assert.Equal(t, a.Identity(), identity, builder)
+	}
+}
+
+func TestResolve_IdentityInputs(t *testing.T) {
+	const (
+		amd64Wheel = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		arm64Wheel = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+
+	withChange := func(change func(files map[string]string)) *fixture {
+		return newFixture(t, func(files map[string]string) {
+			withWheels(amd64Wheel, arm64Wheel)(files)
+
+			if change != nil {
+				change(files)
+			}
+		})
+	}
+
+	base := withChange(nil)
+	identity := func(f *fixture, builder string, change func(req *Request)) string {
+		req := f.request(builder)
+		if change != nil {
+			change(&req)
+		}
+
+		return resolve(t, req).Identity()
+	}
+
+	host0 := identity(base, recipe.BuilderHost, nil)
+	container0 := identity(base, recipe.BuilderContainer, nil)
+	lib := base.sha(t, "lib")
+
+	recipeChange := func(old, replacement string) func(files map[string]string) {
+		return func(files map[string]string) {
+			require.Contains(t, files["recipe.toml"], old)
+			files["recipe.toml"] = strings.Replace(files["recipe.toml"], old, replacement, 1)
+		}
+	}
+
+	// Each input on its own gives another identity, and none gives one
+	// another input gave.
+	another := map[string]string{
+		"builder": container0,
+		// 1.1.0 under another version, with the same sources.
+		"version": identity(withChange(func(files map[string]string) {
+			files["versions.lock"] = strings.Replace(files["versions.lock"], "version = \"1.1.0\"", "version = \"1.1.1\"", 1)
+		}), recipe.BuilderHost, func(req *Request) { req.Version = "1.1.1" }),
+		// The wolfssl build, with the wheels the openssl one has.
+		"variant": identity(withChange(func(files map[string]string) {
+			const header = "[[version.build]]\nvariants = { tls = \"wolfssl\" }\n\n"
+
+			files["versions.lock"] = strings.Replace(files["versions.lock"], header, header+wheels(amd64Wheel, arm64Wheel), 1)
+		}), recipe.BuilderHost, func(req *Request) { req.Variants = map[string]string{"tls": "wolfssl"} }),
+		"release": identity(base, recipe.BuilderHost, func(req *Request) { req.Release = "ubuntu-24.04" }),
+		"source": identity(withChange(func(files map[string]string) {
+			files["versions.lock"] = strings.ReplaceAll(files["versions.lock"], lib, strings.Repeat("3", 64))
+		}), recipe.BuilderHost, nil),
+		// A source of the other architecture is part of this one's
+		// identity, or a release whose arm64 build is stale would read as
+		// current from amd64.
+		"other arch's source": identity(newFixture(t, withWheels(amd64Wheel, strings.Repeat("c", 64))), recipe.BuilderHost, nil),
+		"script": identity(withChange(func(files map[string]string) {
+			files["build/build.sh"] += "strip \"$BRRITO_OUT\"/bin/*\n"
+		}), recipe.BuilderHost, nil),
+		"recipe patch": identity(withChange(func(files map[string]string) {
+			files["build/patches/demo/010-fix.patch"] += "\n"
+		}), recipe.BuilderHost, nil),
+		"bins": identity(withChange(recipeChange(`"bin/democtl"`, `"bin/demo-ctl"`)), recipe.BuilderHost, nil),
+		"host packages": identity(withChange(recipeChange(`["build-essential", "cmake"]`, `["build-essential", "cmake", "ninja-build"]`)),
+			recipe.BuilderHost, nil),
+		"release packages": identity(withChange(func(files map[string]string) {
+			files["recipe.toml"] = strings.Replace(files["recipe.toml"], "[source.build.host.release.debian-13]\npackages = [\"qt6-base-dev\"]",
+				"[source.build.host.release.debian-13]\npackages = [\"qt6-base-dev\", \"libssl-dev\"]", 1)
+		}), recipe.BuilderHost, nil),
+		"image": identity(withChange(recipeChange(testDigest+`"`, strings.Repeat("2", 64)+`"`)), recipe.BuilderContainer, nil),
+		"image packages": identity(withChange(recipeChange(`["build-base", "cmake"]`, `["build-base", "cmake", "ninja"]`)),
+			recipe.BuilderContainer, nil),
+		"container patch": identity(withChange(func(files map[string]string) {
+			files["build/patches/qt/010-qt.patch"] += "\n"
+		}), recipe.BuilderContainer, nil),
+	}
+
+	seen := map[string]string{host0: "host"}
+
+	for name, got := range another {
+		if earlier, ok := seen[got]; ok {
+			assert.Fail(t, "same identity", "%s and %s", name, earlier)
+		}
+
+		seen[got] = name
+	}
+
+	assert.Len(t, seen, len(another)+1)
+
+	userPatch := func(source, name, content string) func(req *Request) {
+		return func(req *Request) { req.Patches = []Patch{{Source: source, Name: name, Content: content}} }
+	}
+
+	// What is of one build alone, and the order a recipe writes a list in,
+	// leave the identity as it is.
+	same := map[string]string{
+		"arch":              identity(base, recipe.BuilderHost, func(req *Request) { req.Arch = "arm64" }),
+		"user patch":        identity(base, recipe.BuilderHost, userPatch("demo", "a.patch", testPatch)),
+		"user patch source": identity(base, recipe.BuilderHost, userPatch("lib", "b.patch", testPatch+" ")),
+		"bins order":        identity(withChange(recipeChange(`["bin/demo", "bin/democtl"]`, `["bin/democtl", "bin/demo"]`)), recipe.BuilderHost, nil),
+		"packages order":    identity(withChange(recipeChange(`["build-essential", "cmake"]`, `["cmake", "build-essential"]`)), recipe.BuilderHost, nil),
+		// The runtime packages are the instance's and not the build's.
+		"runtime packages": identity(withChange(recipeChange(`runtime  = ["libssl3"]`, `runtime  = ["libssl3", "zlib1g"]`)), recipe.BuilderHost, nil),
+		// A patch of a source this builder does not fetch is no part of
+		// the build.
+		"skipped patch": identity(withChange(func(files map[string]string) {
+			files["build/patches/qt/010-qt.patch"] += "\n"
+		}), recipe.BuilderHost, nil),
+		// Another build in the lock is another identity's.
+		"other build": identity(withChange(func(files map[string]string) {
+			files["versions.lock"] = strings.Replace(files["versions.lock"], "version = \"1.0.0\"", "version = \"0.9.0\"", 1)
+		}), recipe.BuilderHost, nil),
+	}
+
+	for name, got := range same {
+		assert.Equal(t, host0, got, name)
+	}
+
+	// The image's tag is for people, and a container build has no release.
+	assert.Equal(t, container0, identity(withChange(recipeChange("alpine:3.23@", "alpine:3.24@")), recipe.BuilderContainer, nil))
+	assert.Equal(t, container0, identity(base, recipe.BuilderContainer, func(req *Request) { req.Release = "ubuntu-24.04" }))
+}
+
+// Every build the shipped locks hold has one identity on both
+// architectures, Deluge's with a wheel for each among them.
+func TestIdentity_Shipped(t *testing.T) {
+	c, err := catalog.NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	builds := 0
+
+	for _, r := range c.List() {
+		def := r.Source.Build
+		if def == nil {
+			continue
+		}
+
+		for _, version := range r.Lock.Versions {
+			for _, locked := range version.Builds {
+				for _, builder := range def.Builders {
+					releases := []string{""}
+					if builder == recipe.BuilderHost {
+						releases = slices.DeleteFunc(slices.Clone(recipe.Releases), func(release string) bool {
+							_, whole := r.Unsupported[release]
+							_, host := def.Host.UnsupportedFor(release, locked.Variants)
+
+							return whole || host
+						})
+					}
+
+					for _, release := range releases {
+						name := fmt.Sprintf("%s %s %s %s %s", r.Name, version.Version, recipe.FormatVariants(locked.Variants), builder, release)
+
+						identity, err := Identity(r, version.Version, locked.Variants, builder, release)
+						require.NoError(t, err, name)
+						assert.Len(t, identity, 64, name)
+
+						builds++
+					}
+				}
+			}
+		}
+	}
+
+	assert.NotZero(t, builds)
+}
+
+// Identity refuses what Resolve refuses, since a published build is one an
+// architecture can make.
+func TestIdentity_Refused(t *testing.T) {
+	f := newFixture(t, nil)
+	openssl := map[string]string{"tls": "openssl"}
+
+	tests := []struct {
+		name     string
+		version  string
+		variants map[string]string
+		builder  string
+		release  string
+		want     string
+	}{
+		{"version", "9.9.9", openssl, recipe.BuilderContainer, "", "the lock of demo has no version 9.9.9"},
+		{"variants", "1.0.0", map[string]string{"tls": "wolfssl"}, recipe.BuilderContainer, "", "the lock of demo has no build of version 1.0.0 with tls=wolfssl"},
+		{"builder", "1.1.0", openssl, "chroot", "", "recipe demo does not build on builder 'chroot'"},
+		{"no release", "1.1.0", openssl, recipe.BuilderHost, "", "release '' is not one a host build can be of"},
+		{"unsupported release", "1.1.0", openssl, recipe.BuilderHost, "ubuntu-22.04", "recipe demo does not build on the host on ubuntu-22.04: it ships Qt 6.2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Identity(f.recipe, tt.version, tt.variants, tt.builder, tt.release)
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
 }
 
 // A recipe's patch of a source the build does not fetch is left out. The

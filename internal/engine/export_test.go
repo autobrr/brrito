@@ -102,6 +102,7 @@ func TestExport(t *testing.T) {
     "id": "`+id+`",
     "hash": "`+export.Manifest.Build.Hash+`",
     "definition": "`+export.Manifest.Build.Definition+`",
+    "identity": "`+export.Manifest.Build.Identity+`",
     "builder": "container",
     "image": "`+forgeImage+`",
     "sources": [
@@ -116,6 +117,16 @@ func TestExport(t *testing.T) {
 	assert.True(t, strings.HasPrefix(export.Manifest.Build.Hash, strings.TrimPrefix(id, "1.1.0-")))
 	assert.Len(t, export.Manifest.Build.Hash, 64)
 	assert.Len(t, export.Manifest.Build.Definition, 64)
+
+	// The identity is what the recipe's lock gives for the manifest's
+	// version, variants and builder, which is how a published release is
+	// checked against brrito's main.
+	r, err := m.e.recipes.FindByName("forge")
+	require.NoError(t, err)
+
+	identity, err := build.Identity(r, "1.1.0", map[string]string{"tls": "openssl"}, recipe.BuilderContainer, "")
+	require.NoError(t, err)
+	assert.Equal(t, identity, export.Manifest.Build.Identity)
 
 	// No instance, and nothing of one.
 	keys, err := m.repo.List()
@@ -134,8 +145,11 @@ func TestExport(t *testing.T) {
 	assert.Equal(t, program, m.read(t, dir+"/bin/forge"))
 
 	// A second build of the same takes the store's, and writes the same
-	// bytes over the files.
-	manifest := m.read(t, export.ManifestFile)
+	// bytes over the files, but for the identity: the store keys a build
+	// by a hash without the packages, so one taken from it may have been
+	// compiled with others than the recipe names now.
+	manifest := strings.Replace(m.read(t, export.ManifestFile), `    "identity": "`+identity+`",`+"\n", "", 1)
+	require.NotContains(t, manifest, "identity")
 
 	again, err := m.e.Export(t.Context(), ExportRequest{Recipe: "forge", Version: "1.1.0", Set: map[string]string{"tls": "openssl", "builder": "container"}, Arch: "amd64", Output: testExportDir, Brrito: testBrrito})
 	require.NoError(t, err)
@@ -145,6 +159,7 @@ func TestExport(t *testing.T) {
 	assert.Len(t, *m.events, 2)
 	assert.Equal(t, archive, m.read(t, export.Archive))
 	assert.Equal(t, manifest, m.read(t, export.ManifestFile))
+	assert.Empty(t, again.Manifest.Build.Identity)
 
 	names, err = m.f.ReadDir(testExportDir)
 	require.NoError(t, err)
@@ -199,6 +214,11 @@ func TestExport_Host(t *testing.T) {
 	assert.Contains(t, manifest, `"release": "debian-13"`)
 	assert.NotContains(t, manifest, `"image"`)
 	assert.NotContains(t, manifest, patches)
+
+	// A build with the user's patches is no build the recipe publishes,
+	// and does not carry the identity of the build without them.
+	assert.Empty(t, built.Identity)
+	assert.NotContains(t, manifest, `"identity"`)
 
 	// The compiler goes back to apt. What fetched and patched the sources
 	// stays, with no instance to own it.
@@ -588,7 +608,7 @@ func TestManifest_Encode(t *testing.T) {
 		Sources:  []recipe.BuildSource{{Name: "demo", URL: "https://example.com/demo.tar.gz", SHA256: testSHA256}},
 	}
 
-	res := build.Result{ID: spec.ID(), Outputs: map[string]string{"libexec/helper": "22", "bin/demo": "11"}}
+	res := build.Result{ID: spec.ID(), Built: true, Outputs: map[string]string{"libexec/helper": "22", "bin/demo": "11"}}
 	m := newManifest(spec, res, "demo.tar.gz", store.Packed{SHA256: "33", Size: 7}, ManifestBrrito{Version: "1.2.3", Commit: "abc", Modified: true})
 
 	data, err := m.encode()
@@ -615,6 +635,7 @@ func TestManifest_Encode(t *testing.T) {
     "id": "`+spec.ID()+`",
     "hash": "`+spec.Hash()+`",
     "definition": "`+spec.Definition()+`",
+    "identity": "`+spec.Identity()+`",
     "builder": "host",
     "release": "debian-13",
     "sources": [
