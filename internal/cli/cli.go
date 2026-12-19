@@ -97,6 +97,27 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandRecipe(a))
 	command.AddCommand(CommandVersion())
 
+	// brrito recipe test runs the brrito it pushes into its machine with
+	// this, for a recipe from a directory. It is hidden, since an install
+	// on a user's machine never loads a recipe from outside the binary.
+	command.PersistentFlags().StringArrayVar(&a.recipeDirs, recipeDirFlag, nil, "a recipe directory laid over the catalog")
+	_ = command.PersistentFlags().MarkHidden(recipeDirFlag)
+
+	command.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+		if len(a.recipeDirs) == 0 {
+			return nil
+		}
+
+		overlay, err := overlayDirs(a.recipes, a.recipeDirs)
+		if err != nil {
+			return err
+		}
+
+		a.recipes = overlay
+
+		return nil
+	}
+
 	// Wrong flags are bad input, as a broken brrito.toml is. execute marks
 	// wrong arguments.
 	command.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {

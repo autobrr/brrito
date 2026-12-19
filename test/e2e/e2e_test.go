@@ -378,6 +378,16 @@ func parentOf(name string) string {
 func uses(t *testing.T, names ...string) {
 	t.Helper()
 
+	usesAbout(t, names, names...)
+}
+
+// usesAbout is uses for a test that installs recipes it is not about, as
+// tools of its own: the proxy that TestRecipe routes an app behind, and the
+// Podman an image runs in, which tests of their own cover. It lists names,
+// and skips the test when the run is held to recipes about has none of.
+func usesAbout(t *testing.T, about []string, names ...string) {
+	t.Helper()
+
 	track(t)
 
 	for _, name := range names {
@@ -389,8 +399,8 @@ func uses(t *testing.T, names ...string) {
 	recipesOf.Unlock()
 
 	held := heldTo()
-	if len(held) > 0 && !slices.ContainsFunc(names, func(name string) bool { return slices.Contains(held, name) }) {
-		t.Skipf("%s=%s names none of the recipes the test uses: %s", envRecipes, strings.Join(held, ","), strings.Join(names, ", "))
+	if len(held) > 0 && !slices.ContainsFunc(about, func(name string) bool { return slices.Contains(held, name) }) {
+		t.Skipf("%s=%s names none of the recipes the test is about: %s", envRecipes, strings.Join(held, ","), strings.Join(about, ", "))
 	}
 }
 

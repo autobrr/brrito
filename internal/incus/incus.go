@@ -102,6 +102,12 @@ type Instance struct {
 	client *Client
 }
 
+// Instance returns the instance of that name, whether or not it exists:
+// for one a launch that was stopped may have made after all.
+func (c *Client) Instance(name string) *Instance {
+	return &Instance{Name: name, client: c}
+}
+
 // WaitReady blocks until the instance has booted or ctx ends.
 //
 // A system container usually settles on degraded, because some units cannot

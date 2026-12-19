@@ -56,6 +56,7 @@ func CommandRecipe(a *app) *cobra.Command {
 	command.AddCommand(CommandRecipeLint(a))
 	command.AddCommand(CommandRecipeSchema())
 	command.AddCommand(CommandRecipeBump(a))
+	command.AddCommand(CommandRecipeTest(a))
 
 	return command
 }

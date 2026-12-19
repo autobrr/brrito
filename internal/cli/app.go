@@ -16,6 +16,7 @@ import (
 	"github.com/autobrr/brrito/internal/engine"
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/images"
+	"github.com/autobrr/brrito/internal/incus"
 	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/state"
@@ -92,6 +93,15 @@ type app struct {
 	files recipeFiles
 	// client asks upstream for what a lock pins, for lint --online.
 	client *http.Client
+	// recipeDirs are the recipe directories the hidden --recipe-dir lays
+	// over the catalog, for the brrito that brrito recipe test pushes into
+	// its machine. Nothing else loads a recipe from outside the binary.
+	recipeDirs []string
+	// launch starts the throwaway machine of brrito recipe test.
+	launch func(ctx context.Context, opts incus.LaunchOptions) (testMachine, error)
+	// executable is the path of this brrito, which brrito recipe test
+	// pushes into its machine.
+	executable func() (string, error)
 }
 
 // machine is the host as brrito init uses it: for the owner its form checks,
@@ -104,26 +114,50 @@ type machine interface {
 func newApp() *app {
 	local := host.NewLocal()
 
-	return &app{
-		engine:   newEngine,
-		desired:  desired.NewRepo(local, desiredPath, desiredLock),
-		sudoUser: os.Getenv("SUDO_USER"),
-		environ:  os.Environ(),
-		machine:  local,
-		terminal: isTerminal,
-		recipes:  recipes.FS,
-		files:    local,
-		client:   &http.Client{Timeout: lintTimeout},
+	a := &app{
+		desired:    desired.NewRepo(local, desiredPath, desiredLock),
+		sudoUser:   os.Getenv("SUDO_USER"),
+		environ:    os.Environ(),
+		machine:    local,
+		terminal:   isTerminal,
+		recipes:    recipes.FS,
+		files:      local,
+		client:     &http.Client{Timeout: lintTimeout},
+		launch:     launchIncus,
+		executable: os.Executable,
 	}
+
+	// The catalog is the binary's, with what --recipe-dir lays over it once
+	// the flags are read.
+	a.engine = func() (engineService, error) {
+		return newEngine(a.recipes)
+	}
+
+	return a
 }
 
-// newEngine builds the engine for the machine brrito runs on.
-func newEngine() (engineService, error) {
+// launchIncus launches a machine of brrito recipe test on Incus.
+func launchIncus(ctx context.Context, opts incus.LaunchOptions) (testMachine, error) {
+	client := incus.NewClient()
+
+	instance, err := client.Launch(ctx, opts)
+	if err != nil {
+		// incus goes on with a launch it was stopped in, so the caller gets
+		// the instance to delete.
+		return client.Instance(opts.Name), err
+	}
+
+	return instance, nil
+}
+
+// newEngine builds the engine for the machine brrito runs on, with the
+// recipes of fsys.
+func newEngine(fsys fs.FS) (engineService, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.Invalid("brrito manages system services and has to run as root, so run it with sudo")
 	}
 
-	recipeCatalog, err := catalog.NewCatalog(recipes.FS)
+	recipeCatalog, err := catalog.NewCatalog(fsys)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not load recipes")
 	}
