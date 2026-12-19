@@ -101,6 +101,7 @@ type artifactStore interface {
 	Dir(a store.Artifact) string
 	Add(ctx context.Context, a store.Artifact) (string, error)
 	Sweep(ctx context.Context, keep func(dir string) bool, dryRun bool) (store.Sweep, error)
+	OnRetry(listener func(store.Retry))
 }
 
 // managed is what the engine asks of a resource, whatever its kind.
@@ -146,7 +147,7 @@ type Engine struct {
 }
 
 func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifactStore) *Engine {
-	return &Engine{
+	e := &Engine{
 		host:    h,
 		recipes: catalog,
 		state:   repo,
@@ -159,6 +160,14 @@ func NewEngine(h machine, catalog recipeFinder, repo stateRepo, artifacts artifa
 		healthInterval: defaultHealthInterval,
 		listener:       func(Event) {},
 	}
+
+	// The store downloads for the builder too, so a build's sources are
+	// reported here as well.
+	artifacts.OnRetry(func(r store.Retry) {
+		e.listener(Event{Type: EventRetry, URL: r.URL, Attempt: r.Attempt, Delay: r.Delay, Err: r.Err})
+	})
+
+	return e
 }
 
 // SetHealthInterval sets the time between two checks of an app the engine

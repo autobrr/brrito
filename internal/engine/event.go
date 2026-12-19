@@ -27,6 +27,12 @@ const (
 	// EventRollback comes when an apply failed and the engine starts to put
 	// back what it changed. Err holds why.
 	EventRollback EventType = "rollback"
+	// EventRetry comes when a download failed in a way that may pass, such
+	// as a dropped connection or a 503, and the engine tries it again after
+	// Delay. URL is the download, Attempt the try that failed, counted from
+	// 1, and Err why it failed. The store downloads below the engine and
+	// does not know whose download it is, so Instance is empty.
+	EventRetry EventType = "retry"
 )
 
 func (t EventType) String() string {
@@ -54,7 +60,10 @@ type Event struct {
 	// file its output goes to. ID is then the build's name in the store.
 	Builder string
 	Log     string
-	// Err is why a rollback began.
+	// Attempt and Delay belong to a retry event.
+	Attempt int
+	Delay   time.Duration
+	// Err is why a rollback began, or why a download is tried again.
 	Err error
 }
 

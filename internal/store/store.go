@@ -204,6 +204,10 @@ type Store struct {
 	http     httpClient
 	dir      string
 	cacheDir string
+	// retried hears of each download that failed and is about to be tried
+	// again, and wait is the pause before that. Tests take the time out.
+	retried func(Retry)
+	wait    func(ctx context.Context, d time.Duration) error
 }
 
 func NewStore(files machine, client httpClient, dir, cacheDir string) *Store {
@@ -212,7 +216,14 @@ func NewStore(files machine, client httpClient, dir, cacheDir string) *Store {
 		http:     client,
 		dir:      dir,
 		cacheDir: cacheDir,
+		retried:  func(Retry) {},
+		wait:     sleep,
 	}
+}
+
+// OnRetry sets the one listener that hears of a download brrito tries again.
+func (s *Store) OnRetry(listener func(Retry)) {
+	s.retried = listener
 }
 
 // Dir is the directory the artifact has once Add stored it.
@@ -328,7 +339,37 @@ func (s *Store) get(ctx context.Context, rawURL, name string) error {
 	return s.save(file, name, "copy", rawURL)
 }
 
+// download fetches the URL and tries again, a few times and with a longer
+// pause each time, when the network or the server failed in a way that may
+// pass: a dropped connection, a timeout, a 5xx or a 429. An answer such as
+// 404 stays the same however often it is asked, and a checksum mismatch is
+// found after the download and is the file's.
 func (s *Store) download(ctx context.Context, rawURL, name string) error {
+	for attempt := 1; ; attempt++ {
+		err := s.attempt(ctx, rawURL, name)
+
+		failure, ok := errors.AsType[*transient](err)
+		if !ok {
+			return err
+		}
+
+		if attempt == downloadAttempts {
+			return errors.Wrap(failure.err, "gave up after %d attempts", downloadAttempts)
+		}
+
+		delay := retryDelay(attempt, failure.after)
+		s.retried(Retry{URL: rawURL, Attempt: attempt, Delay: delay, Err: failure.err})
+
+		if err := s.wait(ctx, delay); err != nil {
+			return errors.Wrap(err, "could not download: %s", rawURL)
+		}
+	}
+}
+
+// attempt is one try at the download.
+func (s *Store) attempt(ctx context.Context, rawURL, name string) error {
+	parent := ctx
+
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -338,10 +379,23 @@ func (s *Store) download(ctx context.Context, rawURL, name string) error {
 	defer stall.Stop()
 
 	err := s.transfer(ctx, rawURL, name, stall)
+	if err == nil {
+		return nil
+	}
+
 	// A stall ends the request through its context, and reported as it comes
-	// that reads as if someone had stopped the run.
-	if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+	// that reads as if someone had stopped the run. Another try could hold
+	// the apply lock for as long again, so a stall is not retried.
+	if errors.Is(context.Cause(ctx), errStalled) {
 		return errors.New("could not download: %s: the server sent nothing for %s", rawURL, stallTimeout)
+	}
+
+	// A run that was stopped is not tried again, whatever the network said
+	// as the request ended.
+	if parent.Err() != nil {
+		if failure, ok := errors.AsType[*transient](err); ok {
+			return failure.err
+		}
 	}
 
 	return err
@@ -370,16 +424,36 @@ func (s *Store) transfer(ctx context.Context, rawURL, name string, stall *time.T
 			return errors.Wrap(err, "could not download: %s: the machine has no CA certificates to check the server against, which the %s package installs", rawURL, CAPackage)
 		}
 
-		return errors.Wrap(err, "could not download: %s", rawURL)
+		err = errors.Wrap(err, "could not download: %s", rawURL)
+		if passing(err) {
+			return &transient{err: err}
+		}
+
+		return err
 	}
 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return errors.New("could not download: %s: the server answered %s", rawURL, resp.Status)
+		err := errors.New("could not download: %s: the server answered %s", rawURL, resp.Status)
+
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+			return &transient{err: err, after: retryAfter(resp.Header.Get("Retry-After"))}
+		}
+
+		return err
 	}
 
-	return s.save(io.TeeReader(resp.Body, progress{stall: stall}), name, "download", rawURL)
+	body := &bodyReader{r: resp.Body}
+
+	err = s.save(io.TeeReader(body, progress{stall: stall}), name, "download", rawURL)
+	// Only the body's failure is the network's. One of the disk's, such as a
+	// full one, comes back the same next time.
+	if err != nil && body.err != nil && passing(body.err) {
+		return &transient{err: err}
+	}
+
+	return err
 }
 
 // save writes what r holds to name, and an error says it could not do what
