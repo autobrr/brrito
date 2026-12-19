@@ -1,0 +1,18 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "autobrr/qui"
+match = '^v(\d+\.\d+\.\d+)$'
+
+# qui's releases are immutable, with a release attestation of each asset.
+# They carry no checksum file.
+[prebuilt]
+amd64    = "https://github.com/autobrr/qui/releases/download/{{tag}}/qui_{{version}}_linux_x86_64.tar.gz"
+arm64    = "https://github.com/autobrr/qui/releases/download/{{tag}}/qui_{{version}}_linux_arm64.tar.gz"
+checksum = ["github-digest"]
+verify   = "release"
+
+[image]
+tag    = "{{tag}}"
+verify = "none"

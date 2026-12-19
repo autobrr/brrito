@@ -2,7 +2,9 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -22,12 +24,17 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// recipeFiles is the machine as brrito recipe lint uses it: to find a
-// recipe's docs, and to rewrite its lock.
+// recipeFiles is the machine as brrito recipe uses it: to find a recipe's
+// docs, to rewrite its lock, and for bump to keep a download while cosign
+// or gh checks it.
 type recipeFiles interface {
 	Stat(name string) (host.FileInfo, error)
 	Lstat(name string) (host.FileInfo, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
+	MkdirAll(name string, perm fs.FileMode) error
+	CreateFile(name string, r io.Reader, perm fs.FileMode) error
+	RemoveAll(name string) error
+	Run(ctx context.Context, cmd host.Command) (host.Result, error)
 }
 
 // CommandRecipe is the group of commands for people who write recipes. None
@@ -48,6 +55,7 @@ func CommandRecipe(a *app) *cobra.Command {
 	command.AddCommand(CommandRecipeList(a))
 	command.AddCommand(CommandRecipeLint(a))
 	command.AddCommand(CommandRecipeSchema())
+	command.AddCommand(CommandRecipeBump(a))
 
 	return command
 }
@@ -101,6 +109,8 @@ catalog, with a code:
                move from
   lock-arch    a download or an image of a version is there for one
                architecture and not the other
+  upstream     a recipe with a lock has no upstream.toml, which brrito
+               recipe bump reads, or one that does not parse
   health       an app an owner runs has no [health]
   description  the description is over 72 characters or ends in a full
                stop, or the homepage is not https

@@ -1,0 +1,15 @@
+schema = 1
+
+# autobrr/brrito-builds publishes the bundle, built on the host builder on
+# Ubuntu 22.04, whose glibc is the oldest of the releases brrito supports.
+# swizzin's image is tagged with libtorrent's whole version, such as
+# 2.2.0-lt2.1.3, which comes from the build's sources: its bump comes with
+# theirs.
+publish = { builder = "host", release = "ubuntu-22.04" }
+
+# Deluge tags its releases and publishes them on PyPI, not on GitHub.
+[[track]]
+from  = "github-tag"
+repo  = "deluge-torrent/deluge"
+match = '^deluge-(\d+\.\d+\.\d+)$'
+keep  = 3

@@ -24,6 +24,7 @@ sudo brrito gc                             # remove what no installed app uses
 brrito recipe list                         # the apps this brrito can install, as any user
 brrito recipe lint ./recipes/sonarr        # check a recipe directory, for recipe authors
 brrito recipe schema lock                  # the JSON Schema of versions.lock, for editors and tools
+brrito recipe bump ./recipes/sonarr        # pin the newest upstream release in its lock
 ```
 
 ## Interactive setup (`brrito init`)

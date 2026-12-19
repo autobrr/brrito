@@ -27,9 +27,37 @@ const (
 func Parse(fsys fs.FS) (*Recipe, error) {
 	read := newReadFS(fsys)
 
-	r, err := parse(read)
+	r, err := parseRecipe(read)
 	if err != nil {
 		return nil, err
+	}
+
+	if r.Packaged() {
+		// A lock would pin a version, and apt installs the one the release
+		// ships. The recipe gets a lock with no versions, so that no reader
+		// of it has to ask which kind of recipe this is.
+		_, err := fs.Stat(read, lockFile)
+		if err == nil {
+			return nil, errors.New("invalid recipe %s: %s pins downloads, and source.package takes the version the release ships", r.Name, lockFile)
+		}
+
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.Wrap(err, "could not read recipe %s: %s", r.Name, lockFile)
+		}
+
+		r.Lock = &Lock{Schema: LockSchemaVersion}
+	} else {
+		var lock Lock
+		if err := decode(read, lockFile, LockSchemaVersion, &lock); err != nil {
+			return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
+		}
+
+		if err := lock.validate(r); err != nil {
+			return nil, errors.Wrap(&FileError{File: lockFile, Err: err}, "invalid recipe %s: %s", r.Name, lockFile)
+		}
+
+		lock.Origin = LockEmbedded
+		r.Lock = &lock
 	}
 
 	if r.Digest, err = read.digest(); err != nil {
@@ -39,7 +67,28 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 	return r, nil
 }
 
-func parse(fsys fs.FS) (*Recipe, error) {
+// ParseUnlocked reads a recipe that has no versions.lock yet, so that brrito
+// recipe bump can pin its first version. It checks what Parse checks but the
+// lock, which it leaves with no versions: no install takes such a recipe.
+func ParseUnlocked(fsys fs.FS) (*Recipe, error) {
+	read := newReadFS(fsys)
+
+	r, err := parseRecipe(read)
+	if err != nil {
+		return nil, err
+	}
+
+	r.Lock = &Lock{Schema: LockSchemaVersion}
+
+	if r.Digest, err = read.digest(); err != nil {
+		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
+	}
+
+	return r, nil
+}
+
+// parseRecipe reads and checks recipe.toml and the files it names.
+func parseRecipe(fsys fs.FS) (*Recipe, error) {
 	var r Recipe
 	if err := decode(fsys, recipeFile, SchemaVersion, &r); err != nil {
 		return nil, err
@@ -71,36 +120,6 @@ func parse(fsys fs.FS) (*Recipe, error) {
 	if err := r.validate(); err != nil {
 		return nil, errors.Wrap(&FileError{File: recipeFile, Err: err}, "invalid recipe %s", r.Name)
 	}
-
-	if r.Packaged() {
-		// A lock would pin a version, and apt installs the one the release
-		// ships. The recipe gets a lock with no versions, so that no reader
-		// of it has to ask which kind of recipe this is.
-		_, err := fs.Stat(fsys, lockFile)
-		if err == nil {
-			return nil, errors.New("invalid recipe %s: %s pins downloads, and source.package takes the version the release ships", r.Name, lockFile)
-		}
-
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, errors.Wrap(err, "could not read recipe %s: %s", r.Name, lockFile)
-		}
-
-		r.Lock = &Lock{Schema: LockSchemaVersion}
-
-		return &r, nil
-	}
-
-	var lock Lock
-	if err := decode(fsys, lockFile, LockSchemaVersion, &lock); err != nil {
-		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
-	}
-
-	if err := lock.validate(&r); err != nil {
-		return nil, errors.Wrap(&FileError{File: lockFile, Err: err}, "invalid recipe %s: %s", r.Name, lockFile)
-	}
-
-	lock.Origin = LockEmbedded
-	r.Lock = &lock
 
 	return &r, nil
 }
@@ -217,6 +236,13 @@ func (r *Recipe) checkUnlistedPatches(fsys fs.FS) error {
 	}
 
 	return nil
+}
+
+// Decode reads a TOML file of a recipe's directory beside recipe.toml,
+// such as upstream.toml, as Parse reads its own: the schema it names first,
+// then every key, with unknown keys refused. An error is a *FileError.
+func Decode(fsys fs.FS, name string, schema int, target any) error {
+	return decode(fsys, name, schema, target)
 }
 
 // decode reads one TOML file strictly: a key the target has no field for is

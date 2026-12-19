@@ -95,6 +95,24 @@ image  = "{{registry}}/example/app:1.0.0"
 digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 `
 
+const testUpstream = `schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "example/app"
+match = '^v(\d+\.\d+\.\d+)$'
+
+[prebuilt]
+amd64    = "https://{{host}}/ok/app-{{version}}-amd64.tar.gz"
+arm64    = "https://{{host}}/ok/app-{{version}}-arm64.tar.gz"
+checksum = ["download"]
+verify   = "none"
+
+[image]
+tag    = "{{version}}"
+verify = "none"
+`
+
 // newFiles returns the test recipe, with its URLs on host and its images
 // on registry.
 func newFiles(server string) map[string]string {
@@ -103,6 +121,7 @@ func newFiles(server string) map[string]string {
 	return map[string]string{
 		"recipe.toml":    fill.Replace(testRecipe),
 		"versions.lock":  fill.Replace(testLock),
+		"upstream.toml":  fill.Replace(testUpstream),
 		"hooks/setup.sh": testScript,
 	}
 }
@@ -294,6 +313,34 @@ func TestLint_Warnings(t *testing.T) {
 			want:    []string{"warning lock-arch", "warning lock-arch"},
 			wantMsg: "version 1.0.0 has a image for arm64 and none for amd64",
 		},
+		{
+			name: "upstream_missing",
+			edit: func(files map[string]string) {
+				delete(files, "upstream.toml")
+			},
+			want:    []string{"warning upstream"},
+			wantMsg: "no upstream.toml, so the bot cannot bump the lock",
+		},
+		{
+			name: "upstream_unknown_key",
+			edit: func(files map[string]string) {
+				files["upstream.toml"] = strings.Replace(files["upstream.toml"], "[image]\n", "[image]\ndigest = \"sha256:aa\"\n", 1)
+			},
+			want:     []string{"warning upstream"},
+			wantFile: "upstream.toml",
+			wantLine: strings.Count(strings.Split(testUpstream, "[image]")[0], "\n") + 2,
+		},
+		{
+			// The file parses, and is held to the recipe: the recipe
+			// has an image, so a new version's tag has to be named.
+			name: "upstream_no_image",
+			edit: func(files map[string]string) {
+				files["upstream.toml"], _, _ = strings.Cut(files["upstream.toml"], "[image]")
+			},
+			want:     []string{"warning upstream"},
+			wantFile: "upstream.toml",
+			wantMsg:  "invalid upstream.toml: track 1: no [image], and the recipe has an image: say how a new version's image is tagged",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,6 +376,14 @@ func TestLint_Packaged(t *testing.T) {
 		"recipe.toml": "schema      = 1\nname        = \"app\"\ndescription = \"Web server\"\nhomepage    = \"https://example.com\"\n\n[source]\ndefault = \"package\"\n\n[source.package]\nname = \"app\"\n",
 	})
 	assert.Empty(t, report.Findings)
+
+	// It has no version to follow, so an upstream.toml is a mistake.
+	report = lintFiles(t, NewLinter(host.NewFake()), map[string]string{
+		"recipe.toml":   "schema      = 1\nname        = \"app\"\ndescription = \"Web server\"\nhomepage    = \"https://example.com\"\n\n[source]\ndefault = \"package\"\n\n[source.package]\nname = \"app\"\n",
+		"upstream.toml": testUpstream,
+	})
+	assert.Equal(t, []string{"warning upstream"}, codes(report))
+	assert.Equal(t, "upstream.toml", report.Findings[0].File)
 }
 
 func TestFinding_Fails(t *testing.T) {

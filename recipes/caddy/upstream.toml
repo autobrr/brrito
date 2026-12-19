@@ -1,0 +1,20 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "caddyserver/caddy"
+match = '^v(\d+\.\d+\.\d+)$'
+
+# Caddy signs its checksum file with keyless cosign, and the file holds the
+# sha512 of each archive. The per-archive .sig files come with no
+# certificate, so the file is what is verified.
+[prebuilt]
+amd64         = "https://github.com/caddyserver/caddy/releases/download/{{tag}}/caddy_{{version}}_linux_amd64.tar.gz"
+arm64         = "https://github.com/caddyserver/caddy/releases/download/{{tag}}/caddy_{{version}}_linux_arm64.tar.gz"
+checksum      = ["file", "github-digest"]
+checksum_file = "https://github.com/caddyserver/caddy/releases/download/{{tag}}/caddy_{{version}}_checksums.txt"
+verify        = "cosign-blob"
+signature     = "https://github.com/caddyserver/caddy/releases/download/{{tag}}/caddy_{{version}}_checksums.txt.sig"
+certificate   = "https://github.com/caddyserver/caddy/releases/download/{{tag}}/caddy_{{version}}_checksums.txt.pem"
+identity      = "https://github.com/caddyserver/caddy/.github/workflows/release.yml@refs/tags/{{tag}}"
+issuer        = "https://token.actions.githubusercontent.com"

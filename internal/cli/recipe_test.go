@@ -234,6 +234,7 @@ func newCheckout(t *testing.T, docs ...string) string {
 	for name, content := range map[string]string{
 		"recipes/tool/recipe.toml":   testCatalogTool,
 		"recipes/tool/versions.lock": testCatalogToolLock,
+		"recipes/tool/upstream.toml": testCatalogToolUpstream,
 		"recipes/web/recipe.toml":    testCatalogWeb,
 	} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755))
