@@ -27,6 +27,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/buildinfo"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/pkg/errors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -809,44 +810,55 @@ func TestStore_Add_DownloadErrors(t *testing.T) {
 		client  *fakeHTTP
 		wantErr string
 		wantIs  error
+		// wantRequests is one for an answer a retry cannot change, and
+		// every attempt for a failure of the network.
+		wantRequests int
 	}{
 		{
-			name:    "not_found",
-			client:  &fakeHTTP{status: http.StatusNotFound, body: []byte("Not Found")},
-			wantErr: "could not download: " + testURL + ": the server answered 404 Not Found",
+			name:         "not_found",
+			client:       &fakeHTTP{status: http.StatusNotFound, body: []byte("Not Found")},
+			wantErr:      "could not download: " + testURL + ": the server answered 404 Not Found",
+			wantRequests: 1,
 		},
 		{
-			name:    "no_connection",
-			client:  &fakeHTTP{err: io.ErrUnexpectedEOF},
-			wantErr: "could not download: " + testURL + ": unexpected EOF",
-			wantIs:  io.ErrUnexpectedEOF,
+			name:         "no_connection",
+			client:       &fakeHTTP{err: io.ErrUnexpectedEOF},
+			wantErr:      "gave up after 5 attempts: could not download: " + testURL + ": unexpected EOF",
+			wantIs:       io.ErrUnexpectedEOF,
+			wantRequests: downloadAttempts,
 		},
 		{
-			name:    "dropped_connection",
-			client:  &fakeHTTP{body: data[:len(data)/2], bodyErr: io.ErrUnexpectedEOF},
-			wantErr: "could not download: " + testURL,
-			wantIs:  io.ErrUnexpectedEOF,
+			name:         "dropped_connection",
+			client:       &fakeHTTP{body: data[:len(data)/2], bodyErr: io.ErrUnexpectedEOF},
+			wantErr:      "could not download: " + testURL,
+			wantIs:       io.ErrUnexpectedEOF,
+			wantRequests: downloadAttempts,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := host.NewFake()
-			s := NewStore(f, tt.client, testDir, testCache)
+			// The pauses between attempts pass at once in the bubble.
+			synctest.Test(t, func(t *testing.T) {
+				f := host.NewFake()
+				s := NewStore(f, tt.client, testDir, testCache)
 
-			_, err := s.Add(t.Context(), artifact(data))
-			require.ErrorContains(t, err, tt.wantErr)
+				_, err := s.Add(t.Context(), artifact(data))
+				require.ErrorContains(t, err, tt.wantErr)
 
-			if tt.wantIs != nil {
-				require.ErrorIs(t, err, tt.wantIs)
-			}
+				if tt.wantIs != nil {
+					require.ErrorIs(t, err, tt.wantIs)
+				}
 
-			// Nothing is left that a later run could take for the download.
-			if _, err := f.Stat(testDownloads); err == nil {
-				assert.Empty(t, names(t, f, testDownloads))
-			}
+				assert.Len(t, tt.client.requests, tt.wantRequests)
 
-			_, err = f.Stat(testAppDir)
-			assert.ErrorIs(t, err, fs.ErrNotExist)
+				// Nothing is left that a later run could take for the download.
+				if _, err := f.Stat(testDownloads); err == nil {
+					assert.Empty(t, names(t, f, testDownloads))
+				}
+
+				_, err = f.Stat(testAppDir)
+				assert.ErrorIs(t, err, fs.ErrNotExist)
+			})
 		})
 	}
 }
@@ -877,10 +889,22 @@ func TestStore_Add_NoCACertificates(t *testing.T) {
 				require.NoError(t, f.WriteFile(caBundle, []byte("certificates"), 0o644))
 			}
 
-			s := NewStore(f, &fakeHTTP{err: tt.err}, testDir, testCache)
+			client := &fakeHTTP{err: tt.err}
+			s := NewStore(f, client, testDir, testCache)
 
-			_, err := s.Add(t.Context(), artifact(data))
+			var err error
+
+			// other_error is retried, and the pauses pass at once in the
+			// bubble.
+			synctest.Test(t, func(t *testing.T) {
+				_, err = s.Add(t.Context(), artifact(data))
+			})
 			require.ErrorIs(t, err, tt.err)
+
+			// A certificate is the same on the next try.
+			if !errors.Is(tt.err, io.ErrUnexpectedEOF) {
+				assert.Len(t, client.requests, 1)
+			}
 
 			hint := "the machine has no CA certificates to check the server against, which the ca-certificates package installs"
 			if tt.want {

@@ -78,6 +78,8 @@ type eventJSON struct {
 	// the file the build's output goes to.
 	Builder string `json:"builder,omitzero"`
 	Log     string `json:"log,omitzero"`
+	// Attempt is of a retry event: the try of the download that failed.
+	Attempt int    `json:"attempt,omitzero"`
 	Error   string `json:"error,omitzero"`
 }
 
@@ -95,6 +97,7 @@ func (p *printer) event(event engine.Event) {
 			URL:     event.URL,
 			Builder: event.Builder,
 			Log:     event.Log,
+			Attempt: event.Attempt,
 		}
 
 		if event.Err != nil {
@@ -119,6 +122,8 @@ func (p *printer) event(event engine.Event) {
 		p.line("build %s on the %s builder, which can take a while: its output goes to %s", event.ID, event.Builder, event.Log)
 	case engine.EventRollback:
 		p.line("failed, undoing the changes")
+	case engine.EventRetry:
+		p.line("download failed, trying again in %s: %s", shortDuration(event.Delay), event.Err)
 	case engine.EventStepDone, engine.EventHealthy, engine.EventBuilt:
 	}
 }

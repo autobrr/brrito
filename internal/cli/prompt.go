@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/autobrr/brrito/pkg/errors"
@@ -193,7 +194,7 @@ func (p *prompter) field(q *question) huh.Field {
 	case q.text != nil:
 		return huh.NewInput().Title(p.title(q, *q.text)).Description(q.help).Value(q.text).Validate(p.checkText(q))
 	case q.choice != nil:
-		return huh.NewSelect[string]().Title(p.title(q, *q.choice)).Description(q.help).Options(huhOptions(q.options)...).Value(q.choice)
+		return huh.NewSelect[string]().Title(p.title(q, *q.choice)).Description(q.help).Options(p.options(q.options)...).Value(q.choice)
 	case q.picks != nil:
 		// huh sizes the list to its options and then takes the lines of
 		// the title and the description off, which hides the last options.
@@ -202,7 +203,7 @@ func (p *prompter) field(q *question) huh.Field {
 			height++
 		}
 
-		return huh.NewMultiSelect[string]().Title(q.title).Description(q.help).Options(huhOptions(q.options)...).Height(height).Value(q.picks)
+		return huh.NewMultiSelect[string]().Title(q.title).Description(q.help).Options(p.options(q.options)...).Height(height).Value(q.picks)
 	default:
 		return huh.NewConfirm().Title(q.title).Description(q.help).Value(q.yes)
 	}
@@ -255,10 +256,21 @@ func (p *prompter) checkText(q *question) func(string) error {
 	}
 }
 
-func huhOptions(options []option) []huh.Option[string] {
+// options returns a question's options as huh's. The plain questions number
+// them, and huh writes a number as wide as it is, so from ten options on the
+// names would start one column further along. The label of a shorter number
+// starts with the spaces that line it up.
+func (p *prompter) options(options []option) []huh.Option[string] {
+	width := len(strconv.Itoa(len(options)))
+
 	out := make([]huh.Option[string], 0, len(options))
-	for _, o := range options {
-		out = append(out, huh.NewOption(o.label, o.value))
+	for n, o := range options {
+		label := o.label
+		if p.accessible {
+			label = strings.Repeat(" ", width-len(strconv.Itoa(n+1))) + label
+		}
+
+		out = append(out, huh.NewOption(label, o.value))
 	}
 
 	return out

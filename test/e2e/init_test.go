@@ -7,18 +7,21 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/incus"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// What a person types at brrito init, a line an answer. The apps are listed
-// by name: 1 autobrr, 2 prowlarr, 3 qbittorrent, 4 qui, 5 radarr, 6 sonarr.
-// The proxies follow as a list to pick one of: 1 nginx, 2 caddy, 3 none.
+// What a person types at brrito init, a line an answer. initApp gives the
+// number of an app. The proxies follow as a list to pick one of: 1 nginx,
+// 2 caddy, 3 none.
 const (
 	initEnter = ""
 	// initDone ends the list of apps.
@@ -26,6 +29,35 @@ const (
 	// initCaddy picks Caddy as the proxy.
 	initCaddy = "2"
 )
+
+// initApp returns the number brrito init's list of apps gives the app name.
+// The list is every recipe that runs as a user, in the catalog's order, as
+// init's offered has it, so a recipe added ahead of name moves the number
+// and the test with it.
+func initApp(t *testing.T, name string) string {
+	t.Helper()
+
+	c, err := catalog.NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	n := 0
+
+	for _, r := range c.List() {
+		if r.Machine() {
+			continue
+		}
+
+		n++
+
+		if r.Name == name {
+			return strconv.Itoa(n)
+		}
+	}
+
+	require.FailNow(t, "brrito init does not list "+name)
+
+	return ""
+}
 
 // initRun runs brrito init on a terminal of its own, as a person at a shell
 // has one, types the answers, and returns what the terminal showed.
@@ -117,8 +149,8 @@ func TestInit(t *testing.T) {
 
 	step(t, "first_run", func(t *testing.T) {
 		out := initRun(t, instance,
-			owner,         // the owner: nobody ran sudo, so there is none to offer
-			"5", initDone, // qui
+			owner,                       // the owner: nobody ran sudo, so there is none to offer
+			initApp(t, "qui"), initDone, // qui
 			initEnter, // behind nginx, the first proxy, and the default for an app with a route
 			initEnter, // the login's user, brrito
 			initEnter, // no domain, so no email is asked for
@@ -173,8 +205,8 @@ recipe = 'nginx'`, "nginx", "qui")
 
 	step(t, "second_run", func(t *testing.T) {
 		out := initRun(t, instance,
-			initEnter,          // the owner the file has
-			"1", "5", initDone, // autobrr on, qui off
+			initEnter,                                          // the owner the file has
+			initApp(t, "autobrr"), initApp(t, "qui"), initDone, // autobrr on, qui off
 			initEnter, // nginx stays
 			initEnter, // as does its user
 			initEnter, // and no domain
@@ -183,7 +215,7 @@ recipe = 'nginx'`, "nginx", "qui")
 
 		// What is there comes filled in and checked.
 		assert.Contains(t, out, "Which user should the apps run as? ["+owner+"] ")
-		assert.Regexp(t, `(?m)^5\. ✓ qui `, out)
+		assert.Regexp(t, `(?m)^`+initApp(t, "qui")+`\. ✓ +qui `, out)
 		assert.Contains(t, out, "An app you uncheck is removed. Its config and data stay.\n")
 
 		assert.Contains(t, out, "remove "+owner+"/qui\n")
@@ -266,7 +298,7 @@ recipe = 'caddy'`, "autobrr", "caddy")
 
 	step(t, "no_to_a_remove", func(t *testing.T) {
 		// Enter alone at a question that names a remove says no.
-		out := initRun(t, instance, initEnter, "1", initDone, initEnter, initEnter, initEnter, initEnter)
+		out := initRun(t, instance, initEnter, initApp(t, "autobrr"), initDone, initEnter, initEnter, initEnter, initEnter)
 
 		assert.Contains(t, out, "Which proxy should the apps go behind? [caddy] ")
 		assert.Contains(t, out, "Apply, and remove "+owner+"/autobrr? [y/N] ")

@@ -11,6 +11,7 @@ sudo brrito install podman
 What brrito installs and checks:
 
 - Installs Podman together with `netavark` (its network backend) and the firewall tool `netavark` needs on that release so containers on Podman's own network can start.
+- Installs `dbus`, whose system bus a plain `podman run` as root needs and which minimal images leave out. Containers brrito runs as apps do without it, but the [container builder](builds.md) does not.
 - Podman has no service for brrito to monitor, so `brrito status podman` names no unit and `brrito list` shows no state. `brrito doctor` checks that its packages are installed.
 - **Debian 12 and Ubuntu 22.04**: ship a Podman version older than Quadlet (which runs containers under systemd). brrito refuses to install Podman on these releases; native download installs work on all supported releases.
 

@@ -977,6 +977,49 @@ func TestBuilder_Build_Container_NoPackages(t *testing.T) {
 	assert.NotContains(t, script, "apk")
 }
 
+// A machine without D-Bus's system bus cannot run the container builder.
+// The build is refused before it fetches a source or pulls the image, with
+// what to do, and the host builder still runs there.
+func TestBuilder_Build_Container_NoSystemBus(t *testing.T) {
+	f := newFixture(t, nil)
+
+	m := newMachine(t, f)
+	m.DropSystemBus()
+
+	_, err := m.builder.Build(t.Context(), resolve(t, f.request(recipe.BuilderContainer)))
+	require.ErrorContains(t, err, "could not build demo 1.1.0: the container builder runs podman, which needs D-Bus's system bus, and this machine has none: sudo brrito repair podman installs dbus, or build with --set builder=host")
+
+	assert.Empty(t, m.Pulls())
+	assert.Empty(t, m.ContainerRuns())
+	assert.False(t, m.exists(testCache+"/sources"), "no source was fetched")
+
+	res, err := m.builder.Build(t.Context(), resolve(t, f.request(recipe.BuilderHost)))
+	require.NoError(t, err)
+	assert.True(t, res.Built)
+}
+
+// Debian's dbus package starts no bus until the next boot. The builder
+// starts its socket, as the boot would, and builds.
+func TestBuilder_Build_Container_SystemBusNotStarted(t *testing.T) {
+	f := newFixture(t, nil)
+
+	m := newMachine(t, f)
+	m.DropSystemBus()
+	m.PutPackage("dbus", false)
+	m.ShipUnit("dbus", host.SystemBusUnit, false)
+
+	res, err := m.builder.Build(t.Context(), resolve(t, f.request(recipe.BuilderContainer)))
+	require.NoError(t, err)
+	assert.True(t, res.Built)
+
+	assert.Equal(t, host.UnitActive, m.Unit(host.SystemBusUnit).Active)
+	assert.Len(t, m.ContainerRuns(), 2)
+
+	log, err := m.ReadFile(res.Log)
+	require.NoError(t, err)
+	assert.Contains(t, string(log), "started dbus.socket")
+}
+
 func TestBuilder_Build_Container_Errors(t *testing.T) {
 	f := newFixture(t, nil)
 

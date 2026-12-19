@@ -31,6 +31,9 @@ const maxSymlinks = 40
 type Fake struct {
 	m sync.Mutex
 
+	// noSystemBus says the machine has no D-Bus system bus.
+	noSystemBus bool
+
 	root  *node
 	locks map[*node]struct{}
 	users map[string]User

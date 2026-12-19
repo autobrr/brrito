@@ -104,6 +104,8 @@ func listen(e *Engine) *[]string {
 			line += " " + event.ID + " " + event.Builder
 		case EventRollback:
 			line += " " + event.Err.Error()
+		case EventRetry:
+			line += " " + event.URL
 		}
 
 		lines = append(lines, line)
