@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -332,4 +335,114 @@ func TestStore_Unpack_Retry(t *testing.T) {
 
 	assert.Equal(t, int32(2), server.requests.Load())
 	assert.Equal(t, []time.Duration{time.Second}, *waits)
+}
+
+// Over HTTP/2 a body that breaks off is a reset stream, which net/http
+// reports with an error type of its own and no errno. It is retried as a
+// reset connection is.
+func TestStore_Add_Retry_HTTP2StreamReset(t *testing.T) {
+	data := release(t)
+
+	var requests atomic.Int32
+
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, _ = w.Write(data[:len(data)/2])
+			w.(http.Flusher).Flush()
+
+			// Ends the stream with RST_STREAM.
+			panic(http.ErrAbortHandler)
+		}
+
+		assert.Equal(t, 2, r.ProtoMajor)
+		_, _ = w.Write(data)
+	}))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+
+	defer ts.Close()
+
+	s, waits, retries := retryStore(t, host.NewFake(), ts.Client())
+
+	a := artifact(data)
+	a.URL = ts.URL + "/autobrr.tar.gz"
+
+	_, err := s.Add(t.Context(), a)
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(2), requests.Load())
+	assert.Equal(t, []time.Duration{time.Second}, *waits)
+	require.Len(t, *retries, 1)
+	assert.ErrorContains(t, (*retries)[0].Err, "stream error")
+}
+
+// A TLS handshake the server refuses, and a host that does not exist, are
+// the same on the next try.
+func TestStore_Add_NoRetry_Permanent(t *testing.T) {
+	data := release(t)
+
+	t.Run("tls_alert", func(t *testing.T) {
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(data)
+		}))
+		ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+		// The server logs each refused handshake.
+		ts.Config.ErrorLog = log.New(io.Discard, "", 0)
+		ts.StartTLS()
+
+		defer ts.Close()
+
+		client := ts.Client()
+		// The mismatch is the test: the server refuses the handshake.
+		client.Transport.(*http.Transport).TLSClientConfig.MaxVersion = tls.VersionTLS12 //nolint:gosec // G402: the old version is what the server must refuse.
+
+		s, waits, _ := retryStore(t, host.NewFake(), client)
+
+		a := artifact(data)
+		a.URL = ts.URL + "/autobrr.tar.gz"
+
+		_, err := s.Add(t.Context(), a)
+		require.ErrorContains(t, err, "protocol version not supported")
+		assert.NotContains(t, err.Error(), "gave up")
+		assert.Empty(t, *waits)
+	})
+
+	t.Run("no_such_host", func(t *testing.T) {
+		client := &fakeHTTP{err: &net.DNSError{Err: "no such host", Name: "example.invalid", IsNotFound: true}}
+		s, waits, _ := retryStore(t, host.NewFake(), client)
+
+		_, err := s.Add(t.Context(), artifact(data))
+		require.ErrorContains(t, err, "no such host")
+		assert.Len(t, client.requests, 1)
+		assert.Empty(t, *waits)
+	})
+
+	// A lookup that failed for another reason, such as a resolver that did
+	// not answer in time, may pass.
+	t.Run("lookup_timeout", func(t *testing.T) {
+		client := &fakeHTTP{err: &net.DNSError{Err: "i/o timeout", Name: "example.com", IsTimeout: true}}
+		s, waits, _ := retryStore(t, host.NewFake(), client)
+
+		_, err := s.Add(t.Context(), artifact(data))
+		require.ErrorContains(t, err, "gave up after 5 attempts")
+		assert.Len(t, client.requests, downloadAttempts)
+		assert.Len(t, *waits, downloadAttempts-1)
+	})
+}
+
+func TestRetryAfter(t *testing.T) {
+	for value, want := range map[string]time.Duration{
+		"":                              0,
+		"0":                             0,
+		"-3":                            0,
+		"1.5":                           0,
+		"Fri, 31 Dec 2027 23:59:59 GMT": 0,
+		" 5 ":                           5 * time.Second,
+		"60":                            time.Minute,
+		"61":                            maxRetryDelay,
+		"99999999999999999999":          maxRetryDelay,
+	} {
+		assert.Equal(t, want, retryAfter(value), value)
+	}
 }

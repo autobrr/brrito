@@ -65,28 +65,11 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 	return n, err //nolint:wrapcheck // io.Copy reads io.EOF as the end, so it passes as it is.
 }
 
-// passing reports whether a request or a body failed in a way the network
-// may get past on the next try: a reset or refused connection, a timeout,
-// a lookup that failed, or a connection that ended early. A certificate the
-// machine does not trust is the same on the next try.
+// passing reports whether a request failed in a way the network may get
+// past on the next try: a reset or refused connection, a timeout, a lookup
+// that failed, or a connection that ended early.
 func passing(err error) bool {
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return false
-	}
-
-	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
-		return false
-	}
-
-	if _, ok := errors.AsType[x509.HostnameError](err); ok {
-		return false
-	}
-
-	if _, ok := errors.AsType[x509.CertificateInvalidError](err); ok {
-		return false
-	}
-
-	if _, ok := errors.AsType[x509.SystemRootsError](err); ok {
+	if permanent(err) {
 		return false
 	}
 
@@ -101,6 +84,29 @@ func passing(err error) bool {
 	return ok
 }
 
+// permanent reports the failures of the network that are the same on the
+// next try: a certificate the machine does not trust, a TLS handshake the
+// server refused, and a host that does not exist.
+func permanent(err error) bool {
+	// crypto/tls reports an alert the server sent as a *net.OpError with
+	// this Op, around a type of its own. tls.AlertError is QUIC's alone.
+	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "remote error" {
+		return true
+	}
+
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
+		return true
+	}
+
+	_, verification := errors.AsType[*tls.CertificateVerificationError](err)
+	_, authority := errors.AsType[x509.UnknownAuthorityError](err)
+	_, hostname := errors.AsType[x509.HostnameError](err)
+	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
+	_, roots := errors.AsType[x509.SystemRootsError](err)
+
+	return verification || authority || hostname || invalid || roots
+}
+
 // retryDelay is the pause after the given failed attempt: double the one
 // before, or what the server asked for when that is longer, and never more
 // than maxRetryDelay.
@@ -111,16 +117,19 @@ func retryDelay(attempt int, after time.Duration) time.Duration {
 }
 
 // retryAfter reads a Retry-After header given in seconds. A date is rare on
-// a download, and brrito's own pause stands in for it.
+// a download, and brrito's own pause stands in for it. A number past the
+// cap is the cap, however many digits it has.
 func retryAfter(value string) time.Duration {
-	seconds, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || seconds <= 0 {
+	seconds, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+	if errors.Is(err, strconv.ErrRange) || (err == nil && seconds > uint64(maxRetryDelay/time.Second)) {
+		return maxRetryDelay
+	}
+
+	if err != nil {
 		return 0
 	}
 
-	// Past the cap the number means nothing more, and a huge one would
-	// overflow.
-	return min(time.Duration(min(seconds, int(maxRetryDelay/time.Second)))*time.Second, maxRetryDelay)
+	return time.Duration(seconds) * time.Second
 }
 
 // sleep waits for d, or until ctx ends.

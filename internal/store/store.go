@@ -384,8 +384,10 @@ func (s *Store) attempt(ctx context.Context, rawURL, name string) error {
 	}
 
 	// A stall ends the request through its context, and reported as it comes
-	// that reads as if someone had stopped the run. Another try could hold
-	// the apply lock for as long again, so a stall is not retried.
+	// that reads as if someone had stopped the run. A stall is not retried:
+	// it held the apply lock for two minutes already, and every try would
+	// hold it as long again. A server that sends no headers fails sooner,
+	// on the client's own timeout, and that is retried.
 	if errors.Is(context.Cause(ctx), errStalled) {
 		return errors.New("could not download: %s: the server sent nothing for %s", rawURL, stallTimeout)
 	}
@@ -447,9 +449,11 @@ func (s *Store) transfer(ctx context.Context, rawURL, name string, stall *time.T
 	body := &bodyReader{r: resp.Body}
 
 	err = s.save(io.TeeReader(body, progress{stall: stall}), name, "download", rawURL)
-	// Only the body's failure is the network's. One of the disk's, such as a
-	// full one, comes back the same next time.
-	if err != nil && body.err != nil && passing(body.err) {
+	// A body that broke off is the network's failure, whatever the protocol
+	// called it: HTTP/2 reports a reset stream with an error type of its
+	// own. One of the disk's, such as a full one, comes back the same next
+	// time. A run that was stopped or stalled is told apart by attempt.
+	if err != nil && body.err != nil {
 		return &transient{err: err}
 	}
 
