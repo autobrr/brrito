@@ -386,7 +386,9 @@ func TestStore_Add_NoRetry_Permanent(t *testing.T) {
 		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write(data)
 		}))
-		ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+		// The server wants a certificate the client does not have, and
+		// ends the handshake with an alert.
+		ts.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
 		// The server logs each refused handshake.
 		ts.Config.ErrorLog = log.New(io.Discard, "", 0)
 		ts.StartTLS()
@@ -394,8 +396,6 @@ func TestStore_Add_NoRetry_Permanent(t *testing.T) {
 		defer ts.Close()
 
 		client := ts.Client()
-		// The mismatch is the test: the server refuses the handshake.
-		client.Transport.(*http.Transport).TLSClientConfig.MaxVersion = tls.VersionTLS12 //nolint:gosec // G402: the old version is what the server must refuse.
 
 		s, waits, _ := retryStore(t, host.NewFake(), client)
 
@@ -403,7 +403,7 @@ func TestStore_Add_NoRetry_Permanent(t *testing.T) {
 		a.URL = ts.URL + "/autobrr.tar.gz"
 
 		_, err := s.Add(t.Context(), a)
-		require.ErrorContains(t, err, "protocol version not supported")
+		require.ErrorContains(t, err, "remote error: tls:")
 		assert.NotContains(t, err.Error(), "gave up")
 		assert.Empty(t, *waits)
 	})
