@@ -5,18 +5,18 @@ version = "2.2.0"
 
 [[version.image]]
 arch     = ["amd64", "arm64"]
-variants = { libtorrent = "2.1" }
-image    = "ghcr.io/swizzin/deluge:2.2.0-lt2.1.3"
-digest   = "sha256:089d69c9651038a0ce95482c7d8537668c005728ef24d08b31786117b722627b"
-
-[[version.image]]
-arch     = ["amd64", "arm64"]
 variants = { libtorrent = "1.2" }
 image    = "ghcr.io/swizzin/deluge:2.2.0-lt1.2.20"
 digest   = "sha256:7ae06ca1a49bf1f7700c791d5efe806138366149b11b87ffca62582d81e2aa7a"
 
-[[version.build]]
+[[version.image]]
+arch     = ["amd64", "arm64"]
 variants = { libtorrent = "2.1" }
+image    = "ghcr.io/swizzin/deluge:2.2.0-lt2.1.3"
+digest   = "sha256:089d69c9651038a0ce95482c7d8537668c005728ef24d08b31786117b722627b"
+
+[[version.build]]
+variants = { libtorrent = "1.2" }
 
 [[version.build.source]]
 name   = "python"
@@ -32,13 +32,13 @@ arch   = "arm64"
 
 [[version.build.source]]
 name   = "libtorrent"
-url    = "https://github.com/arvidn/libtorrent/releases/download/v2.1.3/libtorrent-rasterbar-2.1.3.tar.gz"
-sha256 = "de05681acc564651211b4351af7d633a7a225587f0604611d657729dec299ae6"
+url    = "https://github.com/arvidn/libtorrent/releases/download/v1.2.20/libtorrent-rasterbar-1.2.20.tar.gz"
+sha256 = "ccbf8e8c21dc81635de95166b498922b4725f9725a23b2cfe2a6b2fead6fb9fc"
 
 [[version.build.source]]
 name   = "boost"
-url    = "https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz"
-sha256 = "e2a814b3a158ab482c7a3d330f8bf5a7a8423d258a4e2fb396996e00fcee2111"
+url    = "https://github.com/boostorg/boost/releases/download/boost-1.86.0/boost-1.86.0-b2-nodocs.tar.gz"
+sha256 = "2128a4c96862b5c0970c1e34d76b1d57e4a1016b80df85ad39667f30b1deba26"
 
 [[version.build.source]]
 name   = "deluge"
@@ -227,7 +227,7 @@ sha256 = "383c04293dbcfee8ae8d24f85592291207d5bb6a703af437343e44ddb94fb68c"
 arch   = "arm64"
 
 [[version.build]]
-variants = { libtorrent = "1.2" }
+variants = { libtorrent = "2.1" }
 
 [[version.build.source]]
 name   = "python"
@@ -243,13 +243,13 @@ arch   = "arm64"
 
 [[version.build.source]]
 name   = "libtorrent"
-url    = "https://github.com/arvidn/libtorrent/releases/download/v1.2.20/libtorrent-rasterbar-1.2.20.tar.gz"
-sha256 = "ccbf8e8c21dc81635de95166b498922b4725f9725a23b2cfe2a6b2fead6fb9fc"
+url    = "https://github.com/arvidn/libtorrent/releases/download/v2.1.3/libtorrent-rasterbar-2.1.3.tar.gz"
+sha256 = "de05681acc564651211b4351af7d633a7a225587f0604611d657729dec299ae6"
 
 [[version.build.source]]
 name   = "boost"
-url    = "https://github.com/boostorg/boost/releases/download/boost-1.86.0/boost-1.86.0-b2-nodocs.tar.gz"
-sha256 = "2128a4c96862b5c0970c1e34d76b1d57e4a1016b80df85ad39667f30b1deba26"
+url    = "https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz"
+sha256 = "e2a814b3a158ab482c7a3d330f8bf5a7a8423d258a4e2fb396996e00fcee2111"
 
 [[version.build.source]]
 name   = "deluge"

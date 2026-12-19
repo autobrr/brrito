@@ -94,6 +94,7 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandRestart(a))
 	command.AddCommand(CommandSecret(a))
 	command.AddCommand(CommandGC(a))
+	command.AddCommand(CommandRecipe(a))
 	command.AddCommand(CommandVersion())
 
 	// Wrong flags are bad input, as a broken brrito.toml is. execute marks

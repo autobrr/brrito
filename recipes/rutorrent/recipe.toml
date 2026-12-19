@@ -59,6 +59,8 @@ packages = ["ca-certificates", "curl"]
 [source]
 default = "prebuilt"
 
+# ruTorrent has no build of its own: a release is its tag, and the download
+# is the tarball GitHub makes of it, the same for every architecture.
 [source.prebuilt]
 bins = []
 

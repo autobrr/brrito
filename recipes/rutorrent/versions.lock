@@ -1,8 +1,5 @@
 schema = 1
 
-# ruTorrent has no build of its own: a release is its tag, and the download
-# is the tarball GitHub makes of it, the same for every architecture.
-
 [[version]]
 version = "5.3.29"
 

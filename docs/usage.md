@@ -21,6 +21,8 @@ sudo brrito apply                          # make the machine match brrito.toml
 sudo brrito renew                          # renew the certificates that are due
 sudo brrito secret qbittorrent             # print generated secrets for an app
 sudo brrito gc                             # remove what no installed app uses
+brrito recipe list                         # the apps this brrito can install, as any user
+brrito recipe lint ./recipes/sonarr        # check a recipe directory, for recipe authors
 ```
 
 ## Interactive setup (`brrito init`)
