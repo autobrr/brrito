@@ -153,11 +153,18 @@ func assertRtorrent(t *testing.T, instance *incus.Instance, name, version string
 	}), "the peer port listens on loopback alone")
 }
 
-// TestRtorrent takes rTorrent from swizzin's image through an install, a
-// restart, a changed port, a config the owner edited, a kill and removal.
+// TestRtorrent takes rTorrent from the builds repo's download and from
+// swizzin's image through an install, a restart, a changed port, a config
+// the owner edited, a kill and removal. The download is one static program,
+// which installs in a system container of every release, where the host
+// builder refuses and Debian 12 and Ubuntu 22.04 have no container builder.
 // The build has a test of its own, TestRtorrentBuild, since it compiles.
 func TestRtorrent(t *testing.T) {
-	instance := image.machine(t)
+	eachSource(t, testRtorrent)
+}
+
+func testRtorrent(t *testing.T, src source) {
+	instance := src.machine(t)
 
 	r := shipped(t, "rtorrent")
 	newest := r.Lock.Versions[0].Version
@@ -166,18 +173,31 @@ func TestRtorrent(t *testing.T) {
 	config := ownerHome + "/.config/rtorrent"
 
 	step(t, "install", func(t *testing.T) {
-		assert.Contains(t, image.install(t, instance, "rtorrent", "--owner", owner), owner+"/rtorrent "+newest+" is installed\n")
+		out := src.install(t, instance, "rtorrent", "--owner", owner)
+		assert.Contains(t, out, owner+"/rtorrent "+newest+" is installed\n")
+		// The download compiles nothing.
+		assert.NotContains(t, out, "builder")
 
 		assertRtorrent(t, instance, "rtorrent", newest)
 		runsAs(t, instance, rtorrentProgram, owner)
-		// A lock in a container would name the PID every start has.
-		sh(t, instance, "! test -e "+config+"/session/rtorrent.lock")
+		assert.Equal(t, string(src), status(t, instance, "rtorrent").Source)
 
-		locked, ok := r.Lock.Versions[0].Image(sh(t, instance, "dpkg --print-architecture"), nil)
-		require.True(t, ok)
-		assert.Equal(t, locked.Digest, image.build(t, instance, "rtorrent"))
+		if src == image {
+			// A lock in a container would name the PID every start has.
+			sh(t, instance, "! test -e "+config+"/session/rtorrent.lock")
 
-		assert.Contains(t, image.install(t, instance, "rtorrent", "--owner", owner), "is up to date")
+			locked, ok := r.Lock.Versions[0].Image(sh(t, instance, "dpkg --print-architecture"), nil)
+			require.True(t, ok)
+			assert.Equal(t, locked.Digest, image.build(t, instance, "rtorrent"))
+		} else {
+			// Outside a container the session is locked against a second
+			// rTorrent, and the program is the static one of the builds
+			// repo, which needs nothing of the release.
+			sh(t, instance, "test -f "+config+"/session/rtorrent.lock")
+			assert.Contains(t, sh(t, instance, "ldd /var/lib/brrito/instances/"+owner+"/rtorrent/current/bin/rtorrent 2>&1 || true"), "statically linked")
+		}
+
+		assert.Contains(t, src.install(t, instance, "rtorrent", "--owner", owner), "is up to date")
 		brrito(t, instance, "doctor")
 	})
 
@@ -197,7 +217,7 @@ func TestRtorrent(t *testing.T) {
 		// that is installed, whatever its config says.
 		sh(t, instance, "echo 'network.listen.port.range.set = 6890-6999' >>"+config+"/rtorrent.rc")
 
-		image.install(t, instance, "rtorrent", "--owner", owner, "--set", "peer_port=10042")
+		src.install(t, instance, "rtorrent", "--owner", owner, "--set", "peer_port=10042")
 
 		assertUp(t, instance, "rtorrent")
 		assert.Equal(t, "10042", xmlrpc(t, instance, "rtorrent", "network.listen.port"))
@@ -212,17 +232,21 @@ func TestRtorrent(t *testing.T) {
 		brrito(t, instance, "restart", "rtorrent")
 		assert.Equal(t, "7", xmlrpc(t, instance, "rtorrent", "throttle.max_uploads"))
 
-		assert.Contains(t, image.install(t, instance, "rtorrent", "--owner", owner), "is up to date")
+		assert.Contains(t, src.install(t, instance, "rtorrent", "--owner", owner), "is up to date")
 		assert.Equal(t, edited, sh(t, instance, "sha256sum "+config+"/rtorrent.rc"))
 		brrito(t, instance, "doctor")
 	})
 
 	step(t, "killed", func(t *testing.T) {
 		// A killed rTorrent leaves its socket behind, and the next start
-		// has to get past it, in a container whose PIDs are the same ones
-		// as before.
-		sh(t, instance, "podman kill --signal KILL brrito-rtorrent")
-		sh(t, instance, "test -S "+rtorrentSocket("rtorrent"))
+		// has to get past it: in a container whose PIDs are the same ones
+		// as before, and outside one past the session's lock as well.
+		if src == image {
+			sh(t, instance, "podman kill --signal KILL brrito-rtorrent")
+			sh(t, instance, "test -S "+rtorrentSocket("rtorrent"))
+		} else {
+			killMain(t, instance)
+		}
 
 		answers(t, instance, "rtorrent")
 		assertUp(t, instance, "rtorrent")
@@ -235,7 +259,7 @@ func TestRtorrent(t *testing.T) {
 		sh(t, instance, "! test -e "+rtorrentSocket("rtorrent"))
 		sh(t, instance, "test -d "+config+"/session && test -d "+config+"/downloads")
 
-		image.install(t, instance, "rtorrent", "--owner", owner)
+		src.install(t, instance, "rtorrent", "--owner", owner)
 
 		assertRtorrent(t, instance, "rtorrent", newest)
 		assert.Equal(t, "7", xmlrpc(t, instance, "rtorrent", "throttle.max_uploads"))
@@ -244,7 +268,7 @@ func TestRtorrent(t *testing.T) {
 	step(t, "remove", func(t *testing.T) {
 		brrito(t, instance, "remove", "rtorrent", "--purge")
 
-		image.leave(t, instance)
+		src.leave(t, instance)
 
 		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'brrito-*'"))
@@ -254,6 +278,31 @@ func TestRtorrent(t *testing.T) {
 
 		assertNoStrays(t, before, files(t, instance))
 	})
+}
+
+// killMain kills the main process of the instance rtorrent, which runs
+// natively, and checks that systemd starts it again. A killed rTorrent
+// leaves its socket and its session's lock behind, and the next start has
+// to get past both.
+//
+// The kill is of the main process alone, as a crash or the kernel out of
+// memory is. systemctl kill also signals the rest of the unit, and systemd
+// 255 on Ubuntu 24.04 fails there with "Invalid argument" when a thread of
+// the process it just killed is still listed.
+func killMain(t *testing.T, instance *incus.Instance) {
+	t.Helper()
+
+	const run = "systemctl show brrito-rtorrent.service --value --property=InvocationID"
+
+	before := sh(t, instance, run)
+	pid := sh(t, instance, "systemctl show brrito-rtorrent.service --value --property=MainPID")
+	require.NotEqual(t, "0", pid)
+
+	sh(t, instance, "kill -KILL "+pid)
+	sh(t, instance, "test -S "+rtorrentSocket("rtorrent")+" && test -f "+ownerHome+"/.config/rtorrent/session/rtorrent.lock")
+
+	answers(t, instance, "rtorrent")
+	assert.NotEqual(t, before, sh(t, instance, run), "systemd did not start rTorrent again")
 }
 
 // builtRtorrent checks an rTorrent instance against the builder that
@@ -300,10 +349,10 @@ func builtRtorrent(t *testing.T, instance *incus.Instance, r *recipe.Recipe, nam
 	assert.Equal(t, "auto", marks["libcurl4-openssl-dev"])
 }
 
-// TestRtorrentBuild installs rTorrent the way a machine does today, with no
-// source named, which compiles it: on the host where the machine has no
-// Podman, and in a container where it has. The instance from the host build
-// then upgrades, which compiles the newer version.
+// TestRtorrentBuild installs rTorrent from --source build with no builder
+// named, which compiles it: on the host where the machine has no Podman,
+// and in a container where it has. The instance from the host build then
+// upgrades, which compiles the newer version.
 //
 // A build of rTorrent takes about five minutes on four CPUs. With
 // BRRITO_E2E_BUILDER=container the upgrade runs on the container builder,
@@ -327,12 +376,12 @@ func TestRtorrentBuild(t *testing.T) {
 		sh(t, instance, "podman info >/dev/null")
 	}
 
-	// lifecycle installs the version before the newest with no source and
-	// no builder named, upgrades it, and removes it.
+	// lifecycle installs the version before the newest from the build with
+	// no builder named, and upgrades it.
 	lifecycle := func(t *testing.T, name, builder string) (refused bool) {
 		t.Helper()
 
-		install := []string{"brrito", "install", "rtorrent", "--owner", owner, "--name", name}
+		install := []string{"brrito", "install", "rtorrent", "--owner", owner, "--name", name, "--source", string(built)}
 		key := owner + "/" + name
 
 		step(t, "install", func(t *testing.T) {
@@ -421,14 +470,17 @@ func TestRtorrentBuild(t *testing.T) {
 			host := runOfProgram(t, instance, "rtorrent", "bin/rtorrent")
 
 			start := time.Now()
-			out := brrito(t, instance, "install", "rtorrent", "--owner", owner, "--name", rtorrentStatic)
+			out := brrito(t, instance, "install", "rtorrent", "--owner", owner, "--name", rtorrentStatic, "--source", string(built))
 			t.Logf("%s built %s on the container builder and installed it in %s", release, newest, time.Since(start).Round(time.Second))
 
 			assert.Contains(t, out, "on the "+recipe.BuilderContainer+" builder")
 
 			builtRtorrent(t, instance, r, rtorrentStatic, recipe.BuilderContainer, newest)
 			assert.Equal(t, host, runOfProgram(t, instance, "rtorrent", "bin/rtorrent"), "the instance from the host build was touched")
+			// An install that names no source leaves an instance on the
+			// build, though the recipe's default is the download.
 			assert.Contains(t, brrito(t, instance, "install", "rtorrent", "--owner", owner), "is up to date")
+			assert.Equal(t, string(built), status(t, instance, "rtorrent").Source)
 
 			brrito(t, instance, "doctor")
 			brrito(t, instance, "remove", rtorrentStatic, "--purge")
@@ -436,26 +488,8 @@ func TestRtorrentBuild(t *testing.T) {
 	}
 
 	step(t, "killed", func(t *testing.T) {
-		// A killed rTorrent leaves its socket and its session's lock
-		// behind, and the next start has to get past both.
-		//
-		// The kill is of the main process alone, as a crash or the kernel
-		// out of memory is. systemctl kill also signals the rest of the
-		// unit, and systemd 255 on Ubuntu 24.04 fails there with "Invalid
-		// argument" when a thread of the process it just killed is still
-		// listed.
-		const run = "systemctl show brrito-rtorrent.service --value --property=InvocationID"
-
-		before := sh(t, instance, run)
-		pid := sh(t, instance, "systemctl show brrito-rtorrent.service --value --property=MainPID")
-		require.NotEqual(t, "0", pid)
-
-		sh(t, instance, "kill -KILL "+pid)
-		sh(t, instance, "test -S "+rtorrentSocket("rtorrent")+" && test -f "+ownerHome+"/.config/rtorrent/session/rtorrent.lock")
-
-		answers(t, instance, "rtorrent")
+		killMain(t, instance)
 		assertUp(t, instance, "rtorrent")
-		assert.NotEqual(t, before, sh(t, instance, run), "systemd did not start rTorrent again")
 	})
 
 	// ruTorrent drives the rTorrent that was compiled here, which runs

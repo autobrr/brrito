@@ -264,11 +264,16 @@ func rutorrentBehind(t *testing.T, instance *incus.Instance, p proxied, rtorrent
 
 // TestRutorrent puts ruTorrent in front of an rTorrent, behind nginx and
 // then behind Caddy, and upgrades it. TestUpgrade leaves it out, since its
-// machines have no rTorrent. rTorrent is from swizzin's image, which is the one
-// source of it that compiles nothing. TestRtorrentBuild does the same with
-// the rTorrent it compiled, on every release.
+// machines have no rTorrent. rTorrent is from either source that compiles
+// nothing: the builds repo's download, which runs the scripts of ruTorrent's
+// plugins with the release's PHP, and swizzin's image, which has no PHP.
+// TestRtorrentBuild does the same with the rTorrent it compiled.
 func TestRutorrent(t *testing.T) {
-	instance := image.machine(t)
+	eachSource(t, testRutorrent)
+}
+
+func testRutorrent(t *testing.T, src source) {
+	instance := src.machine(t)
 
 	// Without an rTorrent of the owner's there is nothing to drive.
 	res, err := instance.Exec(t.Context(), "brrito", "install", "rutorrent", "--owner", owner)
@@ -276,11 +281,11 @@ func TestRutorrent(t *testing.T) {
 	assert.Equal(t, 2, res.ExitCode)
 	assert.Contains(t, res.Stderr, "recipe rutorrent requires rtorrent, which nothing installed provides to "+owner+"/rutorrent: install rtorrent first")
 
-	image.install(t, instance, "rtorrent", "--owner", owner)
+	src.install(t, instance, "rtorrent", "--owner", owner)
 
 	for _, p := range []proxied{behindNginx, behindCaddy} {
 		step(t, p.name, func(t *testing.T) {
-			rutorrentBehind(t, instance, p, "rtorrent", false)
+			rutorrentBehind(t, instance, p, "rtorrent", src != image)
 		})
 	}
 
@@ -318,7 +323,7 @@ func TestRutorrent(t *testing.T) {
 	step(t, "remove", func(t *testing.T) {
 		brrito(t, instance, "remove", "rtorrent", "--purge")
 
-		image.leave(t, instance)
+		src.leave(t, instance)
 
 		assert.Equal(t, "[]", strings.TrimSpace(brrito(t, instance, "list", "--output=json")))
 		assert.Empty(t, sh(t, instance, "systemctl list-units --all --no-legend 'brrito-*'"))

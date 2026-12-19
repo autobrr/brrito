@@ -950,10 +950,10 @@ func TestCatalog_Rtorrent(t *testing.T) {
 	assert.Empty(t, r.Requires)
 	assert.Nil(t, r.Route, "rTorrent has no web UI")
 
-	// No release of the builds repo has rTorrent yet. The build is the one
-	// source every release installs from, in a container or on the host.
-	assert.Equal(t, recipe.SourceBuild, r.Source.Default)
-	assert.Nil(t, r.Source.Prebuilt)
+	// The download is the builds repo's container build, and the build
+	// stays for an instance that takes patches.
+	assert.Equal(t, recipe.SourcePrebuilt, r.Source.Default)
+	assert.Equal(t, &recipe.Prebuilt{Format: recipe.FormatTarGz, Bins: []string{"bin/rtorrent"}}, r.Source.Prebuilt)
 	assert.Equal(t, []string{recipe.BuilderContainer, recipe.BuilderHost}, r.Source.Build.Builders)
 	assert.Equal(t, []string{"bin/rtorrent"}, r.Source.Build.Bins)
 	assert.Empty(t, r.Source.Build.Host.Unsupported, "the host build runs on every release")
@@ -995,6 +995,7 @@ func TestCatalog_Rtorrent(t *testing.T) {
 		}
 
 		for _, arch := range []string{"amd64", "arm64"} {
+			assert.True(t, version.Has(recipe.SourcePrebuilt, arch, nil), "%s download of %s", arch, version.Version)
 			assert.Equal(t, n == 0, version.Has(recipe.SourceImage, arch, nil), "%s image of %s", arch, version.Version)
 		}
 	}
@@ -1507,13 +1508,9 @@ func TestCatalog_Images(t *testing.T) {
 		got[r.Name] = r.Source.Image
 
 		// The download stays what an install takes unless it is told
-		// otherwise, and a container needs what runs one. rTorrent and
-		// Deluge have no download yet. rTorrent's build comes after what
-		// runs a container, since the machine picks the builder, and
-		// Deluge's is on the host alone.
+		// otherwise, and a container needs what runs one. Deluge has no
+		// download yet, and its build is on the host alone.
 		switch r.Name {
-		case "rtorrent":
-			assert.Equal(t, recipe.SourceBuild, r.Source.Default, r.Name)
 		case "deluge":
 			assert.Equal(t, recipe.SourceBuild, r.Source.Default, r.Name)
 			assert.NotContains(t, r.Needs(""), recipe.CapabilityContainerRuntime, r.Name)
@@ -1525,8 +1522,13 @@ func TestCatalog_Images(t *testing.T) {
 		assert.Contains(t, r.Needs(recipe.SourceImage), recipe.CapabilityContainerRuntime, r.Name)
 
 		// Every version the lock pins runs from either source, on both
-		// arches and for each value of a variant.
-		for _, version := range r.Lock.Versions {
+		// arches and for each value of a variant. swizzin tags an image of
+		// rTorrent's newest version alone.
+		for n, version := range r.Lock.Versions {
+			if r.Name == "rtorrent" && n > 0 {
+				continue
+			}
+
 			for _, artifact := range version.Prebuilt {
 				_, ok := version.Image(artifact.Arch, artifact.Variants)
 				assert.True(t, ok, "%s %s has no %s image for %v", r.Name, version.Version, artifact.Arch, artifact.Variants)
@@ -1546,4 +1548,46 @@ func TestCatalog_Images(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"curl", "jq"}, prowlarr.Hooks.Packages())
 	assert.Equal(t, []string{"ca-certificates"}, prowlarr.Apt.Packages)
+}
+
+// A download from the builds repo is the output of `brrito build` on the
+// recipe's own build, so the recipe has to keep that build beside it: the
+// lock offers both, and the archive holds the build's programs at the same
+// paths. Each release of the builds repo is one version of one recipe.
+func TestCatalog_BuildsRepo(t *testing.T) {
+	const releases = "https://github.com/autobrr/brrito-builds/releases/download/"
+
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	published := make(map[string][]string)
+
+	for _, r := range c.List() {
+		for _, version := range r.Lock.Versions {
+			for _, artifact := range version.Prebuilt {
+				if !strings.HasPrefix(artifact.URL, releases) {
+					continue
+				}
+
+				published[r.Name] = append(published[r.Name], version.Version+" "+artifact.Arch)
+
+				assert.Equal(t, recipe.FormatTarGz, r.Source.Prebuilt.Format, r.Name)
+				require.NotNil(t, r.Source.Build, "%s has a download of a build it does not have", r.Name)
+				assert.Equal(t, r.Source.Build.Bins, r.Source.Prebuilt.Bins, r.Name)
+
+				_, ok := version.Build(artifact.Variants)
+				assert.True(t, ok, "%s %s has a download and no build", r.Name, version.Version)
+
+				tag, file, ok := strings.Cut(strings.TrimPrefix(artifact.URL, releases), "/")
+				require.True(t, ok, artifact.URL)
+				assert.Regexp(t, `^`+r.Name+`-`+strings.ReplaceAll(version.Version, ".", `\.`)+`-[1-9][0-9]*$`, tag, artifact.URL)
+				assert.Equal(t, r.Name+"-"+version.Version+"-"+artifact.Arch+".tar.gz", file, artifact.URL)
+			}
+		}
+	}
+
+	assert.Equal(t, map[string][]string{
+		"rtorrent":     {"0.16.29 amd64", "0.16.29 arm64", "0.16.28 amd64", "0.16.28 arm64"},
+		"transmission": {"4.1.5 amd64", "4.1.5 arm64", "4.1.4 amd64", "4.1.4 arm64"},
+	}, published)
 }

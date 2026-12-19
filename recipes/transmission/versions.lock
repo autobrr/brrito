@@ -3,6 +3,16 @@ schema = 1
 [[version]]
 version = "4.1.5"
 
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/transmission-4.1.5-1/transmission-4.1.5-amd64.tar.gz"
+sha256 = "41c2b67119f4d1ad4a8b4b3c7cffefd531f0fcb7035e88b486685b11140f8ee7"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/transmission-4.1.5-1/transmission-4.1.5-arm64.tar.gz"
+sha256 = "3ac9bf6e89400741ff890da994987fa57fbe3fb33c4c9b8c8a6b6998078af347"
+
 [[version.build]]
 
 [[version.build.source]]
@@ -12,6 +22,16 @@ sha256 = "187b86e72850fad36d0cc29ec8a7e7983668c497c674c09247be881efe386105"
 
 [[version]]
 version = "4.1.4"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/transmission-4.1.4-1/transmission-4.1.4-amd64.tar.gz"
+sha256 = "867ee6d92380133187deb80442764a02378e19ffb7e868f34eb7b4ad844c7a8f"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/transmission-4.1.4-1/transmission-4.1.4-arm64.tar.gz"
+sha256 = "4f7bd7f092b44b171d8f98a7c95101edfbc60a44a3576f298bea0d80eadd8a4b"
 
 [[version.build]]
 

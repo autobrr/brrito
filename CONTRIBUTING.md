@@ -35,7 +35,7 @@ The e2e suite in `test/e2e` runs brrito on real machines. Each test launches a t
 | `make e2e E2E_IMAGES=images:debian/12` | Run it on another image |
 | `make e2e E2E_VM=1` | Run it in virtual machines, which needs QEMU on the host |
 | `make e2e E2E_RUNTIME=container` | Run only the tests that run apps in containers. `native` runs the ones that do not, and `build` the ones that compile an app |
-| `make e2e E2E_RUNTIME=build E2E_VM=1 E2E_IMAGES=images:debian/13` | Compile qBittorrent and rTorrent on the host builder, which takes a virtual machine |
+| `make e2e E2E_RUNTIME=build E2E_VM=1 E2E_IMAGES=images:debian/13` | Compile the apps that have a build on the host builder, which takes a virtual machine |
 | `make e2e E2E_RUNTIME=build E2E_BUILDER=container E2E_IMAGES=images:debian/13` | Compile them on the container builder, in a system container |
 | `make e2e-clean` | Delete instances an interrupted run left behind |
 

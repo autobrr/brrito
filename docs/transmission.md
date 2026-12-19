@@ -6,16 +6,13 @@ Transmission is a BitTorrent client with a web UI and an RPC that other programs
 sudo brrito install transmission
 ```
 
-## The install compiles Transmission
+Transmission publishes no Linux programs, so brrito downloads ones it built itself: static programs and the web UI from Transmission's source release, published in [autobrr/brrito-builds](https://github.com/autobrr/brrito-builds) and pinned by sha256. They run on all five supported releases, in an LXC or Incus container too, and the install compiles nothing.
 
-Transmission publishes no Linux programs to download, so brrito builds it from Transmission's source release, which the recipe pins by sha256. A build takes three to five minutes on four CPUs. See [Building from source](builds.md) for the builders, the build log and your own patches.
-
-- Without Podman, the build runs on the host builder against the release's curl and OpenSSL. This works on all five supported releases.
-- With Podman installed, the build runs in an Alpine container and gives static programs. `--set builder=host` picks the host builder instead.
-- In an LXC or Incus container the host builder usually refuses. Install Podman first there. Debian 12 and Ubuntu 22.04 have no Podman that brrito can use, so Transmission does not install in such a container on those two releases.
+- `--source build` compiles Transmission on your machine instead, for your own patches. See [Building from source](builds.md).
 - There is no container image of Transmission, so `--source image` is refused.
+- A Transmission that brrito compiled at install, before the download existed, stays on its build and compiles again at each upgrade. To move it to the download, run `sudo brrito remove transmission` without `--purge` and install it again. It keeps its settings and its torrents.
 
-`transmission-remote` is built with the daemon. It is at `/var/lib/brrito/instances/<owner>/transmission/current/bin/transmission-remote`. Give it the instance's address as a URL with no slash at the end, and the login:
+`transmission-remote` comes with the daemon. It is at `/var/lib/brrito/instances/<owner>/transmission/current/bin/transmission-remote`. Give it the instance's address as a URL with no slash at the end, and the login:
 
 ```sh
 transmission-remote http://127.0.0.1:9091/transmission --auth <owner>:<password> --list

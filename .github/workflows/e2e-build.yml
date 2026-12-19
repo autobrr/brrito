@@ -63,9 +63,9 @@ jobs:
           sg incus-admin -c "make e2e" | tee e2e.out
       # A test stops early where its builder does not run, so a run that
       # built nothing would pass. The step looks for the pass of each test's
-      # last build.
+      # last build, or of a step that runs only once that build passed.
       - name: the builds ran
         run: |
           grep --quiet -- "--- PASS: TestQbittorrentBuild/upgrade " e2e.out
           grep --quiet -- "--- PASS: TestRtorrentBuild/upgrade " e2e.out
-          grep --quiet -- "--- PASS: TestTransmissionBuild/upgrade " e2e.out
+          grep --quiet -- "--- PASS: TestTransmissionBuild/remove " e2e.out

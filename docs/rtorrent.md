@@ -6,14 +6,11 @@ rTorrent is a BitTorrent client without a web UI of its own. Other programs driv
 sudo brrito install rtorrent
 ```
 
-## The install compiles rTorrent
+rTorrent publishes no programs, so brrito downloads one it built itself: a static program from rTorrent's and libtorrent's source releases, published in [autobrr/brrito-builds](https://github.com/autobrr/brrito-builds) and pinned by sha256. It runs on all five supported releases, in an LXC or Incus container too, and the install compiles nothing.
 
-rTorrent publishes no programs to download, so brrito builds it from rTorrent's and libtorrent's source releases, which the recipe pins by sha256. A build takes about five minutes on four CPUs. See [Building from source](builds.md) for the builders, the build log and your own patches.
-
-- Without Podman, the build runs on the host builder against the release's curl and OpenSSL. This works on all five supported releases.
-- With Podman installed, the build runs in an Alpine container and gives one static program. `--set builder=host` picks the host builder instead.
-- In an LXC or Incus container the host builder usually refuses. Install Podman first there. Debian 12 and Ubuntu 22.04 have no Podman that brrito can use, so rTorrent does not install in such a container on those two releases.
-- `--source image` runs rTorrent from the `ghcr.io/swizzin/rtorrent` image and compiles nothing. See [Containers and Podman](containers.md).
+- `--source build` compiles rTorrent on your machine instead, for your own patches. See [Building from source](builds.md).
+- `--source image` runs rTorrent from the `ghcr.io/swizzin/rtorrent` image. See [Containers and Podman](containers.md).
+- An rTorrent that brrito compiled at install, before the download existed, stays on its build and compiles again at each upgrade. To move it to the download, run `sudo brrito remove rtorrent` without `--purge` and install it again. It keeps its config and its session.
 
 ## The XML-RPC socket
 

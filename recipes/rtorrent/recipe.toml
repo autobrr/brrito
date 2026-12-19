@@ -14,12 +14,16 @@ description = "Port rTorrent takes incoming peer connections on, on every addres
 [apt]
 packages = ["ca-certificates"]
 
-# No release of the builds repo has rTorrent yet, so the build is the one
-# source that installs on every release: in a container where Podman is
-# installed, and on the host where it is not. The download of that same
-# container build comes with a lock that pins it, and becomes the default.
+# rTorrent publishes no program, so the download is brrito's own container
+# build, which the builds repo publishes for both architectures: one static
+# program that runs on every release, in a system container too, and
+# compiles nothing on the machine.
 [source]
-default = "build"
+default = "prebuilt"
+
+[source.prebuilt]
+format = "tar.gz"
+bins   = ["bin/rtorrent"]
 
 # brrito's own build of the release pair, rTorrent and its libtorrent. The
 # script has the two ways it compiles.

@@ -3,6 +3,16 @@ schema = 1
 [[version]]
 version = "0.16.29"
 
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/rtorrent-0.16.29-1/rtorrent-0.16.29-amd64.tar.gz"
+sha256 = "c6c4347e856555c93759b9c075934d5968f566342aa07e323d9b8f97610c445d"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/rtorrent-0.16.29-1/rtorrent-0.16.29-arm64.tar.gz"
+sha256 = "a7b2c1e5e596c9890693fcfd156df2d02108c84932a8b504cfc4ef6f7aa3145e"
+
 [[version.image]]
 arch   = ["amd64", "arm64"]
 image  = "ghcr.io/swizzin/rtorrent:0.16.29"
@@ -22,6 +32,16 @@ sha256 = "6e920be2d548d1b4a57221566d7297c656812f1ffade38f0e633d05a3fc12583"
 
 [[version]]
 version = "0.16.28"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/rtorrent-0.16.28-1/rtorrent-0.16.28-amd64.tar.gz"
+sha256 = "eb2f5960a9ff13697fbd1347c7e3ab6bdf4b595f97334e271688d9e875c358ad"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/autobrr/brrito-builds/releases/download/rtorrent-0.16.28-1/rtorrent-0.16.28-arm64.tar.gz"
+sha256 = "151eacb206f3add60388c2537ef164a89b1a4b109a14490efcb4b0d4d89cb47b"
 
 [[version.build]]
 
