@@ -47,6 +47,15 @@ jobs:
           go-version-file: go.mod
       - name: go test
         run: go test -race -count=1 ./...
+      # Each recipe as a directory of the checkout, so its docs are looked
+      # for. What --allow lets pass is debt to pay off and take out of the
+      # list: a doc for each of seven recipes, and Prowlarr's hook.
+      - name: brrito recipe lint
+        run: |
+          go run ./cmd/brrito recipe lint --strict \
+            --allow=autobrr:docs,podman:docs,prowlarr:docs,qbittorrent:docs,qui:docs,radarr:docs,sonarr:docs \
+            --allow=prowlarr:hook-size \
+            ./recipes/*/
       # A switch to another user needs root, which the run above lacks. The
       # test binary is built as the runner and run as root on its own, and
       # switches to a user made here with a group besides its own.
