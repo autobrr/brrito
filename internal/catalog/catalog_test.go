@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/recipe/upstream"
 	"github.com/autobrr/brrito/internal/secret"
 	"github.com/autobrr/brrito/recipes"
 
@@ -1619,8 +1621,28 @@ func TestCatalog_BuildsRepo(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, map[string][]string{
-		"rtorrent":     {"0.16.29 amd64", "0.16.29 arm64", "0.16.28 amd64", "0.16.28 arm64"},
-		"transmission": {"4.1.5 amd64", "4.1.5 arm64", "4.1.4 amd64", "4.1.4 arm64"},
-	}, published)
+	// The builds repo publishes for both arches, and only the recipes whose
+	// upstream.toml says so: the bot bumps no download of theirs from
+	// upstream. Read as a rule, so a bump of the lock needs no edit here.
+	assert.NotEmpty(t, published)
+
+	for name, artifacts := range published {
+		r, err := c.FindByName(name)
+		require.NoError(t, err)
+
+		dir, err := fs.Sub(recipes.FS, name)
+		require.NoError(t, err)
+
+		up, err := upstream.Parse(dir, r)
+		require.NoError(t, err, name)
+		assert.NotNil(t, up.Publish, "%s has downloads from the builds repo, and its upstream.toml has no publish", name)
+
+		for _, version := range r.Lock.Versions {
+			if !slices.ContainsFunc(artifacts, func(a string) bool { return strings.HasPrefix(a, version.Version+" ") }) {
+				continue
+			}
+
+			assert.Subset(t, artifacts, []string{version.Version + " amd64", version.Version + " arm64"}, name)
+		}
+	}
 }
