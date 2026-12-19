@@ -1,34 +1,22 @@
 package lint
 
 import (
-	"cmp"
 	"context"
-	"encoding/json/v2"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/registry"
 	"github.com/autobrr/brrito/pkg/errors"
 )
 
 // onlineWorkers is how many requests go out at once. Deluge's build alone
 // has about 60 sources.
 const onlineWorkers = 8
-
-// manifestTypes are what a registry may hold under an image's digest: an
-// index of one image per platform, or one image.
-var manifestTypes = strings.Join([]string{
-	"application/vnd.oci.image.index.v1+json",
-	"application/vnd.docker.distribution.manifest.list.v2+json",
-	"application/vnd.oci.image.manifest.v1+json",
-	"application/vnd.docker.distribution.manifest.v2+json",
-}, ", ")
 
 // online asks upstream whether it still serves what a lock pins. It
 // downloads nothing: a URL that answers is not one whose bytes match the
@@ -185,158 +173,25 @@ func (o *online) checkURL(ctx context.Context, rawURL string) error {
 }
 
 // checkImage asks the image's registry for the manifest of its digest, as
-// a pull by digest does, with an anonymous token where the registry wants
-// one.
+// a pull by digest does.
 func (o *online) checkImage(ctx context.Context, image recipe.LockImage) error {
-	registry, repository := splitImage(image.Image)
-	manifest := "https://" + registry + "/v2/" + repository + "/manifests/" + image.Digest
-	header := http.Header{"Accept": {manifestTypes}}
-
-	resp, err := o.do(ctx, http.MethodHead, manifest, header)
+	resp, err := registry.NewClient(o.client, o.userAgent).Manifest(ctx, http.MethodHead, image.Image, image.Digest)
 	if err != nil {
-		return err
-	}
-
-	if resp.status == http.StatusUnauthorized {
-		token, err := o.token(ctx, resp.header.Get("WWW-Authenticate"))
-		if err != nil {
-			return err
-		}
-
-		header.Set("Authorization", "Bearer "+token)
-
-		resp, err = o.do(ctx, http.MethodHead, manifest, header)
-		if err != nil {
-			return err
-		}
+		return err //nolint:wrapcheck // The finding names the image.
 	}
 
 	switch {
-	case resp.status == http.StatusNotFound:
+	case resp.Status == http.StatusNotFound:
 		return errors.New("the registry has no image of the digest")
-	case !resp.ok():
-		return errors.New("the registry answered %s", resp.text)
+	case !resp.OK():
+		return errors.New("the registry answered %s", resp.StatusText)
 	}
 
-	if got := resp.header.Get("Docker-Content-Digest"); got != "" && got != image.Digest {
+	if got := resp.Header.Get("Docker-Content-Digest"); got != "" && got != image.Digest {
 		return errors.New("the registry answered with digest %s", got)
 	}
 
 	return nil
-}
-
-// token gets an anonymous pull token from where the registry's challenge
-// sends a client, as the distribution spec has it.
-func (o *online) token(ctx context.Context, challenge string) (string, error) {
-	scheme, params, _ := strings.Cut(challenge, " ")
-	if !strings.EqualFold(scheme, "Bearer") {
-		return "", errors.New("the registry wants a login brrito does not have: %s", challenge)
-	}
-
-	values := challengeParams(params)
-
-	realm, err := url.Parse(values["realm"])
-	if err != nil || realm.Scheme != "https" || realm.Host == "" {
-		return "", errors.New("the registry sent a token realm that is not an https url: '%s'", values["realm"])
-	}
-
-	query := realm.Query()
-
-	for _, key := range []string{"service", "scope"} {
-		if value := values[key]; value != "" {
-			query.Set(key, value)
-		}
-	}
-
-	realm.RawQuery = query.Encode()
-
-	req, err := o.request(ctx, http.MethodGet, realm.String(), nil)
-	if err != nil {
-		return "", err
-	}
-
-	resp, err := o.client.Do(req)
-	if err != nil {
-		return "", errors.Wrap(err, "could not get a token")
-	}
-
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", errors.New("could not get a token: %s", resp.Status)
-	}
-
-	var body struct {
-		Token       string `json:"token"`
-		AccessToken string `json:"access_token"`
-	}
-
-	// A token is a few kilobytes. A server that sends more is not one.
-	if err := json.UnmarshalRead(io.LimitReader(resp.Body, 1<<20), &body); err != nil {
-		return "", errors.Wrap(err, "could not read the token")
-	}
-
-	if token := cmp.Or(body.Token, body.AccessToken); token != "" {
-		return token, nil
-	}
-
-	return "", errors.New("could not get a token: the answer holds none")
-}
-
-// challengeParams reads the key="value" pairs of a WWW-Authenticate
-// challenge. A value holds no quote in what registries send.
-func challengeParams(params string) map[string]string {
-	values := map[string]string{}
-
-	for params != "" {
-		key, rest, ok := strings.Cut(params, "=")
-		if !ok {
-			break
-		}
-
-		key = strings.TrimSpace(strings.TrimLeft(key, ", "))
-
-		var value string
-
-		if strings.HasPrefix(rest, `"`) {
-			value, rest, _ = strings.Cut(rest[1:], `"`)
-		} else {
-			value, rest, _ = strings.Cut(rest, ",")
-		}
-
-		values[strings.ToLower(key)] = value
-		params = rest
-	}
-
-	return values
-}
-
-// splitImage parts an image reference with its tag into its registry and
-// its repository, as a container runtime reads it: a first part with a dot
-// or a port, or localhost, names the registry, and anything else is on
-// Docker Hub, whose official images are under library/.
-func splitImage(image string) (string, string) {
-	name, _, _ := strings.Cut(image, "@")
-	if colon := strings.LastIndex(name, ":"); colon > strings.LastIndex(name, "/") {
-		name = name[:colon]
-	}
-
-	const hub = "registry-1.docker.io"
-
-	first, rest, ok := strings.Cut(name, "/")
-
-	switch {
-	case ok && first == "docker.io":
-		name = rest
-	case ok && (strings.ContainsAny(first, ".:") || first == "localhost"):
-		return first, rest
-	}
-
-	if !strings.Contains(name, "/") {
-		name = "library/" + name
-	}
-
-	return hub, name
 }
 
 func (o *online) request(ctx context.Context, method, rawURL string, header http.Header) (*http.Request, error) {
