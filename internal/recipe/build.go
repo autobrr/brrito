@@ -118,8 +118,10 @@ type BuildHost struct {
 // BuildHostRelease holds the packages of one release on top of the ones
 // every release has.
 type BuildHostRelease struct {
+	// Packages are what the build needs on the release.
 	Packages []string `toml:"packages"`
-	Runtime  []string `toml:"runtime"`
+	// Runtime are what the program needs to run on the release.
+	Runtime []string `toml:"runtime"`
 }
 
 // PackagesFor returns what the host build needs on a release, the ones every

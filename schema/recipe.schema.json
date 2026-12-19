@@ -1,0 +1,820 @@
+{
+  "$id": "https://raw.githubusercontent.com/autobrr/brrito/main/schema/recipe.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "A recipe.toml: one app as brrito installs it. brrito recipe lint checks what this schema cannot, such as a rule between two keys.",
+  "properties": {
+    "apt": {
+      "additionalProperties": false,
+      "description": "Apt lists the packages from the distro's repos that the app needs.",
+      "properties": {
+        "packages": {
+          "description": "Packages are names every release has.",
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "release": {
+          "additionalProperties": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "description": "Release holds the names that differ from one release to the next, such as libicu's, which carries its version. A recipe that has it names every release in Releases, even one that needs nothing more. A key with a dot goes in quotes, \"ubuntu-24.04\", since TOML reads ubuntu-24.04 as a table ubuntu-24 that holds 04.",
+          "propertyNames": {
+            "enum": [
+              "debian-12",
+              "debian-13",
+              "ubuntu-22.04",
+              "ubuntu-24.04",
+              "ubuntu-26.04"
+            ],
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "stop": {
+          "additionalProperties": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,240}\\.service$",
+            "type": "string"
+          },
+          "description": "Stop names, by package, the unit a package of the lists starts by itself and the app has no use for, such as the service of PHP-FPM's package, where the app runs a PHP-FPM of its own. brrito stops it and keeps it from starting at boot when it is brrito that installs the package. Where the package was on the machine before, its service is the admin's and stays as it is.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "data": {
+      "additionalProperties": false,
+      "description": "Data names what an app keeps that a newer version may change so that the version before cannot read it, such as a database it migrates at its first start. brrito copies these before it changes the version of an instance, and puts them back when the change fails.",
+      "properties": {
+        "files": {
+          "description": "Files are files of the app's own making, which brrito does not write. One that is not there is fine: a database's journal comes and goes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "description": {
+      "description": "Description says in one line what the app is. brrito recipe list and brrito init show it.",
+      "type": "string"
+    },
+    "dir": {
+      "description": "Dirs are the directories brrito makes for an instance, below its config directory.",
+      "items": {
+        "additionalProperties": false,
+        "description": "Dir is a directory brrito makes for an instance, owned by the instance's owner.",
+        "properties": {
+          "path": {
+            "description": "Path starts with {{config_dir}}, the instance's config directory, or is that directory itself.",
+            "pattern": "^\\{\\{config_dir\\}\\}",
+            "type": "string"
+          },
+          "perm": {
+            "description": "Perm is the directory's permission, 0755 unless set.",
+            "pattern": "^0[0-7]{3}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "file": {
+      "description": "Files are the files brrito writes for an instance from the recipe's templates, below its config directory.",
+      "items": {
+        "additionalProperties": false,
+        "description": "File is a file brrito writes for an instance from a template of the recipe, owned by the instance's owner.",
+        "properties": {
+          "format": {
+            "anyOf": [
+              {
+                "const": ""
+              },
+              {
+                "enum": [
+                  "toml",
+                  "xml",
+                  "qt-ini",
+                  "json",
+                  "text"
+                ]
+              }
+            ],
+            "description": "Format is the syntax the app reads the file in, which decides how a value is escaped. Parse takes it from a .toml, .xml or .json path when the recipe names none.",
+            "type": "string"
+          },
+          "mode": {
+            "description": "Mode says who keeps the file: seed writes it once and leaves it to the app, and managed has brrito report and repair what drifts.",
+            "enum": [
+              "seed",
+              "managed"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "description": "Path is below {{config_dir}}, the instance's config directory.",
+            "pattern": "^\\{\\{config_dir\\}\\}",
+            "type": "string"
+          },
+          "perm": {
+            "description": "Perm is the file's permission, 0644 unless set. A file that holds a secret needs one that keeps all but its owner out, such as 0600.",
+            "pattern": "^0[0-7]{3}$",
+            "type": "string"
+          },
+          "template": {
+            "description": "Template is the path of the file's template inside the recipe.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "health": {
+      "additionalProperties": false,
+      "description": "Health is how the engine knows the app is up after it started the service: an HTTP endpoint on a port, or a Unix socket.",
+      "properties": {
+        "http": {
+          "description": "HTTP is the path of an endpoint that answers 2xx once the app is ready.",
+          "type": "string"
+        },
+        "login": {
+          "description": "Login says the app has every path behind an HTTP login of its own, as Transmission has. A check has no login to give, so such an app answers it with 401 once it is ready, and that is the one answer that counts: a 2xx is an app whose login is off.",
+          "type": "boolean"
+        },
+        "port": {
+          "description": "Port is the port the endpoint is on, usually an input.",
+          "type": "string"
+        },
+        "socket": {
+          "description": "Socket is the path of a Unix socket the app listens on once it is ready, for an app with no HTTP port, such as rTorrent. It is below the config directory, and takes the place of HTTP and Port. The engine connects and asks nothing, as it knows no protocol but HTTP. For a route with php it can be {{php_socket}} instead, which is where PHP-FPM listens and the one path outside the config directory.",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "Timeout is how long the app gets to answer after its unit started. An app that migrates its database before it listens needs more than the engine's default on a large one.",
+          "pattern": "^[-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "homepage": {
+      "description": "Homepage is the app's site, an http or https URL.",
+      "type": "string"
+    },
+    "hooks": {
+      "additionalProperties": false,
+      "description": "Hooks are scripts the engine runs against the app, for what the app takes through its API and not from a file, such as the first user of a web UI. A hook never creates files, units or users.",
+      "properties": {
+        "post_install": {
+          "additionalProperties": false,
+          "description": "PostInstall runs once per instance, once the app first answered its health check.",
+          "properties": {
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Env is all the script gets of an environment, besides the HOME, LC_ALL and PATH the engine sets. A value can hold a secret: a process's environment is for its user and root alone, where its command line is for anyone.",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "packages": {
+              "description": "Packages are the apt packages the script calls, such as curl. The script runs on the machine whatever the app runs from, so these are installed for an instance in a container too, which gets none of what apt lists for the program.",
+              "items": {
+                "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "script": {
+              "description": "Script is the path of the script in the recipe.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "script"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "inputs": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "Input is a value the user can set at install.",
+        "properties": {
+          "ask": {
+            "description": "Ask marks an input brrito init asks for. Every other input keeps its default there, and takes --set or brrito.toml to change.",
+            "type": "boolean"
+          },
+          "default": {
+            "description": "Default is what the input is when the user does not set it. An input without one is required, except a port: the engine picks a free one. For a port the default is a preference, and the engine takes the next free port when it is taken.",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "description": {
+            "description": "Description says what the input sets. brrito init shows it as the help of its question.",
+            "type": "string"
+          },
+          "provides": {
+            "description": "Provides is the capability the instance an instance input names has to provide, such as \"rtorrent\". The recipe requires it. The engine refuses a name that is no instance of the same owner, or one of a recipe that does not provide it, and a template gets the config directory of the instance as {{config_dir_of.<input>}}.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type is what the value is: a string, a port, or the name of another instance of the same owner.",
+            "enum": [
+              "string",
+              "port",
+              "instance"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "description": "Inputs are the values the user can set at install, by name, with --set or in brrito.toml. A template gets one as {{inputs.<name>}}.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "name": {
+      "description": "Name is the app's, in lowercase letters, digits and hyphens. An instance has it as its name unless the user gives another.",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "type": "string"
+    },
+    "provides": {
+      "description": "Provides names what the app is to other apps, such as \"proxy\", and Requires what it cannot run without. They are names of capabilities and never of recipes, so that another app can stand in.",
+      "items": {
+        "pattern": "^[a-z][a-z0-9-]{0,31}$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "proxy": {
+      "additionalProperties": false,
+      "description": "Proxy makes the app the proxy that serves the routes of the others.",
+      "properties": {
+        "type": {
+          "description": "ProxyType is a kind of proxy brrito can write the config of.",
+          "enum": [
+            "nginx",
+            "caddy"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "release": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+~-]*$",
+          "type": "string"
+        },
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "description": "Release sets values that differ from one release to the next, keyed as apt.release is and naming every release as it does. A template gets one as {{release.<name>}}. It is for what carries a version of the distro's in its name, such as the program of PHP-FPM: php-fpm8.4 on Debian 13 and php-fpm8.3 on Ubuntu 24.04. A package name that differs goes in apt.release.",
+      "propertyNames": {
+        "enum": [
+          "debian-12",
+          "debian-13",
+          "ubuntu-22.04",
+          "ubuntu-24.04",
+          "ubuntu-26.04"
+        ],
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "requires": {
+      "description": "Requires names the capabilities the app cannot run without, each provided by another app of the machine.",
+      "items": {
+        "pattern": "^[a-z][a-z0-9-]{0,31}$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "route": {
+      "additionalProperties": false,
+      "description": "Route is how a proxy reaches the app. An instance gets a route when a proxy is on the machine, and runs without one when none is.",
+      "properties": {
+        "own_login": {
+          "description": "OwnLogin says the app asks for an HTTP Basic login of its own on every path, as Transmission does. A browser sends one such login to a site, so the proxy's cannot be in front of the app's: the route has none of the proxy's, the instance no basic_auth setting, and the proxy hands the login it gets on to the app.",
+          "type": "boolean"
+        },
+        "php": {
+          "additionalProperties": false,
+          "description": "PHP makes the route one that serves a directory of the app's, in place of one that hands every request to the app.",
+          "properties": {
+            "deny": {
+              "description": "Deny lists the paths under the route that the proxy answers with a 404, with or without a login, such as /conf. It is for what sits in the directory and is not for a browser: the app's own config, and a directory the app lets a user upload to, where a .php file would otherwise run. Everything under a path goes with it.",
+              "items": {
+                "pattern": "^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$",
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "root": {
+              "description": "Root is the directory the proxy serves: {{files}}, the download as it was unpacked, and a plain path below it, such as {{files}}/www.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "port": {
+          "description": "Port is the app's port, as one port input. A route with php has none: its PHP-FPM listens on {{php_socket}}.",
+          "type": "string"
+        },
+        "require_auth": {
+          "description": "RequireAuth says the app has no login of its own, so the proxy's is all that stands between it and whoever reaches the proxy. An instance of it cannot set basic_auth=false, and the route has no path that skips the login.",
+          "type": "boolean"
+        },
+        "skip_auth": {
+          "description": "SkipAuth lists the paths under the route that the proxy's login is not in front of, such as /api. It is for what the app guards with a key of its own, which a client that is no browser sends: such a client has the key and not the login. Everything under a path goes with it.\n\nThe proxy takes a Basic login out of a request to such a path, since a browser sends the proxy's own there too. So this is not for an API that takes a Basic login of the app's.",
+          "items": {
+            "pattern": "^(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "strip": {
+          "description": "Strip has the proxy take the base URL off the path before the app gets the request. It is for an app that writes its links under its base URL and still answers at the root, as autobrr and qBittorrent do. An app that answers under its base URL leaves it out.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "schema": {
+      "const": 1,
+      "description": "Schema is the version of the recipe format. A recipe of a version this brrito does not read is refused before any other key is read.",
+      "type": "integer"
+    },
+    "secrets": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "Secret is a value brrito generates at the first install, or the user gives it, and that the instance then keeps. A template gets it in the form the app reads, such as the hash of a password, so the value itself need never be in a file the app's user can read.",
+        "properties": {
+          "description": {
+            "description": "Description says in one line what the secret is.",
+            "type": "string"
+          },
+          "form": {
+            "anyOf": [
+              {
+                "const": ""
+              },
+              {
+                "enum": [
+                  "plain",
+                  "qbittorrent-pbkdf2",
+                  "bcrypt",
+                  "deluge-sha1"
+                ]
+              }
+            ],
+            "description": "Form is what a template gets. Parse fills in plain when the recipe names none.",
+            "type": "string"
+          },
+          "length": {
+            "description": "Length is how many characters brrito generates, for an app that wants a longer value than secret.DefaultLength. A value the user gives is not held to it. An instance keeps its value, so a secret generated past secret.MaxBcryptLength cannot move to the bcrypt form later. It is a pointer so that length = 0 is refused and not read as unset.",
+            "maximum": 128,
+            "minimum": 26,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Secrets are values brrito generates at the first install and keeps for root alone, such as the password of the app's web UI.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "service": {
+      "additionalProperties": false,
+      "description": "Service is how the app runs: the command brrito writes a unit around, or the unit its package ships.",
+      "properties": {
+        "capabilities": {
+          "description": "Capabilities are the Linux capabilities the app starts with, for an app with a user of its own. An owner's app has none.",
+          "items": {
+            "enum": [
+              "CAP_NET_BIND_SERVICE"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Env is the environment the app starts with. An input goes here or into Exec when a change to it has to reach an app that is already installed: the engine rewrites the service on every apply, and a seeded file never. A variable made of the route's base URL is left out of the service while that is empty, so the app keeps what its own config says.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "exec": {
+          "description": "Exec is the command line that starts the app in the foreground. brrito writes a unit around it.",
+          "type": "string"
+        },
+        "notify": {
+          "description": "Notify says the app tells systemd when it is ready, as sd_notify has it. A start then fails when the app gives up before that, on a config it cannot load for one, which an app with no health check has no other way to say.",
+          "type": "boolean"
+        },
+        "reload": {
+          "description": "Reload is the command line that has the running app read its config again, for an app that can without a restart. It runs as the app's user, and fails when the app refuses the config.",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,240}\\.service$"
+            }
+          ],
+          "description": "Unit names the unit an app from a package ships, such as nginx.service, in place of Exec. brrito starts it and has it start at boot, and never writes its file.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "source": {
+      "additionalProperties": false,
+      "description": "Source lists the ways to obtain the app: a download, an image, a build, or a package of the distro.",
+      "properties": {
+        "build": {
+          "additionalProperties": false,
+          "description": "Build is the app compiled from source on the machine, from sources each version pins in the lock. It runs natively, as a download does, and the recipe's service, apt packages, files and health are the same for both.",
+          "properties": {
+            "bins": {
+              "description": "Bins are the executables the script installs, as paths relative to the directory it installs into. They are what {{bin}} holds.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "builders": {
+              "description": "Builders lists the builders the definition supports, in the order an install picks the first that the machine can run.",
+              "items": {
+                "enum": [
+                  "container",
+                  "host"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "container": {
+              "additionalProperties": false,
+              "description": "Container is how the container builder compiles. The recipe has it when Builders names the container builder, and only then.",
+              "properties": {
+                "image": {
+                  "description": "Image is the repository, a tag and the digest, such as docker.io/library/alpine:3.23@sha256:<digest>. The digest is what is pulled, and the tag is for people to read.",
+                  "type": "string"
+                },
+                "packages": {
+                  "description": "Packages are what the script needs from the image's package manager.",
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9+._-]{0,127}$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "image"
+              ],
+              "type": "object"
+            },
+            "host": {
+              "additionalProperties": false,
+              "description": "Host is how the host builder compiles. The recipe has it when Builders names the host builder, and only then.",
+              "properties": {
+                "packages": {
+                  "description": "Packages are what the build needs, such as a compiler and the headers of the libraries the app links. They go when the build ends, unless they were there before it.",
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "release": {
+                  "additionalProperties": {
+                    "additionalProperties": false,
+                    "description": "BuildHostRelease holds the packages of one release on top of the ones every release has.",
+                    "properties": {
+                      "packages": {
+                        "description": "Packages are what the build needs on the release.",
+                        "items": {
+                          "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+                          "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      "runtime": {
+                        "description": "Runtime are what the program needs to run on the release.",
+                        "items": {
+                          "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+                          "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": true
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "description": "Release holds the names that differ from one release to the next. A recipe that has it names every release the host build runs on, and none it does not.",
+                  "propertyNames": {
+                    "enum": [
+                      "debian-12",
+                      "debian-13",
+                      "ubuntu-22.04",
+                      "ubuntu-24.04",
+                      "ubuntu-26.04"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "runtime": {
+                  "description": "Runtime are what the program needs to run, such as the libraries it links. They stay while the instance does.",
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "unsupported": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Unsupported names where the host build does not run, each with the reason, as the recipe's own unsupported does. A key is a release, or a release and variant values, such as \"ubuntu-26.04 libtorrent=1.2\", written as FormatVariants writes them. Such a key leaves the host build out for those values alone.",
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "patches": {
+              "description": "Patches are the recipe's own patches, which apply before the user's. Each is in build/patches/<source>/, where <source> is the name the lock gives the source it applies to. They are listed in the order they apply, which is the order of their paths.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "script": {
+              "description": "Script is the path of the build's script in the recipe, in build/. It runs once per build, in the builder, with the sources unpacked and patched, and installs into a directory brrito gives it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "script",
+            "builders"
+          ],
+          "type": "object"
+        },
+        "default": {
+          "description": "Default is the kind of source an install takes when the user names none, one the recipe declares.",
+          "enum": [
+            "prebuilt",
+            "image",
+            "build",
+            "package"
+          ],
+          "type": "string"
+        },
+        "image": {
+          "additionalProperties": false,
+          "description": "Image is the app as an OCI image, pinned by digest in the lock file. An instance from one runs in a container, where every other source runs under a unit on the machine itself.\n\nThe image brings the program and what it needs beside it, so the recipe's service and apt packages are not the container's. What is about the app and its files stays shared: inputs, secrets, dirs, files, data, health, the route and hooks.",
+          "properties": {
+            "config": {
+              "description": "Config is where the image keeps the app's config, such as /config. The instance's config directory is mounted there. A path of a dir, a file or a hook stays the one on the machine, where brrito works.\n\n{{config_dir}} mounts the directory at the path it has on the machine, for an app that is told where its config is and that keeps paths of its own in it, as a torrent client does for what it downloads. Such a path then means the same to the app from either source, and to the other apps on the machine. The container's arguments and environment can name the directory then.",
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Env is the environment the container starts with. It takes nothing over from the service's, so all of it is in one place. A value is taken as it is written, as an argument is.",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "exec": {
+              "description": "Exec holds the arguments that follow the image, in place of the image's own command. An image that starts the app the way the recipe needs leaves it out. Each one reaches the program as it is written here: brrito does the quoting that a unit file needs, where the service's exec is in systemd's own syntax.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "image": {
+              "description": "Image is the repository, such as ghcr.io/autobrr/autobrr, with no tag and no digest. Every image the lock pins is of it, so a lock cannot move the app to another publisher without the recipe saying so.",
+              "maxLength": 255,
+              "pattern": "^[a-z0-9]+(-+[a-z0-9]+)*(\\.[a-z0-9]+(-+[a-z0-9]+)*)+(:[0-9]{1,5})?(/[a-z0-9]+((\\.|__?|-+)[a-z0-9]+)*)+$",
+              "type": "string"
+            },
+            "owner": {
+              "description": "Owner is how the owner's uid and gid reach the app.",
+              "enum": [
+                "user",
+                "puid"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "image",
+            "owner"
+          ],
+          "type": "object"
+        },
+        "package": {
+          "additionalProperties": false,
+          "description": "Package is the app as an apt package from the distro's own repos, such as nginx. It takes the version the release ships, so the recipe has no versions.lock.\n\nA package is installed once on a machine and sets itself up: it brings its own unit, its own user and its own config. So the app has one instance, no owner, and none of what a recipe gives an owner's app: inputs, variants, secrets, dirs, files and hooks.",
+          "properties": {
+            "name": {
+              "description": "Name is the package that is the app. What it needs beside it comes as its dependencies, and anything more goes in [apt].",
+              "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "prebuilt": {
+          "additionalProperties": false,
+          "description": "Prebuilt is a ready-made download per architecture, pinned in the lock file.",
+          "properties": {
+            "bins": {
+              "description": "Bins are the executables inside the download, as paths relative to its root. They are what {{bin}} holds. A download that a route with php serves can have none, when a program of the release runs it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "enum": [
+                    "tar.gz",
+                    "binary"
+                  ]
+                }
+              ],
+              "description": "Format is how every download in the lock holds the app. Parse fills in FormatTarGz when the recipe names none.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "default"
+      ],
+      "type": "object"
+    },
+    "unsupported": {
+      "additionalProperties": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+      },
+      "description": "Unsupported names the releases the app does not install on, each with the reason, which ends the refusal a user reads. It is for an app the release cannot run, such as one whose package there is too old. A key with a dot goes in quotes, as in apt.release.",
+      "propertyNames": {
+        "enum": [
+          "debian-12",
+          "debian-13",
+          "ubuntu-22.04",
+          "ubuntu-24.04",
+          "ubuntu-26.04"
+        ],
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "user": {
+      "additionalProperties": false,
+      "description": "User makes the app one of the machine's that brrito downloads: it has no owner, and runs as a user of its own that brrito makes.",
+      "properties": {
+        "home": {
+          "description": "Home is the user's home directory, a directory of its own in /var/lib. The app finds it as $HOME.",
+          "pattern": "^/var/lib/[a-z0-9][a-z0-9_.-]{0,62}$",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the user, and the group, the app runs as.",
+          "pattern": "^[a-z][a-z0-9-]{0,30}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "home"
+      ],
+      "type": "object"
+    },
+    "variants": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "Variant is a build option. The lock has an artifact per value, and the user picks one with --set like an input.",
+        "properties": {
+          "default": {
+            "description": "Default is required, so an install never has to ask. A variant added to a recipe defaults to the build the recipe shipped before: instances installed until then are taken to run it.",
+            "type": "string"
+          },
+          "description": {
+            "description": "Description says in one line what the choice is. brrito init shows it as the help of its question.",
+            "type": "string"
+          },
+          "values": {
+            "description": "Values lists the choices, and the lock has an artifact for each.",
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "values",
+          "default"
+        ],
+        "type": "object"
+      },
+      "description": "Variants are build options the user chooses, such as the libtorrent line of a torrent client. Each value picks another artifact.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "type": "string"
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema",
+    "name",
+    "description",
+    "source"
+  ],
+  "title": "brrito recipe",
+  "type": "object"
+}

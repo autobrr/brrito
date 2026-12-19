@@ -1,0 +1,29 @@
+# Taplo, the TOML language server behind the TOML support of most editors,
+# checks the recipes against brrito's JSON Schema: a misspelt key, a wrong
+# type or an unknown value is underlined as it is typed. The schema says
+# what one key holds, and brrito recipe lint checks the rest.
+
+# Every TOML file, as Taplo takes without a config, and the locks, whose
+# extension does not say they are TOML. An editor has to be told that too,
+# such as VS Code with "files.associations": {"versions.lock": "toml"}.
+include = ["**/*.toml", "recipes/*/versions.lock"]
+
+[[rule]]
+include = ["recipes/*/recipe.toml"]
+
+[rule.schema]
+path = "./schema/recipe.schema.json"
+
+[[rule]]
+include = ["recipes/*/versions.lock"]
+
+[rule.schema]
+path = "./schema/lock.schema.json"
+
+# A lock has one form, which brrito recipe lint holds it to and --fix
+# writes. Taplo formats it the same way with these, so a format on save
+# leaves it as it is.
+[rule.formatting]
+align_entries       = true
+array_auto_collapse = false
+allowed_blank_lines = 1

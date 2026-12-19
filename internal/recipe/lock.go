@@ -34,6 +34,8 @@ var (
 // each artifact comes from. Install reads it and never asks upstream what
 // exists, which keeps an install reproducible and off rate-limited APIs.
 type Lock struct {
+	// Schema is the version of the lock format. A lock of a version this
+	// brrito does not read is refused before any other key is read.
 	Schema int `toml:"schema"`
 	// Versions lists the newest first, and Newest takes the first that has a
 	// build.
@@ -45,7 +47,11 @@ type Lock struct {
 	Origin string `toml:"-"`
 }
 
+// LockVersion is one version of the app, with what each kind of source
+// installs it from.
 type LockVersion struct {
+	// Version is the app's version as upstream names it, such as 4.0.14.
+	// The store names a directory after it.
 	Version string `toml:"version"`
 	// Prebuilt holds one artifact per architecture and set of variant
 	// values. A version may lack some: upstream does not build every
@@ -67,7 +73,9 @@ type LockBuild struct {
 	// Variants holds a value for every variant the recipe declares, and is
 	// empty for a recipe without any.
 	Variants map[string]string `toml:"variants"`
-	Sources  []BuildSource     `toml:"source"`
+	// Sources are the downloads the build starts from, in the order the
+	// build gets them.
+	Sources []BuildSource `toml:"source"`
 }
 
 // BuildSource is one download a build starts from: a tarball it unpacks and
@@ -78,7 +86,8 @@ type BuildSource struct {
 	Name string `toml:"name"`
 	// URL is a .tar.gz, .tar.xz, .tar.bz2 or .whl over https. A git
 	// checkout is not taken: a tag can move, and a file's sha256 cannot.
-	URL    string `toml:"url"`
+	URL string `toml:"url"`
+	// SHA256 is the hash of the download, in lowercase hex.
 	SHA256 string `toml:"sha256"`
 	// Builder limits the source to one builder, such as a library that the
 	// container builder compiles and the host builder takes from apt. Empty
@@ -144,12 +153,15 @@ func (b LockBuild) SourcesOf(builder, arch string) []BuildSource {
 
 // Artifact is one download, pinned by its hash.
 type Artifact struct {
+	// Arch is the architecture the download is for, as Go names it.
 	Arch string `toml:"arch"`
 	// Variants holds a value for every variant the recipe declares, and is
 	// empty for a recipe without any.
 	Variants map[string]string `toml:"variants"`
-	URL      string            `toml:"url"`
-	SHA256   string            `toml:"sha256"`
+	// URL is where the download is, over https.
+	URL string `toml:"url"`
+	// SHA256 is the hash of the download, in lowercase hex.
+	SHA256 string `toml:"sha256"`
 }
 
 // LockImage is one image, pinned by its digest.
