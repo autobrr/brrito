@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1466,7 +1467,15 @@ func TestLocal_EndIsolated_Leftover(t *testing.T) {
 func TestLocal_SystemBus(t *testing.T) {
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "system_bus_socket")
-	require.NoError(t, os.WriteFile(socket, nil, 0o600))
+
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = listener.Close() })
+
+	// A file that is no socket is no bus.
+	plain := filepath.Join(dir, "plain")
+	require.NoError(t, os.WriteFile(plain, nil, 0o600))
 
 	tests := []struct {
 		name    string
@@ -1476,6 +1485,7 @@ func TestLocal_SystemBus(t *testing.T) {
 		{name: "there", address: "unix:path=" + socket, want: true},
 		{name: "keys_after_the_path", address: "unix:path=" + socket + ",guid=0123", want: true},
 		{name: "missing", address: "unix:path=" + filepath.Join(dir, "missing")},
+		{name: "no_socket", address: "unix:path=" + plain},
 		{name: "second_of_two", address: "unix:path=" + filepath.Join(dir, "missing") + ";unix:path=" + socket, want: true},
 		// Nothing to look at, so the bus is taken to be there.
 		{name: "not_a_path", address: "tcp:host=localhost,port=1234", want: true},

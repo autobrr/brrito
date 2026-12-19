@@ -922,14 +922,21 @@ func dropCapabilities(root *os.Root, name string) error {
 // DBUS_SYSTEM_BUS_ADDRESS names none.
 const systemBusSocket = "/run/dbus/system_bus_socket"
 
+// SystemBusUnit is the socket unit of the dbus package, which opens the bus
+// and starts the daemon at its first use. Debian's package starts neither
+// when it is installed, so a machine that just got dbus has no bus until
+// the next boot, or until this unit starts.
+const SystemBusUnit = "dbus.socket"
+
 // SystemBus reports whether the machine has D-Bus's system bus. RunContainer
 // needs it: a plain podman run as root asks systemd for the container's
 // scope over D-Bus, and without the bus crun fails with "cannot open
 // sd-bus" and exit 127. A unit made from a Quadlet file needs no bus.
 //
 // It looks for the socket of each address DBUS_SYSTEM_BUS_ADDRESS gives, or
-// of the default one, and does not connect to it. An address that is no
-// unix path counts as a bus, since there is nothing to look at.
+// of the default one, and does not connect to it: a socket that a stopped
+// dbus.socket left behind counts as a bus. An address that is no unix path
+// counts as one too, since there is nothing to look at.
 func (l *Local) SystemBus() (bool, error) {
 	address := os.Getenv("DBUS_SYSTEM_BUS_ADDRESS")
 	if address == "" {
@@ -946,13 +953,13 @@ func (l *Local) SystemBus() (bool, error) {
 		// Keys may follow the path.
 		socket, _, _ := strings.Cut(rest, ",")
 
-		_, err := os.Stat(socket)
-
-		switch {
-		case err == nil:
-			return true, nil
-		case !errors.Is(err, fs.ErrNotExist):
+		info, err := os.Stat(socket)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return false, errors.Wrap(cause(err), "could not look for the system bus: %s", socket)
+		}
+
+		if err == nil && info.Mode()&fs.ModeSocket != 0 {
+			return true, nil
 		}
 	}
 

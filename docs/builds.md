@@ -51,7 +51,7 @@ brrito pulls the Alpine image the recipe pins by digest, downloads the compiler 
 
 - Podman has to stay installed while the instance does, since an upgrade builds again. `brrito remove podman` refuses until then.
 - Debian 12 and Ubuntu 22.04 have no Podman that brrito can use, so they have no container builder.
-- The build runs as a plain `podman run` as root, which needs D-Bus's system bus. `brrito install podman` installs `dbus`. A Podman brrito took over as it was may be on a machine without it, and there the build refuses before it downloads anything, with `sudo apt install dbus` as the fix.
+- The build runs as a plain `podman run` as root, which needs D-Bus's system bus. `brrito install podman` installs `dbus`, and a build starts the bus when the package is there and the bus is not, as on Debian until the next boot. A Podman that an older brrito installed has no `dbus` until `sudo brrito repair podman`, and until then a build refuses before it downloads anything and says so.
 - brrito does not delete the builder image. See [Pruning images](containers.md#pruning-images).
 
 ### Host builder

@@ -105,10 +105,10 @@ func (f *Fake) RunIsolated(ctx context.Context, run IsolatedRun) error {
 	return nil
 }
 
-// RunContainer runs the command through OnContainer, on a fake that has
-// Podman and the image.
 // DropSystemBus takes D-Bus's system bus away, as on a minimal image that
-// has no dbus package. The fake has one until then.
+// has no dbus package. The fake has one until then, and has one again once
+// a unit named dbus.socket runs, as on Debian, whose dbus package starts no
+// bus until the next boot.
 func (f *Fake) DropSystemBus() {
 	f.m.Lock()
 	defer f.m.Unlock()
@@ -121,9 +121,15 @@ func (f *Fake) SystemBus() (bool, error) {
 	f.m.Lock()
 	defer f.m.Unlock()
 
+	if u := f.units[SystemBusUnit]; u != nil && u.active == UnitActive {
+		return true, nil
+	}
+
 	return !f.noSystemBus, nil
 }
 
+// RunContainer runs the command through OnContainer, on a fake that has
+// Podman and the image.
 func (f *Fake) RunContainer(ctx context.Context, run ContainerRun) error {
 	if err := run.check(); err != nil {
 		return errors.Wrap(err, "could not run in container: %s", run.Container)

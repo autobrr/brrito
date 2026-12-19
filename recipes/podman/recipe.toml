@@ -20,6 +20,8 @@ provides    = ["container-runtime"]
 # needs none, but a plain podman run as root, which the container builder
 # is, asks systemd for a scope over it, and crun fails with "cannot open
 # sd-bus" without it. Cloud images have dbus and minimal images do not.
+# Debian's package starts no bus until the next boot, and the builder starts
+# dbus.socket when it finds the bus down.
 [apt]
 packages = ["ca-certificates", "dbus"]
 
