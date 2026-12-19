@@ -18,12 +18,14 @@ var testKey = Key{Owner: "ze0s", Name: "autobrr"}
 
 func newTestInstance() *Instance {
 	return &Instance{
-		Owner:   "ze0s",
-		Name:    "autobrr",
-		Recipe:  "autobrr",
-		Source:  "prebuilt",
-		Version: "1.60.0",
-		Inputs:  map[string]string{"port": "7474", "host": "127.0.0.1"},
+		Owner:        "ze0s",
+		Name:         "autobrr",
+		Recipe:       "autobrr",
+		RecipeDigest: "sha256:679bdbd1c65409162a0550a2e9beccd53cbf16a1e37d3453ddd087b3b26c27f6",
+		LockOrigin:   "embedded",
+		Source:       "prebuilt",
+		Version:      "1.60.0",
+		Inputs:       map[string]string{"port": "7474", "host": "127.0.0.1"},
 		Resources: []Resource{
 			{Kind: "dir", ID: "/home/ze0s/.config/autobrr"},
 			{Kind: "file", ID: "/home/ze0s/.config/autobrr/config.toml", Attrs: jsontext.Value(`{"mode":"seed","sha256":"abc"}`)},
@@ -86,6 +88,8 @@ func TestRepo_Store(t *testing.T) {
   "owner": "ze0s",
   "name": "autobrr",
   "recipe": "autobrr",
+  "recipe_digest": "sha256:679bdbd1c65409162a0550a2e9beccd53cbf16a1e37d3453ddd087b3b26c27f6",
+  "lock_origin": "embedded",
   "source": "prebuilt",
   "version": "1.60.0",
   "inputs": {
@@ -150,6 +154,8 @@ func TestRepo_FindByKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want.Key, got.Key)
 	assert.Equal(t, want.Recipe, got.Recipe)
+	assert.Equal(t, want.RecipeDigest, got.RecipeDigest)
+	assert.Equal(t, want.LockOrigin, got.LockOrigin)
 	assert.Equal(t, want.Source, got.Source)
 	assert.Equal(t, want.Version, got.Version)
 	assert.Equal(t, want.Inputs, got.Inputs)
@@ -288,6 +294,45 @@ func TestRepo_FindByKey_UnknownField(t *testing.T) {
 	got, err := r.FindByKey(testKey)
 	require.NoError(t, err)
 	assert.Equal(t, testKey, got.Key)
+}
+
+// A file from a brrito before the recipe's digest reads as it did, with
+// neither the digest nor the lock's origin, and the schema stays 1: an older
+// brrito reads a file that has them, as the test above shows of any field it
+// does not know.
+func TestRepo_FindByKey_NoRecipeDigest(t *testing.T) {
+	f := host.NewFake()
+	r := NewRepo(f, testDir)
+
+	require.NoError(t, f.MkdirAll("/var/lib/brrito/instances/ze0s/autobrr", 0o755))
+	require.NoError(t, f.WriteFile("/var/lib/brrito/instances/ze0s/autobrr/state.json", []byte(`{
+  "schema": 1,
+  "owner": "ze0s",
+  "name": "autobrr",
+  "recipe": "autobrr",
+  "source": "prebuilt",
+  "version": "1.60.0",
+  "resources": []
+}
+`), 0o600))
+
+	got, err := r.FindByKey(testKey)
+	require.NoError(t, err)
+	assert.Equal(t, &Instance{
+		Schema:    1,
+		Key:       testKey,
+		Recipe:    "autobrr",
+		Source:    "prebuilt",
+		Version:   "1.60.0",
+		Resources: []Resource{},
+	}, got)
+
+	require.NoError(t, r.Store(got))
+
+	data, err := f.ReadFile("/var/lib/brrito/instances/ze0s/autobrr/state.json")
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "recipe_digest")
+	assert.NotContains(t, string(data), "lock_origin")
 }
 
 // An instance that cannot be read is not a missing one. A caller that took it

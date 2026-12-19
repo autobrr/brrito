@@ -38,6 +38,11 @@ type Lock struct {
 	// Versions lists the newest first, and Newest takes the first that has a
 	// build.
 	Versions []LockVersion `toml:"version"`
+
+	// Origin says where the lock came from. It is LockEmbedded for the lock
+	// in the recipe's directory, and empty for the lock with no versions a
+	// recipe of a package gets.
+	Origin string `toml:"-"`
 }
 
 type LockVersion struct {

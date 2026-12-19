@@ -132,12 +132,13 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 
 	plan := &Plan{
 		Instance: state.Instance{
-			Key:      i.key,
-			Recipe:   i.recipe.Name,
-			Source:   i.source,
-			Version:  i.version,
-			Inputs:   i.inputs,
-			Variants: i.variants,
+			Key:          i.key,
+			Recipe:       i.recipe.Name,
+			RecipeDigest: i.recipe.Digest,
+			Source:       i.source,
+			Version:      i.version,
+			Inputs:       i.inputs,
+			Variants:     i.variants,
 		},
 		HeldFrom: i.heldFrom,
 		Secrets:  slices.Sorted(maps.Keys(i.secrets)),
@@ -146,8 +147,12 @@ func (e *Engine) Plan(ctx context.Context, req Request) (*Plan, error) {
 		Route:    i.routePath(),
 	}
 
+	// A custom build comes from the user and not from a lock. A recipe of a
+	// package has a lock with no origin.
 	if i.custom {
 		plan.Instance.URL, plan.Instance.SHA256 = i.artifact.URL, i.artifact.SHA256
+	} else {
+		plan.Instance.LockOrigin = i.recipe.Lock.Origin
 	}
 
 	if i.built() {

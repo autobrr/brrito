@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 
 	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,9 @@ func TestInstall_Custom(t *testing.T) {
 	assert.Equal(t, ownURL, recorded.URL)
 	assert.Equal(t, ownSHA256, recorded.SHA256)
 	assert.Equal(t, map[string]string{"libtorrent": "2.1"}, recorded.Variants)
+	// The recipe rendered the instance, and no lock picked its artifact.
+	assert.Equal(t, digestOf(t, e.recipes, "torrent"), recorded.RecipeDigest)
+	assert.Empty(t, recorded.LockOrigin)
 
 	plan, err = e.Plan(t.Context(), Request{Recipe: "torrent", Owner: "ze0s"})
 	require.NoError(t, err)
@@ -95,6 +99,7 @@ func TestInstall_Custom(t *testing.T) {
 	assert.Equal(t, "5.3.0", recorded.Version)
 	assert.Empty(t, recorded.URL)
 	assert.Empty(t, recorded.SHA256)
+	assert.Equal(t, recipe.LockEmbedded, recorded.LockOrigin)
 }
 
 // The version of a custom build is a name the user gives it, which the next

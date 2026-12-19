@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json/v2"
 	"path"
 	"runtime"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/incus"
 	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
@@ -227,6 +229,13 @@ func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.R
 
 	assertUp(t, instance, name)
 	assert.Equal(t, newest, status(t, instance, name).Version)
+
+	// State names the recipe that rendered the new version, and the lock
+	// it came from, which is the one in the binary.
+	var recorded state.Instance
+	require.NoError(t, json.Unmarshal([]byte(sh(t, instance, "cat "+dir+"/state.json")), &recorded))
+	assert.Equal(t, r.Digest, recorded.RecipeDigest)
+	assert.Equal(t, recipe.LockEmbedded, recorded.LockOrigin)
 
 	// Neither the copy of the data nor the journal outlives the upgrade,
 	// and nothing is left to repair.

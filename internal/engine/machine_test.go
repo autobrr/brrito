@@ -146,9 +146,11 @@ func TestInstall_Machine(t *testing.T) {
 			got, err := repo.FindByKey(webKey)
 			require.NoError(t, err)
 			assert.Equal(t, &state.Instance{
-				Schema: 1,
-				Key:    webKey,
-				Recipe: "web",
+				Schema:       1,
+				Key:          webKey,
+				Recipe:       "web",
+				RecipeDigest: digestOf(t, e.recipes, "web"),
+				// LockOrigin is empty: a package's version is the release's.
 				Source: "package",
 				Resources: []state.Resource{
 					{Kind: resource.KindPackage, ID: "nginx", Attrs: []byte(`{"installed_by_brrito":true}`)},

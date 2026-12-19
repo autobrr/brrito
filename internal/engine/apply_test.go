@@ -13,6 +13,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/catalog"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/resource"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/internal/store"
@@ -1752,6 +1753,68 @@ func TestRepair_AfterRemove(t *testing.T) {
 
 	_, err = f.Stat(demoUnitPath)
 	require.ErrorIs(t, err, syscall.ENOENT)
+}
+
+// Every apply records the recipe that rendered the instance, so an instance
+// that a brrito before the digest installed gets one at its next repair, and
+// a recipe that changed moves it.
+func TestInstall_RecordsRecipe(t *testing.T) {
+	e, f, repo := newEngine(t)
+	healthy(f)
+
+	_, err := e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+
+	first := digestOf(t, e.recipes, "demo")
+
+	instance, err := repo.FindByKey(demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, first, instance.RecipeDigest)
+	assert.Equal(t, recipe.LockEmbedded, instance.LockOrigin)
+
+	// A brrito before the digest wrote neither field.
+	instance.RecipeDigest, instance.LockOrigin = "", ""
+	require.NoError(t, repo.Store(instance))
+
+	plan, err := e.Repair(t.Context(), demoKey)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes())
+
+	instance, err = repo.FindByKey(demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, first, instance.RecipeDigest)
+	assert.Equal(t, recipe.LockEmbedded, instance.LockOrigin)
+
+	// A new brrito with another revision of the recipe, which renders the
+	// same files. The apply changes nothing on the machine and still
+	// records the revision.
+	e, _, _ = withEngine(t, f)
+	e.recipes = demoCatalog(t, demoRecipe+"\n# A comment.\n")
+
+	second := digestOf(t, e.recipes, "demo")
+	require.NotEqual(t, first, second)
+
+	plan, err = e.Install(t.Context(), demoRequest)
+	require.NoError(t, err)
+	assert.False(t, plan.Changes())
+
+	instance, err = repo.FindByKey(demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, second, instance.RecipeDigest)
+
+	// An apply that is rolled back leaves the revision that rendered what
+	// the machine went back to.
+	e, _, _ = withEngine(t, f)
+	e.recipes = demoCatalog(t, demoRecipe+"\n# Another comment.\n")
+	unhealthy(e, f)
+
+	_, err = e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"})
+	require.Error(t, err)
+
+	instance, err = repo.FindByKey(demoKey)
+	require.NoError(t, err)
+	assert.Equal(t, "2.0.0", instance.Version)
+	assert.Equal(t, second, instance.RecipeDigest)
 }
 
 func TestRemove(t *testing.T) {

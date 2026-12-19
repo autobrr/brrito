@@ -25,6 +25,21 @@ const (
 // A recipe that parses is one the engine can run: every key is known, every
 // template exists and every variable in use is defined.
 func Parse(fsys fs.FS) (*Recipe, error) {
+	read := newReadFS(fsys)
+
+	r, err := parse(read)
+	if err != nil {
+		return nil, err
+	}
+
+	if r.Digest, err = read.digest(); err != nil {
+		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
+	}
+
+	return r, nil
+}
+
+func parse(fsys fs.FS) (*Recipe, error) {
 	var r Recipe
 	if err := decode(fsys, recipeFile, SchemaVersion, &r); err != nil {
 		return nil, err
@@ -84,6 +99,7 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, errors.Wrap(&FileError{File: lockFile, Err: err}, "invalid recipe %s: %s", r.Name, lockFile)
 	}
 
+	lock.Origin = LockEmbedded
 	r.Lock = &lock
 
 	return &r, nil
