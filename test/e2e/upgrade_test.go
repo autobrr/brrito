@@ -50,12 +50,18 @@ func pins(r *recipe.Recipe, src source) (newest, previous string, ok bool) {
 
 // brokenBuild writes a build of the recipe to the instance whose program
 // ruins the app's first data file and exits, as a release that fails after
-// it began to migrate. It returns the build's path and sha256.
+// it began to migrate. A database gets its write-ahead log ruined too. It
+// returns the build's path and sha256.
 func brokenBuild(t *testing.T, instance *incus.Instance, r *recipe.Recipe, name string) (string, string) {
 	t.Helper()
 
 	data := strings.Replace(r.Data.Files[0], "{{config_dir}}", ownerHome+"/.config/"+name, 1)
 	dir := "/root/broken-" + r.Name
+
+	ruin := "echo GARBAGE > " + data
+	if strings.HasSuffix(data, ".db") {
+		ruin += "\\necho GARBAGE > " + data + "-wal"
+	}
 
 	var script strings.Builder
 
@@ -63,7 +69,7 @@ func brokenBuild(t *testing.T, instance *incus.Instance, r *recipe.Recipe, name 
 
 	for _, bin := range r.Source.Prebuilt.Bins {
 		script.WriteString("mkdir -p " + path.Dir(bin) + "\n" +
-			"printf '#!/bin/bash\\necho GARBAGE > " + data + "\\necho GARBAGE > " + data + "-wal\\nexit 1\\n' > " + bin + "\n" +
+			"printf '#!/bin/bash\\n" + ruin + "\\nexit 1\\n' > " + bin + "\n" +
 			"chmod 755 " + bin + "\n")
 	}
 
@@ -215,7 +221,7 @@ func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.R
 	if strings.HasSuffix(data, ".db") {
 		require.Equal(t, sqliteHeader, kept)
 	} else {
-		require.NotEmpty(t, kept)
+		require.True(t, strings.HasPrefix(kept, "{"), "%s is not JSON: %s", data, kept)
 	}
 
 	build, sum := brokenBuild(t, instance, r, name)

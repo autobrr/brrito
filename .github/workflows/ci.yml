@@ -189,17 +189,17 @@ jobs:
   # They run the host builder, whose script systemd shuts in a unit with no
   # network. systemd in a system container leaves part of that out on most
   # releases, and brrito then refuses to build, so these jobs are virtual
-  # machines. rTorrent compiles on all five releases, twice, in a few
-  # minutes, and Transmission once, since its upgrade runs on the download
-  # in the native jobs. qBittorrent compiles on Debian 13 and Ubuntu 26.04,
-  # the releases whose Qt is new enough. Deluge compiles on all five, about
-  # seven minutes a libtorrent line: both lines on Debian 12, Ubuntu 22.04
-  # and 24.04, one on Ubuntu 26.04, and none in the Debian 13 job, which
-  # qBittorrent's two builds fill to the limit. skip names the tests a job
-  # leaves out. qBittorrent on the container builder takes more than twice
-  # as long as on the host, and runs in the e2e-build workflow once a week,
-  # as Transmission's container build does: its host build is what these
-  # jobs have the time for.
+  # machines. rTorrent compiles on all five releases, two or three times,
+  # in a few minutes, and Transmission once, since its upgrade runs on the
+  # download in the native jobs. qBittorrent compiles on Debian 13 and
+  # Ubuntu 26.04, the releases whose Qt is new enough. Deluge compiles on
+  # all five, about seven minutes a libtorrent line: both lines on Debian
+  # 12, Ubuntu 22.04 and 24.04, one on Ubuntu 26.04, and none in the Debian
+  # 13 job, which qBittorrent's two builds fill to the limit. skip names the
+  # tests a job leaves out. qBittorrent on the container builder takes more
+  # than twice as long as on the host, and runs in the e2e-build workflow
+  # once a week, as Transmission's container build does: its host build is
+  # what these jobs have the time for.
   e2e:
     name: e2e (${{ matrix.machine.name }}, ${{ matrix.runtime }})
     # GitHub's Linux runners have /dev/kvm, which the VM job needs.

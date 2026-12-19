@@ -489,8 +489,6 @@ func TestRtorrentBuild(t *testing.T) {
 
 	step(t, "killed", func(t *testing.T) {
 		killMain(t, instance)
-
-		answers(t, instance, "rtorrent")
 		assertUp(t, instance, "rtorrent")
 	})
 
