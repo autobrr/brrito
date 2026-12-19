@@ -28,6 +28,8 @@ const (
 // under test. The engine's tests install packages on a fake apt, and this
 // holds the fake to what apt and dpkg do on each distro the e2e launches.
 func TestHostApt(t *testing.T) {
+	t.Parallel()
+
 	// The machine comes first: a run that leaves the test out builds no
 	// suite.
 	instance := launch(t)
@@ -45,6 +47,8 @@ func TestHostApt(t *testing.T) {
 // this holds the fake to what useradd and userdel do on each distro the
 // e2e launches.
 func TestHostUsers(t *testing.T) {
+	t.Parallel()
+
 	instance := launch(t)
 
 	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")
@@ -65,6 +69,10 @@ func TestHostUsers(t *testing.T) {
 // there the run has to refuse, which is all this checks. A virtual machine
 // runs the whole suite on every release.
 func TestHostIsolated(t *testing.T) {
+	// Not parallel: TestConformance_Isolated_Canceled stops a unit two
+	// seconds in and needs it to have started by then, which a machine that
+	// shares the runner may not manage.
+
 	only(t, runtimeNative)
 
 	instance := launchWith(t, incus.LaunchOptions{Nesting: true})
@@ -114,6 +122,8 @@ func TestHostIsolated(t *testing.T) {
 // out PrivateNetwork on some releases and TemporaryFileSystem on others,
 // and starts the unit anyway, so the run has to be isolated or refused.
 func TestHostIsolatedUnnested(t *testing.T) {
+	t.Parallel()
+
 	instance := launch(t)
 
 	suite := buildSuite(t, "github.com/autobrr/brrito/internal/host")

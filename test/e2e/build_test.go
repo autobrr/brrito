@@ -146,6 +146,12 @@ func buildMachine(t *testing.T, builder string) *incus.Instance {
 // qBittorrent take about twenty minutes on the host on four CPUs, and
 // more than twice that in a container, which compiles Qt as well.
 func TestQbittorrentBuild(t *testing.T) {
+	uses(t, "qbittorrent", machinePodman)
+
+	// Not parallel: the compile takes the whole runner. The host builder's
+	// machine is a VM of four CPUs and 12 GiB, and the container builder
+	// compiles on every CPU its machine has.
+
 	builder := cmp.Or(os.Getenv(envBuilder), recipe.BuilderHost)
 	require.Contains(t, []string{recipe.BuilderHost, recipe.BuilderContainer}, builder, "%s names no builder", envBuilder)
 
@@ -172,7 +178,7 @@ func TestQbittorrentBuild(t *testing.T) {
 	require.True(t, ok, "the lock has two versions with a build")
 
 	install := []string{
-		"brrito", "install", "qbittorrent", "--owner", owner, "--name", builtName,
+		"install", "qbittorrent", "--owner", owner, "--name", builtName,
 		"--source", string(built), "--set", recipe.SetBuilder + "=" + builder,
 	}
 	key := owner + "/" + builtName
@@ -195,7 +201,7 @@ func TestQbittorrentBuild(t *testing.T) {
 		writePatch(versionPatch)
 
 		start := time.Now()
-		res, err := instance.Exec(t.Context(), slices.Concat(install, []string{"--version", previous})...)
+		res, err := runBrrito(t, instance, slices.Concat(install, []string{"--version", previous})...)
 
 		if strings.Contains(res.Stderr, "does not shut the host builder in") {
 			// systemd in this system container leaves part of a unit's
@@ -268,7 +274,7 @@ func TestQbittorrentBuild(t *testing.T) {
 	step(t, "stale_patch", func(t *testing.T) {
 		// The version of the install holds the instance until its entry
 		// allows a newer one, which changes nothing by itself.
-		assert.Contains(t, brrito(t, instance, slices.Concat(install[1:], []string{"--version", "latest"})...), "is up to date\n")
+		assert.Contains(t, brrito(t, instance, slices.Concat(install, []string{"--version", "latest"})...), "is up to date\n")
 
 		before := runOf(t, instance, builtName)
 		store := sh(t, instance, "ls "+storeDir)
@@ -276,7 +282,7 @@ func TestQbittorrentBuild(t *testing.T) {
 
 		writePatch(stalePatch)
 
-		res, err := instance.Exec(t.Context(), "brrito", "upgrade", builtName)
+		res, err := runBrrito(t, instance, "upgrade", builtName)
 		require.Error(t, err, "stdout: %s", res.Stdout)
 		assert.Equal(t, 1, res.ExitCode)
 		assert.Contains(t, res.Stderr, "could not build qbittorrent "+newest)

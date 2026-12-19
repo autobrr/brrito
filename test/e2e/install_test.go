@@ -23,6 +23,8 @@ const (
 // own cases are in test/install. This is the check that it finds what it
 // needs on each distro: the os-release, the tools and a brrito that runs.
 func TestInstallScript(t *testing.T) {
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 

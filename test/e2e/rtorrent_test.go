@@ -160,6 +160,9 @@ func assertRtorrent(t *testing.T, instance *incus.Instance, name, version string
 // builder refuses and Debian 12 and Ubuntu 22.04 have no container builder.
 // The build has a test of its own, TestRtorrentBuild, since it compiles.
 func TestRtorrent(t *testing.T) {
+	uses(t, "rtorrent", machinePodman)
+	t.Parallel()
+
 	eachSource(t, testRtorrent)
 }
 
@@ -358,6 +361,12 @@ func builtRtorrent(t *testing.T, instance *incus.Instance, r *recipe.Recipe, nam
 // BRRITO_E2E_BUILDER=container the upgrade runs on the container builder,
 // and the host builder is left out.
 func TestRtorrentBuild(t *testing.T) {
+	uses(t, "rtorrent", "rutorrent", "nginx", machinePodman)
+
+	// Not parallel: the compile takes the whole runner. The host builder's
+	// machine is a VM of four CPUs and 12 GiB, and the container builder
+	// compiles on every CPU its machine has.
+
 	held := os.Getenv(envBuilder)
 	require.Contains(t, []string{"", recipe.BuilderHost, recipe.BuilderContainer}, held, "%s names no builder", envBuilder)
 
@@ -381,12 +390,12 @@ func TestRtorrentBuild(t *testing.T) {
 	lifecycle := func(t *testing.T, name, builder string) (refused bool) {
 		t.Helper()
 
-		install := []string{"brrito", "install", "rtorrent", "--owner", owner, "--name", name, "--source", string(built)}
+		install := []string{"install", "rtorrent", "--owner", owner, "--name", name, "--source", string(built)}
 		key := owner + "/" + name
 
 		step(t, "install", func(t *testing.T) {
 			start := time.Now()
-			res, err := instance.Exec(t.Context(), slices.Concat(install, []string{"--version", previous})...)
+			res, err := runBrrito(t, instance, slices.Concat(install, []string{"--version", previous})...)
 
 			if strings.Contains(res.Stderr, "does not shut the host builder in") {
 				// systemd in this system container leaves part of a unit's
@@ -422,7 +431,7 @@ func TestRtorrentBuild(t *testing.T) {
 		step(t, "upgrade", func(t *testing.T) {
 			// The version of the install holds the instance until its entry
 			// allows a newer one, which changes nothing by itself.
-			assert.Contains(t, brrito(t, instance, slices.Concat(install[1:], []string{"--version", "latest"})...), "is up to date\n")
+			assert.Contains(t, brrito(t, instance, slices.Concat(install, []string{"--version", "latest"})...), "is up to date\n")
 
 			before := runOfProgram(t, instance, name, "bin/rtorrent")
 

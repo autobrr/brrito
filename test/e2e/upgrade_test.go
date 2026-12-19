@@ -5,6 +5,7 @@ package e2e
 import (
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +91,7 @@ func unreachable(t *testing.T, instance *incus.Instance, name, version string) {
 
 	sh(t, instance, "cp --preserve /etc/hosts /root/hosts && echo '127.0.0.1 "+registry+"' >>/etc/hosts")
 
-	res, err := instance.Exec(t.Context(), "brrito", "upgrade", name)
+	res, err := runBrrito(t, instance, "upgrade", name)
 
 	sh(t, instance, "cp --preserve /root/hosts /etc/hosts && rm /root/hosts")
 
@@ -126,6 +127,9 @@ exit 1
 // one's own to fail, and stays as it runs when the newer image cannot be
 // pulled.
 func TestUpgrade(t *testing.T) {
+	// Each recipe's subtest lists it with uses.
+	t.Parallel()
+
 	eachSource(t, testUpgrades)
 }
 
@@ -133,9 +137,15 @@ func testUpgrades(t *testing.T, src source) {
 	c, err := catalog.NewCatalog(recipes.FS)
 	require.NoError(t, err)
 
-	instance := src.machine(t)
+	type upgrade struct {
+		r                *recipe.Recipe
+		newest, previous string
+	}
 
-	tested := 0
+	var (
+		upgrades []upgrade
+		names    []string
+	)
 
 	for _, r := range c.List() {
 		if r.Machine() {
@@ -158,15 +168,33 @@ func testUpgrades(t *testing.T, src source) {
 			continue
 		}
 
-		tested++
-
-		step(t, r.Name, func(t *testing.T) {
-			testUpgrade(t, instance, src, r, newest, previous)
-		})
+		upgrades = append(upgrades, upgrade{r: r, newest: newest, previous: previous})
+		names = append(names, r.Name)
 	}
 
 	// A lock that lost its older versions would pass by testing nothing.
-	assert.GreaterOrEqual(t, tested, 5)
+	assert.GreaterOrEqual(t, len(upgrades), 5)
+
+	// The image source's machine has Podman.
+	var machine []string
+	if src == image {
+		machine = append(machine, machinePodman)
+	}
+
+	// One machine takes every app through its upgrade, so it is launched
+	// when the run is held to any of them. Each app's subtest skips unless
+	// the run is held to it.
+	uses(t, slices.Concat(names, machine)...)
+
+	instance := src.machine(t)
+
+	for _, u := range upgrades {
+		step(t, u.r.Name, func(t *testing.T) {
+			uses(t, append([]string{u.r.Name}, machine...)...)
+
+			testUpgrade(t, instance, src, u.r, u.newest, u.previous)
+		})
+	}
 }
 
 func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.Recipe, newest, previous string) {
@@ -226,7 +254,7 @@ func testUpgrade(t *testing.T, instance *incus.Instance, src source, r *recipe.R
 
 	build, sum := brokenBuild(t, instance, r, name)
 
-	res, err := instance.Exec(t.Context(), "brrito", "install", name, "--owner", owner, "--url", build, "--sha256", sum)
+	res, err := runBrrito(t, instance, "install", name, "--owner", owner, "--url", build, "--sha256", sum)
 	require.Error(t, err, "stdout: %s", res.Stdout)
 	assert.Contains(t, res.Stdout, "keep data "+dir+"/data\n")
 	assert.Contains(t, res.Stdout, "failed, undoing the changes\n")

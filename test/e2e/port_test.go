@@ -62,6 +62,9 @@ esac
 // machine, and one on 0.0.0.0 is open to them. It holds from the release and
 // from the image, whose container is on the machine's own network for it.
 func TestLocalPort(t *testing.T) {
+	uses(t, "autobrr", machinePodman)
+	t.Parallel()
+
 	eachSource(t, testLocalPort)
 }
 

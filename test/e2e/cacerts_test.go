@@ -22,6 +22,9 @@ const noCACertificates = "the machine has no CA certificates to check the server
 // Every other test installs the certificates before brrito runs, so none of
 // them sees what brrito does without.
 func TestNoCACertificates(t *testing.T) {
+	uses(t, "autobrr", "qui")
+	t.Parallel()
+
 	instance := launch(t)
 	connected(t, instance)
 
@@ -89,7 +92,7 @@ EOF`)
 		// need no download.
 		sh(t, instance, "rm -rf /opt/brrito/store /var/lib/brrito/cache /etc/ssl/certs/*")
 
-		res, err := instance.Exec(t.Context(), "brrito", "install", "autobrr", "--owner", owner)
+		res, err := runBrrito(t, instance, "install", "autobrr", "--owner", owner)
 		require.Error(t, err, "stdout: %s", res.Stdout)
 		assert.Contains(t, res.Stderr, noCACertificates)
 		assert.Contains(t, res.Stderr, "certificate signed by unknown authority")

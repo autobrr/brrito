@@ -217,6 +217,9 @@ func transmissionInstalled(t *testing.T, instance *incus.Instance, version strin
 // builder refuses and Debian 12 and Ubuntu 22.04 have no container builder.
 // There is no image, and TestTransmissionBuild compiles it.
 func TestTransmission(t *testing.T) {
+	uses(t, "transmission", "nginx")
+	t.Parallel()
+
 	instance := prebuilt.machine(t)
 
 	r := shipped(t, "transmission")
@@ -328,7 +331,7 @@ func TestTransmission(t *testing.T) {
 		assert.Equal(t, 200, code, body)
 		assert.Contains(t, body, `"version":"`+first+" ")
 
-		res, err := instance.Exec(t.Context(), "brrito", "install", "transmission", "--owner", owner, "--set", recipe.SetBasicAuth+"=true")
+		res, err := runBrrito(t, instance, "install", "transmission", "--owner", owner, "--set", recipe.SetBasicAuth+"=true")
 		require.Error(t, err, "stdout: %s", res.Stdout)
 		assert.Contains(t, res.Stderr, "transmission asks for a login of its own")
 
@@ -442,6 +445,12 @@ func TestTransmission(t *testing.T) {
 // builder compiles the static programs the same script makes for every
 // release.
 func TestTransmissionBuild(t *testing.T) {
+	uses(t, "transmission", machinePodman)
+
+	// Not parallel: the compile takes the whole runner. The host builder's
+	// machine is a VM of four CPUs and 12 GiB, and the container builder
+	// compiles on every CPU its machine has.
+
 	builder := cmp.Or(os.Getenv(envBuilder), recipe.BuilderHost)
 	require.Contains(t, []string{recipe.BuilderHost, recipe.BuilderContainer}, builder, "%s names no builder", envBuilder)
 
@@ -469,7 +478,7 @@ func TestTransmissionBuild(t *testing.T) {
 
 	step(t, "install", func(t *testing.T) {
 		start := time.Now()
-		res, err := instance.Exec(t.Context(), "brrito", "install", "transmission", "--owner", owner, "--source", string(built), "--set", recipe.SetBuilder+"="+builder)
+		res, err := runBrrito(t, instance, "install", "transmission", "--owner", owner, "--source", string(built), "--set", recipe.SetBuilder+"="+builder)
 
 		if strings.Contains(res.Stderr, "does not shut the host builder in") {
 			// systemd in this system container leaves part of a unit's

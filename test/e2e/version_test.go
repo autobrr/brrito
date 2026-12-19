@@ -11,9 +11,11 @@ import (
 )
 
 func TestVersion(t *testing.T) {
+	t.Parallel()
+
 	instance := launch(t)
 
-	res, err := instance.Exec(t.Context(), "brrito", "version", "--output=json")
+	res, err := runBrrito(t, instance, "version", "--output=json")
 	require.NoError(t, err)
 
 	var got struct {
@@ -23,7 +25,7 @@ func TestVersion(t *testing.T) {
 	assert.NotEmpty(t, got.Version)
 
 	// A flag brrito refuses is bad input, which exits 2.
-	res, err = instance.Exec(t.Context(), "brrito", "version", "--output=yaml")
+	res, err = runBrrito(t, instance, "version", "--output=yaml")
 	assert.Error(t, err)
 	assert.Equal(t, 2, res.ExitCode)
 }

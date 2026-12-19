@@ -17,6 +17,9 @@ const desiredPath = "/etc/brrito/brrito.toml"
 // applies it again, changes it through brrito install, and takes an app away
 // by leaving it out of the file.
 func TestApply(t *testing.T) {
+	uses(t, "autobrr")
+	t.Parallel()
+
 	instance := launch(t)
 	online(t, instance)
 
@@ -103,7 +106,7 @@ EOF`)
 		assert.Equal(t, "[]", sh(t, instance, "brrito list --output=json"))
 
 		sh(t, instance, "rm /root/brrito.toml")
-		assertNoStrays(t, before, files(t, instance))
+		assertNoStrays(t, before, files(t, instance), autobrr2Config)
 	})
 }
 
@@ -112,6 +115,9 @@ EOF`)
 // again, refuses one that takes Podman from under the container, and takes
 // the container and Podman away by leaving both out.
 func TestApplyImage(t *testing.T) {
+	uses(t, "autobrr", machinePodman)
+	t.Parallel()
+
 	instance := containerMachine(t)
 
 	native := `
@@ -194,7 +200,7 @@ recipe = "podman"
 			{"apply", "--config", "/root/without.toml", "--dry-run"},
 			{"apply", "--config", "/root/without.toml"},
 		} {
-			res, err := instance.Exec(t.Context(), append([]string{"brrito"}, args...)...)
+			res, err := runBrrito(t, instance, args...)
 			require.Error(t, err, "%v: %s", args, res.Stdout)
 			assert.Equal(t, 2, res.ExitCode, args)
 			assert.Contains(t, res.Stderr, owner+"/autobrr requires container-runtime, which podman alone provides", args)

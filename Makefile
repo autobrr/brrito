@@ -21,6 +21,17 @@ E2E_BUILDER ?=
 # Tests to leave out, as go test -skip reads them, such as TestDelugeBuild
 # where a CI job has no time left for it.
 E2E_SKIP    ?=
+# Recipes, by commas or spaces, that hold the run to the tests that list one
+# of them with uses, such as E2E_RECIPES=sonarr. Unset runs every test.
+E2E_RECIPES ?=
+# Tests that each have to pass, or the run fails, such as
+# E2E_EXPECT=TestSonarr/prebuilt. A run held to recipes that ran nothing
+# passes otherwise.
+E2E_EXPECT  ?=
+# How many tests run at once, each on a machine of its own. Most of a test is
+# waiting on its machine, so three share a CI runner's four CPUs. Empty
+# leaves it to go test, which runs one per CPU.
+E2E_PARALLEL ?= 3
 
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.0.0-dev")
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
@@ -59,7 +70,8 @@ e2e: build
 	@for image in $(E2E_IMAGES); do \
 		echo "==> e2e on $$image"; \
 		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' BRRITO_E2E_RUNTIME='$(E2E_RUNTIME)' BRRITO_E2E_BUILDER='$(E2E_BUILDER)' \
-			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) $(if $(E2E_SKIP),-skip '$(E2E_SKIP)') -v ./test/e2e/... || exit 1; \
+		BRRITO_E2E_RECIPES='$(E2E_RECIPES)' BRRITO_E2E_EXPECT='$(E2E_EXPECT)' \
+			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) $(if $(E2E_PARALLEL),-parallel $(E2E_PARALLEL)) $(if $(E2E_SKIP),-skip '$(E2E_SKIP)') -v ./test/e2e/... || exit 1; \
 	done
 
 ## e2e-clean: delete instances an interrupted e2e run left behind
