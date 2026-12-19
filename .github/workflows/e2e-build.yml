@@ -51,21 +51,16 @@ jobs:
             sudo iptables --insert DOCKER-USER --in-interface incusbr0 --jump ACCEPT
             sudo iptables --insert DOCKER-USER --out-interface incusbr0 --match conntrack --ctstate RELATED,ESTABLISHED --jump ACCEPT
           fi
+      # A test stops early where its builder does not run, so a run that
+      # built nothing would pass. E2E_EXPECT names the subtest of each test's
+      # last build, or of a step that runs only once that build passed, and
+      # fails the run unless each passed.
       - name: e2e
         env:
           E2E_IMAGES: ${{ matrix.machine.image }}
           E2E_RUNTIME: build
           E2E_BUILDER: container
           E2E_TIMEOUT: 90m
+          E2E_EXPECT: TestQbittorrentBuild/upgrade TestRtorrentBuild/upgrade TestTransmissionBuild/remove
         # The new group only applies to a new login, and sg starts one.
-        run: |
-          set -o pipefail
-          sg incus-admin -c "make e2e" | tee e2e.out
-      # A test stops early where its builder does not run, so a run that
-      # built nothing would pass. The step looks for the pass of each test's
-      # last build, or of a step that runs only once that build passed.
-      - name: the builds ran
-        run: |
-          grep --quiet -- "--- PASS: TestQbittorrentBuild/upgrade " e2e.out
-          grep --quiet -- "--- PASS: TestRtorrentBuild/upgrade " e2e.out
-          grep --quiet -- "--- PASS: TestTransmissionBuild/remove " e2e.out
+        run: sg incus-admin -c "make e2e"
