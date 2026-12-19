@@ -36,6 +36,17 @@ func summary(plan *Plan) []string {
 	return lines
 }
 
+// digestOf is the digest of one recipe of a catalog.
+func digestOf(t *testing.T, finder recipeFinder, name string) string {
+	t.Helper()
+
+	r, err := finder.FindByName(name)
+	require.NoError(t, err)
+	require.NotEmpty(t, r.Digest)
+
+	return r.Digest
+}
+
 func sum(content string) string {
 	hash := sha256.Sum256([]byte(content))
 
@@ -62,11 +73,13 @@ func TestPlan_NewInstance(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, state.Instance{
-		Owner:   "ze0s",
-		Name:    "demo",
-		Recipe:  "demo",
-		Source:  "prebuilt",
-		Version: "2.0.0",
+		Owner:        "ze0s",
+		Name:         "demo",
+		Recipe:       "demo",
+		RecipeDigest: digestOf(t, e.recipes, "demo"),
+		LockOrigin:   recipe.LockEmbedded,
+		Source:       "prebuilt",
+		Version:      "2.0.0",
 		// peer_port has no default, so it got the first free port.
 		Inputs: map[string]string{"host": "127.0.0.1", "port": "7474", "peer_port": "10000"},
 	}, plan.Instance)

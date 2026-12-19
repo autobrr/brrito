@@ -166,6 +166,9 @@ type Recipe struct {
 
 	// Lock is the recipe's versions.lock.
 	Lock *Lock `toml:"-"`
+	// Digest names this revision of the recipe: a hash of every file Parse
+	// read but the lock, as "sha256:" and the hash in hex.
+	Digest string `toml:"-"`
 	// Templates holds the content of every template a file refers to, by the
 	// path the recipe gives.
 	Templates map[string]string `toml:"-"`

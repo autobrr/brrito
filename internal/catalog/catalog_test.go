@@ -54,6 +54,36 @@ func TestNewCatalog_Shipped(t *testing.T) {
 	}
 }
 
+// Each shipped recipe has a digest of its own, which state records, and a
+// second load of the same tree gives the same one.
+func TestNewCatalog_Shipped_Digest(t *testing.T) {
+	c, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	again, err := NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	seen := map[string]string{}
+
+	for _, r := range c.List() {
+		assert.Regexp(t, `^sha256:[0-9a-f]{64}$`, r.Digest, r.Name)
+
+		other, ok := seen[r.Digest]
+		assert.False(t, ok, "%s has the digest of %s", r.Name, other)
+		seen[r.Digest] = r.Name
+
+		same, err := again.FindByName(r.Name)
+		require.NoError(t, err)
+		assert.Equal(t, r.Digest, same.Digest, r.Name)
+
+		if r.Packaged() {
+			assert.Empty(t, r.Lock.Origin, r.Name)
+		} else {
+			assert.Equal(t, recipe.LockEmbedded, r.Lock.Origin, r.Name)
+		}
+	}
+}
+
 func TestCatalog_Autobrr(t *testing.T) {
 	c, err := NewCatalog(recipes.FS)
 	require.NoError(t, err)

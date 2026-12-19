@@ -795,6 +795,10 @@ func TestUpgrade_Killed(t *testing.T) {
 		_, err := e.Install(t.Context(), Request{Recipe: "demo", Owner: "ze0s", Version: "1.0.0"})
 		require.NoError(t, err)
 
+		// State names the recipe of this apply, which has fewer data files
+		// than the one the instance was installed with.
+		before[demoDir+"/state.json"] = strings.Replace(before[demoDir+"/state.json"], digestOf(t, demoCatalog(t, dataRecipe), "demo"), digestOf(t, e.recipes, "demo"), 1)
+
 		assert.Equal(t, before, picture(t, f, testHome, testUnitDir, testStateDir))
 		assert.Equal(t, started+1, f.Unit(demoUnit).Starts)
 		assert.Equal(t, host.UnitActive, f.Unit(demoUnit).Active)

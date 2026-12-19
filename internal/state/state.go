@@ -56,9 +56,19 @@ func (k Key) Validate() error {
 type Instance struct {
 	Schema int `json:"schema"`
 	Key
-	Recipe  string `json:"recipe"`
-	Source  string `json:"source,omitempty"`
-	Version string `json:"version,omitempty"`
+	Recipe string `json:"recipe"`
+	// RecipeDigest is the digest of the recipe that rendered the instance at
+	// its last apply, and LockOrigin where the lock that picked its artifact
+	// came from. LockOrigin is empty when no lock picked one: for an app from
+	// a package, and for a custom build.
+	// Nothing reads them yet. They are there for an update channel that
+	// delivers locks apart from the recipes a brrito embeds, which has to
+	// know what each instance was rendered from. A file from a brrito before
+	// them has neither, and gets both at the next apply.
+	RecipeDigest string `json:"recipe_digest,omitempty"`
+	LockOrigin   string `json:"lock_origin,omitempty"`
+	Source       string `json:"source,omitempty"`
+	Version      string `json:"version,omitempty"`
 	// Inputs holds every input as it was resolved, so a later apply reuses an
 	// allocated port instead of picking a new one.
 	Inputs map[string]string `json:"inputs,omitempty"`
