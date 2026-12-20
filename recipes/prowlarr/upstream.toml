@@ -1,0 +1,22 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "Prowlarr/Prowlarr"
+match = '^v(\d+\.\d+\.\d+\.\d+)$'
+
+# The master branch's builds, which the Servarr update API lists with their
+# sha256 too.
+[prebuilt]
+amd64    = "https://github.com/Prowlarr/Prowlarr/releases/download/{{tag}}/Prowlarr.master.{{version}}.linux-core-x64.tar.gz"
+arm64    = "https://github.com/Prowlarr/Prowlarr/releases/download/{{tag}}/Prowlarr.master.{{version}}.linux-core-arm64.tar.gz"
+checksum = ["github-digest", "servarr"]
+verify   = "none"
+
+[prebuilt.servarr]
+amd64 = "https://prowlarr.servarr.com/v1/update/master/changes?os=linux&runtime=netcore&arch=x64"
+arm64 = "https://prowlarr.servarr.com/v1/update/master/changes?os=linux&runtime=netcore&arch=arm64"
+
+[image]
+tag    = "release-{{version}}"
+verify = "none"

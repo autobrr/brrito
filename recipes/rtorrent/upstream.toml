@@ -1,0 +1,17 @@
+schema = 1
+
+# autobrr/brrito-builds publishes the downloads, built from the lock's
+# builds on the container builder.
+publish = { builder = "container" }
+
+[[track]]
+from  = "github-release"
+repo  = "rakshasa/rtorrent"
+match = '^v(\d+\.\d+\.\d+)$'
+keep  = 3
+
+[image]
+tag             = "{{version}}"
+verify          = "cosign"
+identity_regexp = '^https://github\.com/swizzin/containers/\.github/workflows/(apps(-image)?|qbittorrent-(build|image))\.yml@refs/heads/main$'
+issuer          = "https://token.actions.githubusercontent.com"

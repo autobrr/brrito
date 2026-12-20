@@ -1,0 +1,40 @@
+schema = 1
+
+# Sonarr 5, which upstream publishes as prereleases of its develop branch.
+[[track]]
+from    = "github-release"
+repo    = "Sonarr/Sonarr"
+match   = '^v(5\.\d+\.\d+\.\d+)$'
+channel = "prerelease"
+
+[track.prebuilt]
+amd64    = "https://github.com/Sonarr/Sonarr/releases/download/{{tag}}/Sonarr.develop.{{version}}.linux-x64.tar.gz"
+arm64    = "https://github.com/Sonarr/Sonarr/releases/download/{{tag}}/Sonarr.develop.{{version}}.linux-arm64.tar.gz"
+checksum = ["github-digest", "servarr"]
+verify   = "none"
+
+[track.prebuilt.servarr]
+amd64 = "https://services.sonarr.tv/v1/update/develop/changes?os=linux&runtime=netcore&arch=x64"
+arm64 = "https://services.sonarr.tv/v1/update/develop/changes?os=linux&runtime=netcore&arch=arm64"
+
+[track.image]
+tag    = "nightly-{{version}}"
+verify = "none"
+
+# Sonarr 4, kept beside 5 while 5 is a prerelease. The Servarr update API of
+# the main branch stopped at 4.0.9, so GitHub's digest is the one source.
+[[track]]
+from  = "github-release"
+repo  = "Sonarr/Sonarr"
+match = '^v(4\.\d+\.\d+\.\d+)$'
+keep  = 1
+
+[track.prebuilt]
+amd64    = "https://github.com/Sonarr/Sonarr/releases/download/{{tag}}/Sonarr.main.{{version}}.linux-x64.tar.gz"
+arm64    = "https://github.com/Sonarr/Sonarr/releases/download/{{tag}}/Sonarr.main.{{version}}.linux-arm64.tar.gz"
+checksum = ["github-digest"]
+verify   = "none"
+
+[track.image]
+tag    = "release-{{version}}"
+verify = "none"

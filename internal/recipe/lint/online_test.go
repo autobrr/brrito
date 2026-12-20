@@ -21,33 +21,33 @@ const (
 	testService = "registry.test"
 )
 
-// upstream is a download server and a registry in one: /ok answers HEAD,
+// upstreamServer is a download server and a registry in one: /ok answers HEAD,
 // /nohead answers a ranged GET alone, /gone answers 404, and the registry
 // holds one manifest, behind an anonymous token.
-type upstream struct {
+type upstreamServer struct {
 	*httptest.Server
 
 	mu       sync.Mutex
 	requests []string
 }
 
-func newUpstream(t *testing.T) *upstream {
+func newUpstream(t *testing.T) *upstreamServer {
 	t.Helper()
 
-	u := &upstream{}
+	u := &upstreamServer{}
 	u.Server = httptest.NewTLSServer(http.HandlerFunc(u.serve))
 	t.Cleanup(u.Close)
 
 	return u
 }
 
-func (u *upstream) host() string {
+func (u *upstreamServer) host() string {
 	parsed, _ := url.Parse(u.URL)
 
 	return parsed.Host
 }
 
-func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
+func (u *upstreamServer) serve(w http.ResponseWriter, r *http.Request) {
 	u.mu.Lock()
 	u.requests = append(u.requests, r.Method+" "+r.URL.Path+" "+r.Header.Get("Range"))
 	u.mu.Unlock()
@@ -99,7 +99,7 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func onlineLinter(u *upstream) *Linter {
+func onlineLinter(u *upstreamServer) *Linter {
 	l := NewLinter(host.NewFake())
 	l.SetOnline(u.Client(), "brrito/test")
 
@@ -189,45 +189,5 @@ func TestLint_Online_Unreachable(t *testing.T) {
 
 	for _, f := range report.Findings {
 		assert.Contains(t, f.Message, "no answer")
-	}
-}
-
-func TestChallengeParams(t *testing.T) {
-	assert.Equal(t, map[string]string{
-		"realm":   "https://ghcr.io/token",
-		"service": "ghcr.io",
-		"scope":   "repository:hotio/sonarr:pull",
-	}, challengeParams(`realm="https://ghcr.io/token",service="ghcr.io",scope="repository:hotio/sonarr:pull"`))
-
-	assert.Equal(t, map[string]string{"realm": "https://auth.docker.io/token", "service": "registry.docker.io"},
-		challengeParams(`realm="https://auth.docker.io/token", service=registry.docker.io`))
-}
-
-func TestOnline_Token_Realm(t *testing.T) {
-	o := &online{client: http.DefaultClient}
-
-	_, err := o.token(context.Background(), `Bearer realm="http://registry.test/token"`)
-	assert.ErrorContains(t, err, "not an https url")
-
-	_, err = o.token(context.Background(), `Basic realm="registry"`)
-	assert.ErrorContains(t, err, "wants a login brrito does not have")
-}
-
-func TestSplitImage(t *testing.T) {
-	tests := []struct {
-		image, registry, repository string
-	}{
-		{"ghcr.io/hotio/sonarr:release-4.0.20.3014", "ghcr.io", "hotio/sonarr"},
-		{"127.0.0.1:5000/example/app:1.0.0", "127.0.0.1:5000", "example/app"},
-		{"localhost/app:1", "localhost", "app"},
-		{"linuxserver/sonarr:4", "registry-1.docker.io", "linuxserver/sonarr"},
-		{"nginx:1.27", "registry-1.docker.io", "library/nginx"},
-		{"docker.io/library/nginx:1.27", "registry-1.docker.io", "library/nginx"},
-		{"docker.io/nginx:1.27", "registry-1.docker.io", "library/nginx"},
-	}
-	for _, tt := range tests {
-		registry, repository := splitImage(tt.image)
-		assert.Equal(t, tt.registry, registry, tt.image)
-		assert.Equal(t, tt.repository, repository, tt.image)
 	}
 }

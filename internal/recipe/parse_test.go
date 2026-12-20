@@ -111,6 +111,25 @@ func toFS(files map[string]string) fs.FS {
 	return fsys
 }
 
+// A recipe whose first version is yet to be pinned is read as Parse reads
+// one, with an empty lock, and its recipe.toml is held to the same rules.
+func TestParseUnlocked(t *testing.T) {
+	files := newTestFS()
+	delete(files, "versions.lock")
+
+	_, err := Parse(toFS(files))
+	require.Error(t, err)
+
+	got, err := ParseUnlocked(toFS(files))
+	require.NoError(t, err)
+	assert.Equal(t, "autobrr", got.Name)
+	assert.Equal(t, &Lock{Schema: LockSchemaVersion}, got.Lock)
+
+	files["recipe.toml"] += "\nunknown = 1\n"
+	_, err = ParseUnlocked(toFS(files))
+	require.Error(t, err)
+}
+
 func TestParse(t *testing.T) {
 	got, err := Parse(toFS(newTestFS()))
 	require.NoError(t, err)

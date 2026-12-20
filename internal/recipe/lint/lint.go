@@ -2,9 +2,6 @@
 // what recipe.Parse refuses, so lint adds no second set of rules that could
 // disagree with the one an install goes by. A warning is a convention of the
 // catalog that Parse has no business refusing, each with a code of its own.
-//
-// The upstream warning, for a recipe with no upstream.toml, waits for the
-// file: it comes with brrito recipe bump, which defines it.
 package lint
 
 import (
@@ -20,6 +17,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/recipe"
+	"github.com/autobrr/brrito/internal/recipe/upstream"
 	"github.com/autobrr/brrito/pkg/errors"
 )
 
@@ -46,11 +44,12 @@ const (
 	CodeDescription = "description"
 	CodeHookSize    = "hook-size"
 	CodeDocs        = "docs"
+	CodeUpstream    = "upstream"
 )
 
 // Warnings returns the code of every warning.
 func Warnings() []string {
-	return []string{CodeLockForm, CodeLockPins, CodeLockArch, CodeHealth, CodeDescription, CodeHookSize, CodeDocs}
+	return []string{CodeLockForm, CodeLockPins, CodeLockArch, CodeUpstream, CodeHealth, CodeDescription, CodeHookSize, CodeDocs}
 }
 
 const (
@@ -181,6 +180,13 @@ func (l *Linter) Lint(ctx context.Context, target Target) (Report, error) {
 	}
 
 	report.add(docs...)
+
+	upstreamFindings, err := checkUpstream(target, r)
+	if err != nil {
+		return report, err
+	}
+
+	report.add(upstreamFindings...)
 
 	if r.Packaged() {
 		return report, nil
@@ -317,6 +323,45 @@ func checkHookSize(hooks []Hook) []Finding {
 	}
 
 	return findings
+}
+
+// checkUpstream wants an upstream.toml that parses beside a lock, which the
+// bump bot reads to keep the lock current, and none beside a recipe whose
+// app comes as a package and has no version to follow.
+func checkUpstream(target Target, r *recipe.Recipe) ([]Finding, error) {
+	_, err := fs.Stat(target.FS, upstream.File)
+
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, errors.Wrap(err, "could not read %s of %s", upstream.File, target.Name)
+	case r.Packaged() && err == nil:
+		return []Finding{{
+			Severity: SeverityWarning,
+			Code:     CodeUpstream,
+			File:     upstream.File,
+			Message:  "the app comes as a package of the release, so there is no version to follow: remove the file",
+		}}, nil
+	case r.Packaged():
+		return nil, nil
+	case err != nil:
+		return []Finding{{
+			Severity: SeverityWarning,
+			Code:     CodeUpstream,
+			Message:  fmt.Sprintf("no %s, so the bot cannot bump the lock", upstream.File),
+		}}, nil
+	}
+
+	if _, err := upstream.Parse(target.FS, r); err != nil {
+		finding := Finding{Severity: SeverityWarning, Code: CodeUpstream, File: upstream.File, Message: err.Error()}
+
+		if file, ok := errors.AsType[*recipe.FileError](err); ok {
+			finding.Line = file.Line
+		}
+
+		return []Finding{finding}, nil
+	}
+
+	return nil, nil
 }
 
 // checkDocs wants docs/<name>.md of a recipe in a checkout of brrito: a

@@ -1,0 +1,17 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "autobrr/autobrr"
+match = '^v(\d+\.\d+\.\d+)$'
+
+[prebuilt]
+amd64         = "https://github.com/autobrr/autobrr/releases/download/{{tag}}/autobrr_{{version}}_linux_x86_64.tar.gz"
+arm64         = "https://github.com/autobrr/autobrr/releases/download/{{tag}}/autobrr_{{version}}_linux_arm64.tar.gz"
+checksum      = ["file", "github-digest"]
+checksum_file = "https://github.com/autobrr/autobrr/releases/download/{{tag}}/autobrr_{{version}}_checksums.txt"
+verify        = "none"
+
+[image]
+tag    = "{{tag}}"
+verify = "none"

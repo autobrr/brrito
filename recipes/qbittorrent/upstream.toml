@@ -1,0 +1,23 @@
+schema = 1
+
+# userdocs publishes one release per qBittorrent version and libtorrent line,
+# such as release-5.3.1_v2.1.3, and marks those of libtorrent 1.2 as
+# prereleases. The build's sources are not followed yet.
+[[track]]
+from    = "github-release"
+repo    = "userdocs/qbittorrent-nox-static"
+match   = '^release-(\d+\.\d+\.\d+)_v(?P<libtorrent>\d+\.\d+)\.\d+$'
+channel = "prerelease"
+keep    = 3
+
+[prebuilt]
+amd64    = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/{{tag}}/x86_64-qbittorrent-nox"
+arm64    = "https://github.com/userdocs/qbittorrent-nox-static/releases/download/{{tag}}/aarch64-qbittorrent-nox"
+checksum = ["github-digest"]
+verify   = "attestation"
+
+[image]
+tag             = "{{version}}-lt{{variants.libtorrent}}"
+verify          = "cosign"
+identity_regexp = '^https://github\.com/swizzin/containers/\.github/workflows/(apps(-image)?|qbittorrent-(build|image))\.yml@refs/heads/main$'
+issuer          = "https://token.actions.githubusercontent.com"

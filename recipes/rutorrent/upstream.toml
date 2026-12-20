@@ -1,0 +1,14 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "Novik/ruTorrent"
+match = '^v(\d+\.\d+\.\d+)$'
+
+# The tarball GitHub makes of the tag, the same for every architecture.
+# Upstream publishes no hash of it.
+[prebuilt]
+amd64    = "https://github.com/Novik/ruTorrent/archive/refs/tags/{{tag}}.tar.gz"
+arm64    = "https://github.com/Novik/ruTorrent/archive/refs/tags/{{tag}}.tar.gz"
+checksum = ["download"]
+verify   = "none"

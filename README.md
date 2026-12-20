@@ -65,6 +65,7 @@ sudo brrito init
 | `brrito recipe list` | List the apps brrito can install, with their sources and versions |
 | `brrito recipe lint [recipe...]` | Check recipes, by name or as directories such as `./recipes/sonarr` |
 | `brrito recipe schema [recipe\|lock]` | Print the JSON Schema of `recipe.toml` or `versions.lock` |
+| `brrito recipe bump <dir>` | Pin an app's newest upstream release in its lock, after checking its checksums and signatures |
 
 ## Documentation
 
