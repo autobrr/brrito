@@ -114,6 +114,11 @@ func TestPlan_RecipeBump(t *testing.T) {
 
 	assert.Equal(t, everyImage, imagesOfJobs(native))
 	assert.Equal(t, quadletImage, imagesOfJobs(container))
+	// Two releases a job, about ten minutes each, by #107's minutes of
+	// TestRecipe's Sonarr subtest. A runner of the org's 20 per release
+	// would be five.
+	assert.Len(t, native, 3)
+	assert.Len(t, container, 1)
 
 	for _, j := range native {
 		assert.Equal(t, "sonarr", j.Recipes)
@@ -442,6 +447,39 @@ func TestPlan_FullExpectsEveryRecipe(t *testing.T) {
 	assert.Contains(t, strings.Fields(byName["ubuntu-24.04 container"]), "TestRecipe/image/deluge")
 	assert.Contains(t, strings.Fields(byName["debian-13-vm container"]), "TestRecipe/image/sonarr")
 	assert.NotContains(t, byName["debian-13 native"], "nginx", "a packaged recipe has no subtest")
+}
+
+func TestPlan_FullRunsArm64(t *testing.T) {
+	f := newFixture(t)
+
+	p, err := makePlan(input{full: true, head: f.head})
+	require.NoError(t, err)
+
+	var arm []job
+
+	for _, j := range p.jobs {
+		if j.Runner != "" {
+			arm = append(arm, j)
+		}
+	}
+
+	require.Len(t, arm, 2, "native and container on Debian 13")
+
+	for _, j := range arm {
+		assert.Equal(t, armRunner, j.Runner)
+		assert.Equal(t, "images:debian/13", j.Images)
+		assert.Empty(t, j.VM, "no VM on arm64")
+		assert.Contains(t, j.Expect, "TestRecipe/", "the arm64 column of the table")
+	}
+
+	assert.Equal(t, "native", arm[0].Runtimes)
+	assert.Equal(t, "container", arm[1].Runtimes)
+
+	for _, j := range p.jobs {
+		if j.Runtimes == runtimeBuild {
+			assert.Empty(t, j.Runner, "builds run on amd64")
+		}
+	}
 }
 
 func mustRead(t *testing.T, path string) string {

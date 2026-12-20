@@ -1,0 +1,1 @@
+{"schema":1,"test":"TestRecipe/prebuilt/sonarr","recipe":"sonarr","source":"prebuilt","release":"debian-13","arch":"amd64","vm":true,"result":"fail","step":"upgrade","detail":"recipe sonarr failed its upgrade step: the version is 4.0.17.2952 after the upgrade, and the lock's newest is 5.0.0.3119","seconds":120.4}

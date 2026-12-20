@@ -1,10 +1,14 @@
 name: nightly
 
 # The whole e2e matrix, every runtime on every release, the long builds
-# included. A pull request runs part of it and a push to main none, so this
-# is the only run of Debian 12, Ubuntu 24.04 and Ubuntu 26.04 natively, of
-# the container runtime on Debian 13 and Ubuntu 26.04, and of the builds
-# that take longest.
+# included, and Debian 13 on arm64. A pull request runs part of it and a
+# push to main none, so this is the only run of Debian 12, Ubuntu 24.04 and
+# Ubuntu 26.04 natively, of the container runtime on Debian 13 and Ubuntu
+# 26.04, of the builds that take longest, and of arm64.
+#
+# TestRecipe's results become the status table, which the report job
+# commits to the status branch, a branch with no history in common with
+# main. A red night opens or updates one issue, and a green one closes it.
 on:
   schedule:
     - cron: "17 2 * * *"
@@ -18,3 +22,142 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       full: true
+
+  # Asks upstream for each URL and image digest of each recipe's newest
+  # version, without downloading. A release upstream deleted, or a tag
+  # tarball GitHub made again, shows here with the recipe's name.
+  lint-online:
+    name: recipe lint online
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: brrito recipe lint --online
+        run: go run ./cmd/brrito recipe lint --online
+
+  # Builds the table from the result files the e2e jobs uploaded, commits it
+  # to the status branch, and opens, updates or closes the issue. It runs
+  # after a red night too, which is when it matters, and not after a run
+  # someone cancelled.
+  report:
+    name: report
+    needs: [ci, lint-online]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The one job that writes: the status branch, and the issue. actions:
+    # read lists the run's jobs for the issue.
+    permissions:
+      contents: write
+      issues: write
+      actions: read
+    # Two runs at once, a manual one beside the schedule, would push to the
+    # branch over each other.
+    concurrency:
+      group: nightly-report
+      cancel-in-progress: false
+    # The token is in the environment of the steps that call GitHub alone,
+    # and not of the go run, which compiles and runs the module's code.
+    env:
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: brrito
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: brrito/go.mod
+          cache-dependency-path: brrito/go.sum
+      # Each e2e job's files under a directory of its own. None at all, from
+      # a night whose e2e jobs all died, makes every cell untested.
+      - name: download the result files
+        # A run with no result file at all is reported, not lost.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-results-*
+          path: ${{ runner.temp }}/results
+      # The latest attempt of each job, so a re-run that passed counts as
+      # passed. The report job has no conclusion yet and is left out, and so
+      # is ci's gate, which fails with any of the others. The day is the
+      # run's own, which a re-run days later keeps.
+      - name: list the run's jobs
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest" --paginate \
+            --jq '.jobs[] | select(.name != "ci / ci") | {name, conclusion}' > "$RUNNER_TEMP/jobs.jsonl"
+          echo "date=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.created_at[:10]')" >> "$GITHUB_OUTPUT"
+      # The repository is public, so the fetch needs no token. A first run
+      # starts the branch with no parent. ls-remote exits 2 when the branch
+      # is not there, and any other failure is the job's.
+      - name: check out the status branch
+        run: |
+          git init --quiet status
+          cd status
+          git remote add origin "$GITHUB_SERVER_URL/$REPO.git"
+          found=0
+          git ls-remote --exit-code --heads origin status >/dev/null || found=$?
+          case $found in
+            0)
+              git fetch --quiet --depth 1 origin status
+              git checkout --quiet -b status FETCH_HEAD
+              ;;
+            2) git checkout --quiet --orphan status ;;
+            *) exit "$found" ;;
+          esac
+      - name: build the table
+        id: table
+        working-directory: brrito
+        env:
+          DATE: ${{ steps.run.outputs.date }}
+        run: |
+          go run ./internal/tools/nightly \
+            -results "$RUNNER_TEMP/results" -out "$GITHUB_WORKSPACE/status" -issue "$RUNNER_TEMP/issue.md" \
+            -jobs "$RUNNER_TEMP/jobs.jsonl" -run "$RUN_ID" -url "$RUN_URL" -date "$DATE" \
+            -repo-url "$GITHUB_SERVER_URL/$REPO" -commit "$GITHUB_SHA"
+      # The token goes in a header for the push alone, as actions/checkout
+      # sets it, and never into the checkout's config.
+      - name: commit to the status branch
+        working-directory: status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add --all
+          if git diff --cached --quiet; then
+            echo "the table did not change"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "nightly: run $RUN_ID on ${GITHUB_SHA:0:7}"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
+          echo "::add-mask::$auth"
+          git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" push --quiet origin status
+      # One issue, found by its title among the open ones.
+      - name: open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RED: ${{ steps.table.outputs.red }}
+          TITLE: ${{ steps.table.outputs.title }}
+        run: |
+          # shellcheck disable=SC2016 # $ENV is jq's, not the shell's
+          number=$(gh issue list --repo "$REPO" --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq '[.[] | select(.title == $ENV.TITLE)][0].number // empty')
+          if [ "$RED" = true ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/issue.md"
+            else
+              gh issue create --repo "$REPO" --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --repo "$REPO" --comment "Green again in [run $RUN_ID]($RUN_URL)."
+          fi

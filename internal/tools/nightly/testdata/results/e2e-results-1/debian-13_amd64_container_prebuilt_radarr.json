@@ -1,0 +1,1 @@
+{"schema":1,"test":"TestRecipe/prebuilt/radarr","recipe":"radarr","source":"prebuilt","release":"debian-13","arch":"amd64","result":"fail","step":"restart","detail":"radarr did not answer on http://127.0.0.1:7878/ping within 1m0s after the restart","seconds":88.0}

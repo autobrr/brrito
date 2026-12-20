@@ -1,0 +1,1 @@
+{"schema":1,"test":"TestRecipe/image/sonarr","recipe":"sonarr","source":"image","release":"debian-13","arch":"arm64","result":"fail","step":"install","detail":"could not pull image: ghcr.io/hotio/sonarr@sha256:791e: Error: initializing source docker://ghcr.io/hotio/sonarr@sha256:791e: reading manifest: manifest unknown","seconds":40.0}

@@ -252,8 +252,9 @@ jobs:
     name: e2e (${{ matrix.name }}, ${{ matrix.label }})
     needs: plan
     if: needs.plan.outputs.e2e == 'true'
-    # GitHub's Linux runners have /dev/kvm, which the VM jobs need.
-    runs-on: ubuntu-24.04
+    # GitHub's Linux runners have /dev/kvm, which the VM jobs need. The
+    # nightly's arm64 jobs name ubuntu-24.04-arm, which has no VM job.
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -295,8 +296,11 @@ jobs:
           fi
       # E2E_EXPECT fails a run in which a test it names did not pass: a run
       # held to recipes or to a build that ran nothing would pass otherwise.
+      # TestRecipe writes a result file per subtest into E2E_RESULTS, which
+      # the nightly's table is made of.
       - name: e2e
         env:
+          E2E_RESULTS: ${{ runner.temp }}/e2e-results
           IMAGES: ${{ matrix.images }}
           RUNTIMES: ${{ matrix.runtimes }}
           E2E_VM: ${{ matrix.vm }}
@@ -315,10 +319,22 @@ jobs:
           failed=0
           for image in $IMAGES; do
             for runtime in $RUNTIMES; do
-              sg incus-admin -c "make e2e E2E_IMAGES=$image E2E_RUNTIME=$runtime ${TIMEOUT:+E2E_TIMEOUT=$TIMEOUT}" || failed=1
+              sg incus-admin -c "make e2e E2E_IMAGES=$image E2E_RUNTIME=$runtime E2E_RESULTS=$E2E_RESULTS ${TIMEOUT:+E2E_TIMEOUT=$TIMEOUT}" || failed=1
             done
           done
           exit "$failed"
+      # For the nightly's report job, in the same run. A job that ran no
+      # TestRecipe uploads nothing, and a re-run of a failed job replaces
+      # what its first attempt uploaded.
+      - name: upload the result files
+        if: always() && inputs.full
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/e2e-results
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   # The one check a pull request needs. It passes when every other job passed
   # or was left out, which the plan does to e2e for a docs change, and fails
