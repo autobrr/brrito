@@ -32,11 +32,24 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 		return nil, err
 	}
 
+	if r.Lock, err = parseLock(read, r); err != nil {
+		return nil, err
+	}
+
+	if r.Digest, err = read.digest(); err != nil {
+		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
+	}
+
+	return r, nil
+}
+
+// parseLock reads and checks the lock of r.
+func parseLock(fsys fs.FS, r *Recipe) (*Lock, error) {
 	if r.Packaged() {
 		// A lock would pin a version, and apt installs the one the release
 		// ships. The recipe gets a lock with no versions, so that no reader
 		// of it has to ask which kind of recipe this is.
-		_, err := fs.Stat(read, lockFile)
+		_, err := fs.Stat(fsys, lockFile)
 		if err == nil {
 			return nil, errors.New("invalid recipe %s: %s pins downloads, and source.package takes the version the release ships", r.Name, lockFile)
 		}
@@ -45,26 +58,21 @@ func Parse(fsys fs.FS) (*Recipe, error) {
 			return nil, errors.Wrap(err, "could not read recipe %s: %s", r.Name, lockFile)
 		}
 
-		r.Lock = &Lock{Schema: LockSchemaVersion}
-	} else {
-		var lock Lock
-		if err := decode(read, lockFile, LockSchemaVersion, &lock); err != nil {
-			return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
-		}
-
-		if err := lock.validate(r); err != nil {
-			return nil, errors.Wrap(&FileError{File: lockFile, Err: err}, "invalid recipe %s: %s", r.Name, lockFile)
-		}
-
-		lock.Origin = LockEmbedded
-		r.Lock = &lock
+		return &Lock{Schema: LockSchemaVersion}, nil
 	}
 
-	if r.Digest, err = read.digest(); err != nil {
+	var lock Lock
+	if err := decode(fsys, lockFile, LockSchemaVersion, &lock); err != nil {
 		return nil, errors.Wrap(err, "invalid recipe %s", r.Name)
 	}
 
-	return r, nil
+	if err := lock.validate(r); err != nil {
+		return nil, errors.Wrap(&FileError{File: lockFile, Err: err}, "invalid recipe %s: %s", r.Name, lockFile)
+	}
+
+	lock.Origin = LockEmbedded
+
+	return &lock, nil
 }
 
 // ParseUnlocked reads a recipe that has no versions.lock yet, so that brrito
