@@ -26,8 +26,10 @@ import (
 
 const (
 	// recipeDirFlag lays a recipe directory over the catalog. It is hidden:
-	// brrito recipe test passes it to the brrito in its machine.
+	// brrito recipe test passes it to the brrito in its machine, with
+	// recipeTestEnv set to 1, without which brrito refuses it.
 	recipeDirFlag = "recipe-dir"
+	recipeTestEnv = "BRRITO_RECIPE_TEST"
 
 	// The machine of brrito recipe test.
 	testImage          = "images:debian/13"
@@ -323,7 +325,7 @@ func (a *app) bootMachine(ctx context.Context, launch incus.LaunchOptions, self 
 			return m, nil, err
 		}
 
-		brrito = append(brrito, "--"+recipeDirFlag, dst)
+		brrito = []string{"env", recipeTestEnv + "=1", "brrito", "--" + recipeDirFlag, dst}
 	}
 
 	return m, brrito, nil

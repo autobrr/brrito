@@ -306,7 +306,7 @@ func TestRecipeTest_Dir(t *testing.T) {
 	assert.Equal(t, int64(0o700), modes["hooks/run.sh"])
 
 	assert.Contains(t, m.calls, `sh -c rm -rf "$1" && mkdir -p "$1" && tar --extract --no-same-owner --file "$2" --directory "$1" && rm "$2" sh /var/lib/brrito-recipe-test/recipes/tool /var/lib/brrito-recipe-test/tool.tar`)
-	assert.Contains(t, m.calls, "brrito --recipe-dir /var/lib/brrito-recipe-test/recipes/tool install tool --owner seedbox --version 1.0.0")
+	assert.Contains(t, m.calls, "env BRRITO_RECIPE_TEST=1 brrito --recipe-dir /var/lib/brrito-recipe-test/recipes/tool install tool --owner seedbox --version 1.0.0")
 }
 
 func TestRecipeTest_Machine(t *testing.T) {
@@ -409,7 +409,15 @@ func TestRecipeDirFlag(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "recipe.toml"), []byte(strings.Replace(testCatalogTool, "A tool built against two lines of a library", "A tool from a directory", 1)), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "versions.lock"), []byte(testCatalogToolLock), 0o600))
 
-	out := mustRun(t, newRecipeApp(t), "--recipe-dir", dir, "recipe", "list")
+	// brrito recipe test sets the variable for the brrito in its machine.
+	inTest := func() *app {
+		a := newRecipeApp(t)
+		a.environ = []string{"PATH=/usr/bin", recipeTestEnv + "=1"}
+
+		return a
+	}
+
+	out := mustRun(t, inTest(), "--recipe-dir", dir, "recipe", "list")
 	assert.Contains(t, out, "A tool from a directory")
 
 	out = mustRun(t, newRecipeApp(t), "recipe", "list")
@@ -423,8 +431,37 @@ func TestRecipeDirFlag(t *testing.T) {
 		{"--recipe-dir", filepath.Join(dir, "recipe.toml")},
 		{"--recipe-dir", dir, "--recipe-dir", dir},
 	} {
-		_, err := run(t, newRecipeApp(t), append(args, "recipe", "list")...)
+		_, err := run(t, inTest(), append(args, "recipe", "list")...)
 		require.Error(t, err)
 		assert.True(t, errors.IsInvalid(err), err)
+	}
+}
+
+// Outside brrito recipe test, brrito refuses the flag: an install on a
+// user's machine loads only the recipes the binary ships.
+func TestRecipeDirFlag_Refused(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tool")
+	require.NoError(t, os.Mkdir(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "recipe.toml"), []byte(testCatalogTool), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "versions.lock"), []byte(testCatalogToolLock), 0o600))
+
+	for _, environ := range [][]string{
+		nil,
+		{recipeTestEnv + "=0"},
+		{recipeTestEnv + "="},
+		{"X_" + recipeTestEnv + "=1"},
+	} {
+		for _, args := range [][]string{
+			{"--recipe-dir", dir, "recipe", "list"},
+			{"install", "--recipe-dir", dir, "tool"},
+		} {
+			a := newRecipeApp(t)
+			a.environ = environ
+
+			_, err := run(t, a, args...)
+			require.Error(t, err, "%v %v", environ, args)
+			assert.True(t, errors.IsInvalid(err), err)
+			assert.ErrorContains(t, err, "--recipe-dir is for the brrito that brrito recipe test runs on its machine, with BRRITO_RECIPE_TEST=1")
+		}
 	}
 }
