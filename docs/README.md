@@ -17,6 +17,7 @@ Interim documentation for brrito until a dedicated documentation site exists.
 - [Transmission](transmission.md): the download and the build, the login, the web UI and RPC addresses behind a proxy, config and downloads.
 - [Deluge](deluge.md): the bundle built at install, the libtorrent line, the web UI's password, the daemon port and who can reach it, config and downloads.
 - [netronome](netronome.md): the owner's sign-up, the web UI behind a proxy, the tests that run a program and the raw socket, config.
+- [Jellyfin](jellyfin.md): the download and jellyfin-ffmpeg, the setup wizard brrito finishes, the port and base URL it sets at each start, apps behind a proxy, config and data.
 - [Configuration (`brrito.toml`)](config.md): `/etc/brrito/brrito.toml`, `brrito apply`, unattended setup and file security checks.
 - [Exit status](exit-status.md): exit codes `0`, `1` and `2` for scripting.
 - [Building an artifact (`brrito build`)](build-command.md): compiling a recipe's build with no instance, the archive, checksum and manifest it writes, and `--arch`.

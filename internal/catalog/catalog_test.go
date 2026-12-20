@@ -1540,6 +1540,17 @@ func TestCatalog_Images(t *testing.T) {
 			},
 			Env: map[string]string{"HOME": "{{config_dir}}"},
 		},
+		"jellyfin": {
+			Image:      "ghcr.io/jellyfin/jellyfin",
+			Config:     "{{config_dir}}",
+			Owner:      recipe.ImageOwnerUser,
+			Entrypoint: "/bin/sh",
+			Exec: []string{
+				"{{config_dir}}/brrito-start.sh", "/jellyfin/jellyfin", "/jellyfin/jellyfin-web", "/usr/lib/jellyfin-ffmpeg/ffmpeg",
+				"{{config_dir}}", "{{inputs.host}}", "{{inputs.port}}", "{{base_url}}/",
+			},
+			Env: map[string]string{"HOME": "{{config_dir}}", "XDG_CACHE_HOME": "{{config_dir}}/.cache"},
+		},
 		"sonarr":   {Image: "ghcr.io/hotio/sonarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("SONARR")},
 		"radarr":   {Image: "ghcr.io/hotio/radarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("RADARR")},
 		"prowlarr": {Image: "ghcr.io/hotio/prowlarr", Config: "/config", Owner: recipe.ImageOwnerPUID, Env: arr("PROWLARR")},

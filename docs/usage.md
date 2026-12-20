@@ -89,6 +89,8 @@ sudo brrito install qbittorrent --name qbittorrent-racing --url /root/qbittorren
 
 The instance stays on that build until `--url` points to another build or `--version` selects a recipe-pinned version. `brrito upgrade` leaves `--url` instances alone.
 
+Some apps come with a second download of the recipe's, such as [Jellyfin](jellyfin.md)'s FFmpeg. Your build of the app comes with the one the newest pinned version has, and keeps it while the instance stays on your build.
+
 To have brrito compile the app with your patches instead, see [Building from source](builds.md).
 
 ## Failure handling and rollback

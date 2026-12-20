@@ -24,7 +24,7 @@ What brrito installs and checks:
 
 ## Running apps in containers (`--source image`)
 
-autobrr, qui, netronome, qBittorrent, rTorrent, Deluge, Sonarr, Radarr and Prowlarr are also available as container images. Pass `--source image` to run an app under Podman instead of the native download. Available versions are the same; omitting `--source` uses the native download. rTorrent's and Deluge's images exist for the newest version only, and omitting `--source` builds [Deluge](deluge.md).
+autobrr, qui, netronome, qBittorrent, rTorrent, Deluge, Sonarr, Radarr, Prowlarr and Jellyfin are also available as container images. Pass `--source image` to run an app under Podman instead of the native download. Available versions are the same; omitting `--source` uses the native download. rTorrent's and Deluge's images exist for the newest version only, and omitting `--source` builds [Deluge](deluge.md).
 
 ```sh
 sudo brrito install podman
