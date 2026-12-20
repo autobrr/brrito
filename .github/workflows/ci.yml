@@ -1,13 +1,15 @@
 name: ci
 
+# No paths-ignore: the ci job is the check a pull request needs, and a check
+# that never reports blocks a docs pull request for good. The plan job gives
+# such a pull request no e2e.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
   pull_request:
-    paths-ignore:
-      - "**/*.md"
+    # labeled, so that adding e2e:full runs the whole matrix. Any other label
+    # runs the pull request's own plan again.
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       full:
@@ -202,189 +204,54 @@ jobs:
           BRRITO_INSTALL_DIST="$PWD/dist" go test -count=1 -run '^TestSnapshot$' -v ./test/install | tee snapshot.out
           grep --quiet -- "--- PASS: TestSnapshot " snapshot.out
 
-
-  # Picks the e2e jobs. A push to main runs none: its PR ran its share and
-  # the nightly runs the rest. A pull request runs the reduced matrix: native
-  # on Debian 13 and on Ubuntu 22.04, the oldest Ubuntu, where a version that
-  # wants a newer library fails first; container on Ubuntu 24.04; and in the
-  # Debian 13 VM only the tests that need a kernel of their own. Its build
-  # jobs run in full only when a build could have changed, and otherwise one
-  # Transmission build keeps the build path tested. full, which the nightly
-  # sets, runs every job.
+  # Turns the diff into the e2e jobs, with internal/tools/e2eplan: the paths
+  # a pull request changed against its merge base, and the recipes and the
+  # e2e suite at both ends. A recipe's change runs the tests that list it, on
+  # the runtimes its diff touches; an engine change runs the reduced matrix;
+  # a docs change runs none. The summary of the run says why.
   #
-  # A plain git diff against the merge base, and no third-party action, since
-  # the next step is a plan job of our own that replaces this one.
-  changes:
-    name: changes
+  # A push to main runs no e2e: its pull request ran its share, and the
+  # nightly runs the rest. full, which the nightly sets, a manual run, and
+  # the e2e:full label run the whole matrix.
+  plan:
+    name: plan
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      e2e: ${{ steps.plan.outputs.e2e }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The merge base needs the history of both sides.
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: plan
         id: plan
         env:
-          EVENT: ${{ github.event_name }}
-          FULL: ${{ inputs.full && 'true' || 'false' }}
+          FULL: ${{ (inputs.full || contains(github.event.pull_request.labels.*.name, 'e2e:full')) && 'true' || 'false' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
+          # A pull request's run tests its merge commit, so the plan reads
+          # that and not the head: a test main renamed since the branch was
+          # cut is expected by its name on main.
+          HEAD_SHA: ${{ github.sha }}
+        # Without a pull request's base, a manual run that is not full gets
+        # the engine matrix with every build.
+        run: go run ./internal/tools/e2eplan -full="$FULL" -base="$BASE_SHA" -head="$HEAD_SHA"
 
-          # build_tables prints, from the lock on stdin, every line of each
-          # [[version.build]] table and of the tables under it, after the
-          # version line of the [[version]] it sits in. Two of its outputs
-          # differ exactly when a build entry was added, removed, moved to
-          # another version, or had a line changed, and a change to a
-          # prebuilt or an image leaves them alike. A diff of the lock could
-          # not tell which table a changed line sits in without the lines
-          # above it, which the diff leaves out. Comparing the parsed entries
-          # of both sides is the plan job's work, in Go.
-          build_tables() {
-            awk '
-              /^\[/ {
-                table = $0
-                sub(/[[:space:]]*#.*$/, "", table)
-                gsub(/^\[+[[:space:]]*|[[:space:]]*\]+$/, "", table)
-                if (table == "version") version = ""
-                inside = table == "version.build" || index(table, "version.build.") == 1
-              }
-              table == "version" && /^version[[:space:]]*=/ { version = $0 }
-              inside && NF { print version " | " $0 }
-            '
-          }
-          # A file that does not exist on one side reads as empty.
-          show() { git show "$1:$2" 2>/dev/null || true; }
-          # on_either PATH PATTERN: PATTERN matches a line of PATH at the
-          # merge base or at the head. grep reads to the end, so neither git
-          # show dies of a closed pipe.
-          on_either() { { show "$base" "$1"; show "$HEAD_SHA" "$1"; } | grep -- "$2" >/dev/null; }
-
-          builds=false
-          if [ "$FULL" = true ] || [ "$EVENT" != pull_request ]; then
-            builds=true
-          else
-            base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
-            # --no-renames lists both paths of a rename, so a file moved
-            # out of a build directory still counts.
-            while IFS= read -r path; do
-              case "$path" in
-                recipes/*/build/* | internal/build/* | internal/host/* | internal/engine/build* | .github/workflows/ci.yml)
-                  builds=true
-                  ;;
-                recipes/*/versions.lock)
-                  cmp --quiet <(show "$base" "$path" | build_tables) <(show "$HEAD_SHA" "$path" | build_tables) || builds=true
-                  ;;
-                # Beyond [source.build], the default source and an option's
-                # default pick what a build compiles, so any change to the
-                # recipe of an app with a build counts.
-                recipes/*/recipe.toml)
-                  on_either "$path" '^\[source\.build' && builds=true
-                  ;;
-                # The files that hold a test of the build runtime.
-                test/e2e/*)
-                  on_either "$path" '^func Test[A-Za-z0-9]*Build(' && builds=true
-                  ;;
-              esac
-              if [ "$builds" = true ]; then
-                echo "$path changes a build"
-                break
-              fi
-            done < <(git diff --name-only --no-renames "$base" "$HEAD_SHA")
-          fi
-
-          if [ "$FULL" = true ]; then
-            want='["nightly"]'
-          elif [ "$builds" = true ]; then
-            want='["pr", "builds"]'
-          else
-            want='["pr", "build-one"]'
-          fi
-          echo "full=$FULL builds=$builds runs $want"
-
-          # Every e2e job, and the sets it is in. runtimes are the values of
-          # E2E_RUNTIME the job runs one after the other. run holds the job
-          # to the tests it names. expect lists the tests that must have
-          # passed, each with its step of the last build, or a step that runs
-          # only once that build passed: every other test skips in a build
-          # run, and a test that compiles stops early where its builder does
-          # not run, so a run that built nothing would pass. skip names the
-          # tests a job leaves out.
-          #
-          # Debian 12 and Ubuntu 22.04 have no Podman that reads a Quadlet
-          # file. Their container runtime is the refusal alone, a minute of
-          # tests, so it runs in the native job of the release.
-          #
-          # The build runtime runs the host builder, whose script systemd
-          # shuts in a unit with no network. systemd in a system container
-          # leaves part of that out on most releases, and brrito then refuses
-          # to build, so these jobs are virtual machines. rTorrent compiles on
-          # all five releases, two or three times, in a few minutes, and
-          # Transmission once, since its upgrade runs on the download in the
-          # native jobs. qBittorrent compiles on Debian 13 and Ubuntu 26.04,
-          # the releases whose Qt is new enough. Deluge compiles on all five,
-          # about seven minutes a libtorrent line: both lines on Debian 12,
-          # Ubuntu 22.04 and 24.04, one on Ubuntu 26.04, and none in the
-          # Debian 13 job, which qBittorrent's two builds fill to the limit.
-          # qBittorrent on the container builder takes more than twice as
-          # long as on the host, and runs in the e2e-build workflow once a
-          # week, as Transmission's container build does.
-          #
-          # timeout is above the time `make e2e` gives the tests of one
-          # runtime, 45 minutes or 60 for build, so a test that hangs ends
-          # with go's stack dump and not with the job cut off, twice over for
-          # a job of two runtimes. The native tests take 31 minutes in a VM.
-          cat >jobs.json <<'EOF'
-          [
-            {"sets": ["nightly"], "name": "debian-12", "image": "images:debian/12", "runtimes": "native container", "timeout": 95},
-            {"sets": ["nightly", "pr"], "name": "debian-13", "image": "images:debian/13", "runtimes": "native", "timeout": 50},
-            {"sets": ["nightly", "pr"], "name": "ubuntu-22.04", "image": "images:ubuntu/22.04", "runtimes": "native container", "timeout": 95},
-            {"sets": ["nightly"], "name": "ubuntu-24.04", "image": "images:ubuntu/24.04", "runtimes": "native", "timeout": 50},
-            {"sets": ["nightly"], "name": "ubuntu-26.04", "image": "images:ubuntu/26.04", "runtimes": "native", "timeout": 50},
-            {"sets": ["nightly"], "name": "debian-13-vm", "image": "images:debian/13", "vm": "1", "runtimes": "native", "timeout": 50},
-
-            {"sets": ["pr"], "name": "debian-13-vm", "image": "images:debian/13", "vm": "1", "runtimes": "native", "timeout": 50,
-             "label": "native, kernel", "run": "^TestHostIsolated$", "expect": "TestHostIsolated"},
-
-            {"sets": ["nightly"], "name": "debian-13", "image": "images:debian/13", "runtimes": "container", "timeout": 50},
-            {"sets": ["nightly", "pr"], "name": "ubuntu-24.04", "image": "images:ubuntu/24.04", "runtimes": "container", "timeout": 50},
-            {"sets": ["nightly"], "name": "ubuntu-26.04", "image": "images:ubuntu/26.04", "runtimes": "container", "timeout": 50},
-            {"sets": ["nightly"], "name": "debian-13-vm", "image": "images:debian/13", "vm": "1", "runtimes": "container", "timeout": 50},
-
-            {"sets": ["nightly", "builds"], "name": "debian-12-vm", "image": "images:debian/12", "vm": "1", "runtimes": "build", "timeout": 65,
-             "expect": "TestRtorrentBuild/upgrade TestTransmissionBuild/remove TestDelugeBuild/line"},
-            {"sets": ["nightly", "builds"], "name": "debian-13-vm", "image": "images:debian/13", "vm": "1", "runtimes": "build", "timeout": 65,
-             "expect": "TestQbittorrentBuild/upgrade TestRtorrentBuild/upgrade TestTransmissionBuild/remove", "skip": "TestDelugeBuild"},
-            {"sets": ["nightly", "builds"], "name": "ubuntu-22.04-vm", "image": "images:ubuntu/22.04", "vm": "1", "runtimes": "build", "timeout": 65,
-             "expect": "TestRtorrentBuild/upgrade TestTransmissionBuild/remove TestDelugeBuild/line"},
-            {"sets": ["nightly", "builds"], "name": "ubuntu-24.04-vm", "image": "images:ubuntu/24.04", "vm": "1", "runtimes": "build", "timeout": 65,
-             "expect": "TestRtorrentBuild/upgrade TestTransmissionBuild/remove TestDelugeBuild/line"},
-            {"sets": ["nightly", "builds"], "name": "ubuntu-26.04-vm", "image": "images:ubuntu/26.04", "vm": "1", "runtimes": "build", "timeout": 65,
-             "expect": "TestQbittorrentBuild/upgrade TestRtorrentBuild/upgrade TestTransmissionBuild/remove TestDelugeBuild/install"},
-
-            {"sets": ["build-one"], "name": "debian-13-vm", "image": "images:debian/13", "vm": "1", "runtimes": "build", "timeout": 65,
-             "label": "build, transmission", "run": "^TestTransmissionBuild$", "expect": "TestTransmissionBuild/remove"}
-          ]
-          EOF
-          matrix=$(jq --compact-output --argjson want "$want" \
-            '{include: [.[] | select(any(.sets[]; IN($want[]))) | del(.sets) | .label //= (.runtimes | sub(" "; ", "))]}' jobs.json)
-          echo "$matrix" | jq .
-          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
-
-  # Runs the binary on real machines, the jobs the changes job picked.
-  # System containers cover the distros, and the VM jobs keep that path
-  # working for tests that need a kernel of their own. The tests of the
-  # native runtime and of the container runtime run in jobs of their own:
-  # together they take more than the half hour a job has.
+  # Runs the binary on real machines, the jobs the plan picked. System
+  # containers cover the releases, and the VM jobs keep that path working for
+  # tests that need a kernel of their own. A job runs its runtimes on each of
+  # its images in turn, and a run that fails does not keep the next from
+  # running.
   e2e:
     name: e2e (${{ matrix.name }}, ${{ matrix.label }})
-    needs: changes
+    needs: plan
+    if: needs.plan.outputs.e2e == 'true'
     # GitHub's Linux runners have /dev/kvm, which the VM jobs need.
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
@@ -393,7 +260,7 @@ jobs:
       # The autobrr org runs 20 jobs at once across its repos. The nightly
       # leaves half of them to the others.
       max-parallel: 10
-      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -426,30 +293,46 @@ jobs:
             sudo iptables --insert DOCKER-USER --in-interface incusbr0 --jump ACCEPT
             sudo iptables --insert DOCKER-USER --out-interface incusbr0 --match conntrack --ctstate RELATED,ESTABLISHED --jump ACCEPT
           fi
+      # E2E_EXPECT fails a run in which a test it names did not pass: a run
+      # held to recipes or to a build that ran nothing would pass otherwise.
       - name: e2e
         env:
-          E2E_IMAGES: ${{ matrix.image }}
-          E2E_VM: ${{ matrix.vm }}
-          E2E_SKIP: ${{ matrix.skip }}
+          IMAGES: ${{ matrix.images }}
           RUNTIMES: ${{ matrix.runtimes }}
+          E2E_VM: ${{ matrix.vm }}
+          E2E_BUILDER: ${{ matrix.builder }}
+          E2E_RECIPES: ${{ matrix.recipes }}
+          E2E_EXPECT: ${{ matrix.expect }}
+          # Left out of the environment when empty, which make would read as
+          # set, and the Makefile's limit then holds.
+          TIMEOUT: ${{ matrix.e2e_timeout }}
           # The Makefile has no variable for -run, and go applies a flag in
           # GOFLAGS only to the commands that know it: go build ignores it,
-          # and go test -c, which the suite runs, accepts it.
+          # and go test, which make e2e runs, applies it.
           GOFLAGS: ${{ matrix.run && format('-run={0}', matrix.run) || '' }}
         # The new group only applies to a new login, and sg starts one.
-        # A runtime that fails does not keep the next from running.
         run: |
-          set -o pipefail
           failed=0
-          for runtime in $RUNTIMES; do
-            sg incus-admin -c "make e2e E2E_RUNTIME=$runtime" | tee --append e2e.out || failed=1
+          for image in $IMAGES; do
+            for runtime in $RUNTIMES; do
+              sg incus-admin -c "make e2e E2E_IMAGES=$image E2E_RUNTIME=$runtime ${TIMEOUT:+E2E_TIMEOUT=$TIMEOUT}" || failed=1
+            done
           done
           exit "$failed"
-      - name: the tests ran
-        if: matrix.expect
+
+  # The one check a pull request needs. It passes when every other job passed
+  # or was left out, which the plan does to e2e for a docs change, and fails
+  # when one failed or was cancelled.
+  ci:
+    name: ci
+    if: always()
+    needs: [test, golangci-lint, secret-scan, shellcheck, govulncheck, build, plan, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every job passed or was left out
         env:
-          EXPECT: ${{ matrix.expect }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          for test in $EXPECT; do
-            grep --quiet -- "--- PASS: $test " e2e.out || { echo "$test did not pass"; exit 1; }
-          done
+          echo "$NEEDS" | jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq --exit-status 'all(.[]; .result == "success" or .result == "skipped")' >/dev/null
