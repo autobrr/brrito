@@ -3,8 +3,11 @@
 package e2e
 
 import (
+	"cmp"
+	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,8 +15,10 @@ import (
 	"github.com/autobrr/brrito/internal/incus"
 	"github.com/autobrr/brrito/internal/recipe"
 	"github.com/autobrr/brrito/internal/recipetest"
+	"github.com/autobrr/brrito/internal/tools/nightly/record"
 	"github.com/autobrr/brrito/recipes"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -75,6 +80,8 @@ func testRecipes(t *testing.T, src source) {
 			usesAbout(t, recipetest.About(r, c), recipetest.Installs(r, c, string(src))...)
 			t.Parallel()
 
+			rec := recordResult(t, r.Name, src)
+
 			var instance *incus.Instance
 			if src == image {
 				instance = containerMachine(t)
@@ -85,6 +92,8 @@ func testRecipes(t *testing.T, src source) {
 			test := recipetest.New(r, c, instance, recipetest.Options{Source: string(src), Owner: owner})
 
 			result, err := test.Run(t.Context(), stepLog{t: t})
+			rec.ran(result, err)
+
 			if result.Skipped != "" {
 				t.Skip(result.Skipped)
 			}
@@ -92,6 +101,86 @@ func testRecipes(t *testing.T, src source) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// resultRecord writes the result file of a subtest of TestRecipe, which
+// the nightly's report reads into the status table, when BRRITO_E2E_RESULTS
+// names a directory.
+type resultRecord struct {
+	rec record.Record
+	// result and err are what the life cycle returned, once it ran.
+	result *recipetest.Result
+	err    error
+}
+
+// recordResult starts the record of a subtest. It writes it as the subtest
+// ends, after the cleanups that launch registers, so a check those make,
+// such as usesLeft, counts too. A subtest that ends before it launched a
+// machine and did not fail, as one held to other recipes does, writes none.
+func recordResult(t *testing.T, recipeName string, src source) *resultRecord {
+	t.Helper()
+
+	rr := &resultRecord{rec: record.Record{
+		Schema:  record.Schema,
+		Test:    t.Name(),
+		Recipe:  recipeName,
+		Source:  string(src),
+		Release: releaseOf(cmp.Or(os.Getenv(envImage), defaultImage)),
+		Arch:    runtime.GOARCH,
+		VM:      os.Getenv(envVM) == "1",
+	}}
+
+	dir := os.Getenv(envResults)
+	if dir == "" {
+		return rr
+	}
+
+	t.Cleanup(func() {
+		rec, write := rr.final(t.Failed())
+		if !write {
+			return
+		}
+
+		assert.NoError(t, record.Write(dir, rec))
+	})
+
+	return rr
+}
+
+func (rr *resultRecord) ran(result recipetest.Result, err error) {
+	rr.result, rr.err = &result, err
+}
+
+// final returns the record as the subtest ended, and whether there is one
+// to write.
+func (rr *resultRecord) final(failed bool) (record.Record, bool) {
+	switch {
+	case rr.result == nil && !failed:
+		return record.Record{}, false
+	case rr.result == nil:
+		rec := rr.rec
+		rec.Result = record.Fail
+		rec.Detail = "the subtest failed before the recipe's first step, such as in the launch of its machine: see the job's log"
+
+		return rec, true
+	}
+
+	rec := record.FromResult(rr.rec, *rr.result, rr.err)
+	if failed && rec.Result != record.Fail {
+		rec.Result = record.Fail
+		rec.Step = ""
+		rec.Detail = "the subtest failed after its steps, in a check of what the machine was left with: see the job's log"
+	}
+
+	return rec, true
+}
+
+// releaseOf names the release of an image as a recipe does, debian-13 for
+// images:debian/13.
+func releaseOf(image string) string {
+	_, name, _ := strings.Cut(image, ":")
+
+	return strings.ReplaceAll(name, "/", "-")
 }
 
 // stepLog writes each step of a recipe's test to the test's log.

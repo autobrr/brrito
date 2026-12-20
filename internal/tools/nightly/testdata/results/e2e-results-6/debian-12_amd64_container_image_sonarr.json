@@ -1,0 +1,1 @@
+{"schema":1,"test":"TestRecipe/image/sonarr","recipe":"sonarr","source":"image","release":"debian-12","arch":"amd64","result":"unsupported","reason":"podman does not install on debian-12, so nothing runs the image: it ships Podman 4.3","seconds":9.0}

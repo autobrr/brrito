@@ -14,6 +14,7 @@
 //	BRRITO_E2E_RECIPES recipes, by commas or spaces, that hold the run to the tests that list one
 //	BRRITO_E2E_EXPECT  tests, by commas or spaces, that each have to pass, or the run fails;
 //	                   native:<test> expects one only in a run of that runtime
+//	BRRITO_E2E_RESULTS directory TestRecipe writes a result file into per subtest, for the nightly's table
 //
 // Each test lists the recipes it installs with uses, first thing. A run held
 // to recipes leaves out the tests that list none of them, and the engine
@@ -53,6 +54,7 @@ const (
 	envKeep    = "BRRITO_E2E_KEEP"
 	envRecipes = "BRRITO_E2E_RECIPES"
 	envExpect  = "BRRITO_E2E_EXPECT"
+	envResults = "BRRITO_E2E_RESULTS"
 
 	// The runtimes a run can be held to. A test is of the container runtime
 	// when its machine runs containers, and of the build runtime when it

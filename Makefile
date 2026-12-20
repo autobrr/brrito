@@ -28,6 +28,9 @@ E2E_RECIPES ?=
 # E2E_EXPECT=TestSonarr/prebuilt. A run held to recipes that ran nothing
 # passes otherwise.
 E2E_EXPECT  ?=
+# A directory TestRecipe writes a result file into per subtest, which the
+# nightly's report reads into the status table. Empty writes none.
+E2E_RESULTS ?=
 # How many tests run at once, each on a machine of its own. Most of a test is
 # waiting on its machine, so three share a CI runner's four CPUs. Empty
 # leaves it to go test, which runs one per CPU.
@@ -70,7 +73,7 @@ e2e: build
 	@for image in $(E2E_IMAGES); do \
 		echo "==> e2e on $$image"; \
 		BRRITO_E2E_BINARY='$(CURDIR)/$(BIN_DIR)/$(BINARY)' BRRITO_E2E_IMAGE="$$image" BRRITO_E2E_VM='$(E2E_VM)' BRRITO_E2E_RUNTIME='$(E2E_RUNTIME)' BRRITO_E2E_BUILDER='$(E2E_BUILDER)' \
-		BRRITO_E2E_RECIPES='$(E2E_RECIPES)' BRRITO_E2E_EXPECT='$(E2E_EXPECT)' \
+		BRRITO_E2E_RECIPES='$(E2E_RECIPES)' BRRITO_E2E_EXPECT='$(E2E_EXPECT)' BRRITO_E2E_RESULTS='$(E2E_RESULTS)' \
 			go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) $(if $(E2E_PARALLEL),-parallel $(E2E_PARALLEL)) $(if $(E2E_SKIP),-skip '$(E2E_SKIP)') -v ./test/e2e/... || exit 1; \
 	done
 

@@ -508,14 +508,20 @@ func (p *planner) runtimeJobs(runtime string) []job {
 	var total, longest float64
 
 	for _, t := range h.tests {
-		// Each subtest of a catalog test runs beside the others.
-		m, n := minutesOf(t, runtime), 1
-		if t.Catalog {
-			n = len(p.subtests(t, runtime, h.held()))
+		if !t.Catalog {
+			m := minutesOf(t, runtime)
+			total += m
+			longest = max(longest, m)
+
+			continue
 		}
 
-		total += m * float64(n)
-		longest = max(longest, m)
+		// Each subtest of a catalog test runs beside the others.
+		for _, name := range p.subtests(t, runtime, h.held()) {
+			m := subtestMinutes(t, runtime, name)
+			total += m
+			longest = max(longest, m)
+		}
 	}
 
 	perRelease := releaseMinutes + max(longest, total/parallelTests)
