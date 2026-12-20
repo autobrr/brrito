@@ -3,6 +3,7 @@ package main
 import (
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -180,9 +181,13 @@ func checkJobs(t *testing.T, jobs []job) {
 		require.Positive(t, j.Timeout)
 
 		// E2E_EXPECT applies to every runtime of the job, and a test of one
-		// runtime skips in the other.
-		if j.Expect != "" {
-			require.NotContains(t, j.Runtimes, " ", "%s has an expect and two runtimes", j.Name)
+		// runtime skips in the other, so in a job of two each name carries
+		// its runtime.
+		if runtimes := strings.Fields(j.Runtimes); len(runtimes) > 1 {
+			for name := range strings.FieldsSeq(j.Expect) {
+				runtime, _, ok := strings.Cut(name, ":")
+				require.True(t, ok && slices.Contains(runtimes, runtime), "%s of %s names no runtime of the job", name, j.Name)
+			}
 		}
 
 		images := strings.Fields(j.Images)

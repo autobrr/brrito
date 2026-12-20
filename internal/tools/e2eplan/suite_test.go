@@ -42,13 +42,13 @@ func TestIndexSuite_Runtimes(t *testing.T) {
 		"TestInit": native, "TestInstallScript": native, "TestLocalPort": both,
 		"TestNginx": native, "TestNoCACertificates": native, "TestPodman": container,
 		"TestProwlarr": both, "TestQbittorrent": both, "TestQbittorrentBuild": build,
-		"TestQui": both, "TestRadarr": both,
+		"TestQui": both, "TestRadarr": both, "TestRecipe": both,
 		"TestRoute": native, "TestRouteApps": native, "TestRouteAppsCaddy": native,
 		"TestRoutePHP": native, "TestRoutePHPCaddy": native,
 		"TestRtorrent": both, "TestRtorrentBuild": build, "TestRutorrent": both,
 		"TestSonarr": both, "TestSwitchProxy": native, "TestTLS": native,
 		"TestTransmission": native, "TestTransmissionBuild": build,
-		"TestUpgrade": both, "TestVersion": native,
+		"TestVersion": native,
 	}
 
 	s := realSuite(t)
@@ -79,10 +79,12 @@ func TestIndexSuite_Lists(t *testing.T) {
 	assert.Equal(t, []string{"podman", "autobrr", "qui", "qbittorrent", "sonarr", "radarr", "prowlarr"}, podman.Recipes,
 		"a constant, a variable and an append resolve")
 
-	upgrade, ok := s.test("TestUpgrade")
+	recipe, ok := s.test("TestRecipe")
 	require.True(t, ok)
-	assert.True(t, upgrade.Catalog)
-	assert.Empty(t, upgrade.Recipes)
+	assert.True(t, recipe.Catalog, "its subtests list their recipes with usesAbout")
+	assert.True(t, recipe.EachSource)
+	assert.Empty(t, recipe.Recipes)
+	assert.False(t, recipe.engine())
 
 	version, ok := s.test("TestVersion")
 	require.True(t, ok)

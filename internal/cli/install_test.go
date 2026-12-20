@@ -9,6 +9,7 @@ import (
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/pkg/errors"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -283,7 +284,7 @@ func TestNewEngine_NotRoot(t *testing.T) {
 		t.Skip("the tests run as root")
 	}
 
-	e, err := newEngine()
+	e, err := newEngine(recipes.FS)
 	require.EqualError(t, err, "brrito manages system services and has to run as root, so run it with sudo")
 	assert.Nil(t, e)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/autobrr/brrito/pkg/errors"
@@ -96,6 +97,32 @@ func newRootCommand(a *app) *cobra.Command {
 	command.AddCommand(CommandGC(a))
 	command.AddCommand(CommandRecipe(a))
 	command.AddCommand(CommandVersion())
+
+	// brrito recipe test runs the brrito it pushes into its machine with
+	// this, for a recipe from a directory. An install on a user's machine
+	// never loads a recipe from outside the binary, so the flag is hidden,
+	// and refused without the variable that brrito recipe test sets.
+	command.PersistentFlags().StringArrayVar(&a.recipeDirs, recipeDirFlag, nil, "a recipe directory laid over the catalog")
+	_ = command.PersistentFlags().MarkHidden(recipeDirFlag)
+
+	command.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+		if len(a.recipeDirs) == 0 {
+			return nil
+		}
+
+		if !slices.Contains(a.environ, recipeTestEnv+"=1") {
+			return errors.Invalid("--%s is for the brrito that brrito recipe test runs on its machine, with %s=1; brrito installs only the recipes it ships", recipeDirFlag, recipeTestEnv)
+		}
+
+		overlay, err := overlayDirs(a.recipes, a.recipeDirs)
+		if err != nil {
+			return err
+		}
+
+		a.recipes = overlay
+
+		return nil
+	}
 
 	// Wrong flags are bad input, as a broken brrito.toml is. execute marks
 	// wrong arguments.

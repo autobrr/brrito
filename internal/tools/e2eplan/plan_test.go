@@ -2,8 +2,12 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/autobrr/brrito/internal/catalog"
+	"github.com/autobrr/brrito/recipes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,14 +34,14 @@ func TestPlan_Engine(t *testing.T) {
 	assert.Equal(t, "^(TestTransmissionBuild)$", builds[0].Run)
 	assert.Equal(t, "TestTransmissionBuild/remove", builds[0].Expect)
 
-	assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
+	checkWhole(t, engineJobs, p.jobs)
 	assert.Len(t, p.jobs, len(engineJobs)+1)
 }
 
 func TestPlan_UnknownPathRunsTheEngine(t *testing.T) {
 	p := newFixture(t).touch("something/new.txt").plan()
 
-	assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
+	checkWhole(t, engineJobs, p.jobs)
 }
 
 func TestPlan_EngineBuilds(t *testing.T) {
@@ -48,7 +52,7 @@ func TestPlan_EngineBuilds(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			p := newFixture(t).touch(path).plan()
 
-			assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
+			checkWhole(t, engineJobs, p.jobs)
 			checkEveryBuild(t, labelled(p.jobs, "build"))
 		})
 	}
@@ -115,19 +119,16 @@ func TestPlan_RecipeBump(t *testing.T) {
 		assert.Equal(t, "sonarr", j.Recipes)
 		assert.Empty(t, j.Run)
 		// Every test that lists Sonarr, and none of them skips natively.
-		assert.Equal(t, "TestFreshMachine TestFreshMachineCaddy TestRouteApps TestRouteAppsCaddy TestSonarr/prebuilt TestSwitchProxy", j.Expect)
+		assert.Equal(t, "TestFreshMachine TestFreshMachineCaddy TestRecipe/prebuilt/sonarr TestRouteApps TestRouteAppsCaddy TestSonarr/prebuilt TestSwitchProxy", j.Expect)
 		assert.LessOrEqual(t, j.Minutes, recipeJobCap)
 		assert.Equal(t, "20m", j.E2ETimeout)
 		assert.Greater(t, j.Timeout, strings.Count(j.Images, " ")*recipeE2ETimeout+recipeE2ETimeout)
 	}
 
-	assert.Less(t, len(native), 5, "releases are packed")
-
 	for _, j := range container {
-		assert.Equal(t, "TestPodman TestSonarr/image", j.Expect)
+		assert.Equal(t, "TestPodman TestRecipe/image/sonarr TestSonarr/image", j.Expect)
+		assert.LessOrEqual(t, j.Minutes, recipeJobCap)
 	}
-
-	assert.Len(t, container, 1)
 }
 
 func TestPlan_RecipeBesideTheEngine(t *testing.T) {
@@ -225,16 +226,68 @@ func TestPlan_NewRecipe(t *testing.T) {
 	require.NotEmpty(t, native)
 
 	for _, j := range native {
-		// TestInit lists qui, and -run keeps qui's other tests out.
-		assert.Equal(t, "qui", j.Recipes)
-		assert.Equal(t, "^(TestInit)$", j.Run)
-		assert.Equal(t, "TestInit", j.Expect)
+		// TestInit runs held to nginx, which no subtest of TestRecipe is
+		// about, and -run keeps nginx's other tests out.
+		assert.Equal(t, "lidarr,nginx", j.Recipes)
+		assert.Equal(t, "^(TestInit|TestRecipe)$", j.Run)
+		assert.Equal(t, "TestInit TestRecipe/prebuilt/lidarr", j.Expect)
 	}
 
 	assert.Equal(t, everyImage, imagesOfJobs(native))
-	assert.Empty(t, labelled(p.jobs, "container"))
-	assert.Contains(t, p.why, "recipe lidarr is listed by no test of the native runtime, so nothing of it runs there")
-	assert.Contains(t, p.why, "recipe lidarr is listed by no test of the container runtime, so nothing of it runs there")
+
+	container := labelled(p.jobs, "container")
+	assert.Equal(t, quadletImage, imagesOfJobs(container))
+
+	for _, j := range container {
+		assert.Equal(t, "lidarr", j.Recipes)
+		assert.Empty(t, j.Run)
+		assert.Equal(t, "TestRecipe/image/lidarr", j.Expect)
+	}
+
+	assert.Empty(t, labelled(p.jobs, "build"))
+	assert.NotContains(t, p.summary(), "listed by no test")
+}
+
+func TestPlan_NewRecipeOfOneSource(t *testing.T) {
+	p := newFixture(t).copyRecipe("caddy", "caddy2").plan()
+
+	assert.Empty(t, labelled(p.jobs, "container"), "caddy has no image")
+
+	for _, j := range labelled(p.jobs, "native") {
+		assert.Contains(t, strings.Fields(j.Expect), "TestRecipe/prebuilt/caddy2")
+	}
+}
+
+// TestPlan_RecipeOthersRequire holds a change of rTorrent to the subtests
+// TestRecipe runs held to it: rTorrent's and ruTorrent's, which requires it.
+func TestPlan_RecipeOthersRequire(t *testing.T) {
+	p := newFixture(t).edit("recipes/rtorrent/versions.lock", rtorrentPrebuiltSHA, otherSHA).plan()
+
+	native := labelled(p.jobs, "native")
+	require.NotEmpty(t, native)
+
+	for _, j := range native {
+		assert.Equal(t, "rtorrent", j.Recipes)
+		assert.Subset(t, strings.Fields(j.Expect), []string{"TestRecipe/prebuilt/rtorrent", "TestRecipe/prebuilt/rutorrent"})
+	}
+
+	assert.Empty(t, labelled(p.jobs, "container"), "the lock's image did not change")
+}
+
+func TestPlan_RecipeUnsupportedOnARelease(t *testing.T) {
+	p := newFixture(t).
+		edit("recipes/sonarr/versions.lock", sonarrPrebuiltSHA, otherSHA).
+		edit("recipes/sonarr/recipe.toml", "\n[route]", "\n[unsupported]\ndebian-12 = \"too old\"\n\n[route]").
+		plan()
+
+	native := labelled(p.jobs, "native")
+	require.NotEmpty(t, native)
+
+	for _, j := range native {
+		hasDebian12 := strings.Contains(j.Images, "images:debian/12")
+		assert.Equal(t, !hasDebian12, slices.Contains(strings.Fields(j.Expect), "TestRecipe/prebuilt/sonarr"),
+			"%s: the subtest skips where the recipe does not install", j.Name)
+	}
 }
 
 func TestPlan_RecipeWithoutAnImageInContainerTests(t *testing.T) {
@@ -296,7 +349,7 @@ func TestPlan_SuiteFileOfABuild(t *testing.T) {
 func TestPlan_SuiteFileNoTestReaches(t *testing.T) {
 	p := newFixture(t).write("test/e2e/zz_test.go", "//go:build e2e\n\npackage e2e\n\nfunc init() {}\n").plan()
 
-	assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
+	checkWhole(t, engineJobs, p.jobs)
 }
 
 func TestPlan_SharedBuildHelpersRunEveryBuild(t *testing.T) {
@@ -306,13 +359,89 @@ func TestPlan_SharedBuildHelpersRunEveryBuild(t *testing.T) {
 }
 
 func TestPlan_SharedHelpersRunTheEngine(t *testing.T) {
-	for _, file := range []string{"helpers_test.go", "e2e_test.go", "source_test.go", "upgrade_test.go", "version_test.go"} {
+	for _, file := range []string{"helpers_test.go", "e2e_test.go", "source_test.go", "recipe_test.go", "version_test.go"} {
 		t.Run(file, func(t *testing.T) {
 			p := newFixture(t).write("test/e2e/"+file, mustRead(t, "../../../test/e2e/"+file)+"\n// changed\n").plan()
 
-			assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
+			checkWhole(t, engineJobs, p.jobs)
 		})
 	}
+}
+
+// checkWhole holds the jobs that run whole runtimes, at the start of jobs,
+// to want: the same jobs, each expecting the subtest of TestRecipe of each
+// recipe that has the runtime's source and installs on its releases.
+func checkWhole(t *testing.T, want, jobs []job) {
+	t.Helper()
+
+	require.GreaterOrEqual(t, len(jobs), len(want))
+
+	c, err := catalog.NewCatalog(recipes.FS)
+	require.NoError(t, err)
+
+	podman, err := c.FindByName("podman")
+	require.NoError(t, err)
+
+	for i, w := range want {
+		got := jobs[i]
+
+		if w.Run == "" {
+			runtimes := strings.Fields(w.Runtimes)
+
+			var names []string
+
+			for _, runtime := range runtimes {
+				for _, r := range c.List() {
+					source := map[string]string{runtimeNative: "prebuilt", runtimeContainer: "image"}[runtime]
+					if !slices.Contains(r.Source.Kinds(), source) {
+						continue
+					}
+
+					installs := true
+
+					for image := range strings.FieldsSeq(w.Images) {
+						rel := releaseOfImage(image)
+						_, unsupported := r.Unsupported[rel]
+						_, noRuntime := podman.Unsupported[rel]
+						installs = installs && !unsupported && (runtime == runtimeNative || !noRuntime)
+					}
+
+					if installs {
+						name := "TestRecipe/" + source + "/" + r.Name
+						if len(runtimes) > 1 {
+							name = runtime + ":" + name
+						}
+
+						names = append(names, name)
+					}
+				}
+			}
+
+			w.Expect = strings.Join(names, " ")
+			assert.NotEmpty(t, w.Expect, "%s expects every subtest of TestRecipe", w.Name)
+		}
+
+		assert.Equal(t, w, got)
+	}
+}
+
+func TestPlan_FullExpectsEveryRecipe(t *testing.T) {
+	f := newFixture(t)
+
+	p, err := makePlan(input{full: true, head: f.head})
+	require.NoError(t, err)
+
+	byName := map[string]string{}
+	for _, j := range p.jobs[:len(nightlyJobs)] {
+		byName[j.Name+" "+j.Label] = j.Expect
+	}
+
+	debian12 := strings.Fields(byName["debian-12 native, container"])
+	assert.Contains(t, debian12, "native:TestRecipe/prebuilt/sonarr")
+	assert.NotContains(t, byName["debian-12 native, container"], "container:", "no image runs without Quadlet")
+	assert.Contains(t, strings.Fields(byName["ubuntu-24.04 container"]), "TestRecipe/image/deluge")
+	assert.Contains(t, strings.Fields(byName["debian-13-vm container"]), "TestRecipe/image/sonarr")
+	assert.NotContains(t, byName["debian-13 native"], "nginx", "a packaged recipe has no subtest")
 }
 
 func mustRead(t *testing.T, path string) string {
@@ -327,6 +456,7 @@ func mustRead(t *testing.T, path string) string {
 func TestPlan_SuiteThatDoesNotParse(t *testing.T) {
 	p := newFixture(t).write("test/e2e/broken_test.go", "package e2e\nfunc {").plan()
 
+	// Without an index there is no TestRecipe to expect.
 	assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
 	checkEveryBuild(t, labelled(p.jobs, "build"))
 	assert.Contains(t, p.summary(), "does not parse")
@@ -339,7 +469,7 @@ func TestPlan_Full(t *testing.T) {
 	require.NoError(t, err)
 	checkJobs(t, p.jobs)
 
-	assert.Equal(t, nightlyJobs, p.jobs[:len(nightlyJobs)])
+	checkWhole(t, nightlyJobs, p.jobs)
 	checkEveryBuild(t, p.jobs[len(nightlyJobs):])
 	assert.Empty(t, labelled(p.jobs, "build, container"), "the container builder stays in its weekly workflow")
 }
@@ -351,7 +481,7 @@ func TestPlan_NoDiff(t *testing.T) {
 	require.NoError(t, err)
 	checkJobs(t, p.jobs)
 
-	assert.Equal(t, engineJobs, p.jobs[:len(engineJobs)])
+	checkWhole(t, engineJobs, p.jobs)
 	checkEveryBuild(t, p.jobs[len(engineJobs):])
 }
 

@@ -94,7 +94,7 @@ func TestRun(t *testing.T) {
 	for _, j := range matrix.Include {
 		assert.Equal(t, "native", j["runtimes"])
 		assert.Equal(t, "sonarr", j["recipes"])
-		assert.Equal(t, "TestFreshMachine TestFreshMachineCaddy TestRouteApps TestRouteAppsCaddy TestSonarr/prebuilt TestSwitchProxy", j["expect"])
+		assert.Equal(t, "TestFreshMachine TestFreshMachineCaddy TestRecipe/prebuilt/sonarr TestRouteApps TestRouteAppsCaddy TestSonarr/prebuilt TestSwitchProxy", j["expect"])
 		assert.NotContains(t, j, "vm", "an empty value is left out, which the workflow reads as false")
 	}
 }

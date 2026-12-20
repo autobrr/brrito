@@ -25,6 +25,7 @@ brrito recipe list                         # the apps this brrito can install, a
 brrito recipe lint ./recipes/sonarr        # check a recipe directory, for recipe authors
 brrito recipe schema lock                  # the JSON Schema of versions.lock, for editors and tools
 brrito recipe bump ./recipes/sonarr        # pin the newest upstream release in its lock
+brrito recipe test ./recipes/sonarr        # take a recipe through its life on a throwaway Incus machine
 ```
 
 ## Interactive setup (`brrito init`)

@@ -263,11 +263,12 @@ func rutorrentBehind(t *testing.T, instance *incus.Instance, p proxied, rtorrent
 }
 
 // TestRutorrent puts ruTorrent in front of an rTorrent, behind nginx and
-// then behind Caddy, and upgrades it. TestUpgrade leaves it out, since its
-// machines have no rTorrent. rTorrent is from either source that compiles
-// nothing: the builds repo's download, which runs the scripts of ruTorrent's
-// plugins with the release's PHP, and swizzin's image, which has no PHP.
-// TestRtorrentBuild does the same with the rTorrent it compiled.
+// then behind Caddy, and upgrades it. TestRecipe/prebuilt/rutorrent takes
+// it through the steps every recipe goes through. rTorrent is from either
+// source that compiles nothing: the builds repo's download, which runs the
+// scripts of ruTorrent's plugins with the release's PHP, and swizzin's
+// image, which has no PHP. TestRtorrentBuild does the same with the
+// rTorrent it compiled.
 func TestRutorrent(t *testing.T) {
 	uses(t, "rutorrent", "rtorrent", "nginx", "caddy", machinePodman)
 	t.Parallel()
