@@ -461,9 +461,14 @@ type Image struct {
 	Config string `toml:"config"`
 	// Owner is how the owner's uid and gid reach the app.
 	Owner ImageOwner `toml:"owner"`
+	// Entrypoint is the program the container starts in place of the
+	// image's own entrypoint, such as /bin/sh, for an image whose
+	// entrypoint is the app and that the recipe has to start through a
+	// script of its own. It is a path in the image, with no arguments.
+	Entrypoint string `toml:"entrypoint"`
 	// Exec holds the arguments that follow the image, in place of the
-	// image's own command. An image that starts the app the way the recipe
-	// needs leaves it out. Each one reaches the program as it is written
+	// image's own command, and that the entrypoint starts with. An image
+	// that starts the app the way the recipe needs leaves it out. Each one reaches the program as it is written
 	// here: brrito does the quoting that a unit file needs, where the
 	// service's exec is in systemd's own syntax.
 	Exec []string `toml:"exec"`
@@ -1535,6 +1540,18 @@ func (r *Recipe) validateImage() error {
 
 	if !slices.Contains(imageOwners, image.Owner) {
 		return errors.New("source.image owner '%s' must be %s, for an image that runs as any user, or %s, for one that takes %s and %s", image.Owner, ImageOwnerUser, ImageOwnerPUID, EnvPUID, EnvPGID)
+	}
+
+	// Quadlet has an Entrypoint key from Podman 5 on, and Ubuntu 24.04
+	// ships 4.9, so the engine hands it to Podman as an argument, bare.
+	if image.Entrypoint != "" && (!rxpMountPath.MatchString(image.Entrypoint) || path.Clean(image.Entrypoint) != image.Entrypoint) {
+		return errors.New("source.image entrypoint '%s' must be the absolute path of a program in the image, such as /bin/sh, with no arguments", image.Entrypoint)
+	}
+
+	// The entrypoint takes the place of the image's whole command, which
+	// the exec then is.
+	if image.Entrypoint != "" && len(image.Exec) == 0 {
+		return errors.New("source.image entrypoint '%s' has no exec to start: an entrypoint takes the place of the image's command, which exec then gives", image.Entrypoint)
 	}
 
 	for n, arg := range image.Exec {

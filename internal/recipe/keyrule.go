@@ -125,6 +125,8 @@ func sourceKeyRules(packages, releases, envNames *KeyRule) map[string]KeyRule {
 		"Image.Owner": {Required: true, Enum: stringsOf(imageOwners)},
 		"Image.Env":   {Keys: envNames},
 
+		"Image.Entrypoint": {Pattern: rxpMountPath},
+
 		"Build.Script":              {Required: true},
 		"Build.Builders":            {Required: true, MinItems: 1, Unique: true, Elem: &KeyRule{Enum: builders}},
 		"BuildContainer.Image":      {Required: true},

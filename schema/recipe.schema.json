@@ -642,6 +642,11 @@
               "description": "Config is where the image keeps the app's config, such as /config. The instance's config directory is mounted there. A path of a dir, a file or a hook stays the one on the machine, where brrito works.\n\n{{config_dir}} mounts the directory at the path it has on the machine, for an app that is told where its config is and that keeps paths of its own in it, as a torrent client does for what it downloads. Such a path then means the same to the app from either source, and to the other apps on the machine. The container's arguments and environment can name the directory then.",
               "type": "string"
             },
+            "entrypoint": {
+              "description": "Entrypoint is the program the container starts in place of the image's own entrypoint, such as /bin/sh, for an image whose entrypoint is the app and that the recipe has to start through a script of its own. It is a path in the image, with no arguments.",
+              "pattern": "^(/[A-Za-z0-9._-]+)+$",
+              "type": "string"
+            },
             "env": {
               "additionalProperties": {
                 "type": "string"
@@ -654,7 +659,7 @@
               "type": "object"
             },
             "exec": {
-              "description": "Exec holds the arguments that follow the image, in place of the image's own command. An image that starts the app the way the recipe needs leaves it out. Each one reaches the program as it is written here: brrito does the quoting that a unit file needs, where the service's exec is in systemd's own syntax.",
+              "description": "Exec holds the arguments that follow the image, in place of the image's own command, and that the entrypoint starts with. An image that starts the app the way the recipe needs leaves it out. Each one reaches the program as it is written here: brrito does the quoting that a unit file needs, where the service's exec is in systemd's own syntax.",
               "items": {
                 "type": "string"
               },

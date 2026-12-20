@@ -1042,6 +1042,19 @@ packages = ["curl", "jq"]
 	assert.Equal(t, []string{"none package ca-certificates", "create package libdemo1", "none package curl", "none package jq"}, summary(plan)[:4])
 }
 
+// An image whose entrypoint is the app starts the recipe's script through
+// an entrypoint of the recipe's, with the arguments after it.
+func TestInstall_Image_Entrypoint(t *testing.T) {
+	e, f, _ := boxEngine(t)
+
+	recipeTOML := strings.Replace(boxRecipe(t), `owner  = "user"`, "owner  = \"user\"\nentrypoint = \"/bin/sh\"", 1)
+	e.recipes = boxCatalog(t, recipeTOML, boxLock)
+
+	_, err := e.Install(t.Context(), boxRequest)
+	require.NoError(t, err)
+	assert.Contains(t, readFile(t, f, boxUnitPath), "Exec=\"--config=/config\" \"--port=7474\" \"--motd=a b\"\nPodmanArgs=--entrypoint=/bin/sh\nPodmanArgs=--stop-timeout=90\n")
+}
+
 // A recipe can have the container see the config directory at the path it
 // has on the machine, so that a path the app keeps means the same from
 // either source.
