@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Install, upgrade, and repair seedbox apps on Debian and Ubuntu from the command line with brrito.">
+  <meta name="theme-color" content="#fff7e7">
+  <title>brrito — A seedbox app installer for Debian and Ubuntu</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23251c23' d='M5 0h8v1h2v2h1v4h-1v3h-2v3h-2v2H9v1H3v-1H1v-4H0V6h1V3h2V2h2z'/%3E%3Cpath fill='%238bbb3b' d='M4 3h2V1h3v2H7v1H4zm7-1h3v2h-3z'/%3E%3Cpath fill='%23ff4d28' d='M8 3h3v2H8z'/%3E%3Cpath fill='%23ffdf94' d='M2 5h12v2h-2v4H9v2H3v-2H2z'/%3E%3Cpath fill='%23251c23' d='M2 6h10v2h-1v1H8V8H6v1H3V8H2zm3 4h4v1H5z'/%3E%3Cpath fill='%23bbc0d4' d='M2 11h2v1h6v2H8v1H4v-1H2z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="main.js" defer></script>
+  <script src="scene.js" defer></script>
+</head>
+<body id="top">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <g id="hare" stroke-width="1.5" stroke-linejoin="round">
+        <path d="M7 18q1-10 18-7l1-2-9-.5q-3-1-1-5 16-1 22 9 2 6-7 9-2 7-7 9-4-1-1-4t-3-2l-4 4q6 3 5 7l-2 2q-4-4-13-7 3-5 1-8-5 3-6-2 1-2 6-2Z"/>
+        <circle cx="33" cy="13" r="1"/>
+        <path d="M7 6h4M4 11h2" stroke-width="3.5" stroke-linecap="round"/>
+      </g>
+      <linearGradient id="ring" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#11d572"/><stop offset=".5" stop-color="#63c3f4"/><stop offset="1" stop-color="#197bd5"/></linearGradient>
+    </defs>
+    <symbol id="wrap" viewBox="0 0 26 32">
+      <g shape-rendering="crispEdges">
+        <path fill="#241c1c" d="M8 0h6v2h3V1h5v2h2v3h2v7h-2v5h-2v5h-2v5h-2v2h-3v2H6v-2H3v-2H1v-6H0V11h2V7h2V5h2V2h2z"/>
+        <path fill="#f9b65d" d="M2 11h4V8h6V6h9v1h3v5h-2v5h-2v5h-2v5h-2v2H6v-1H4v-6H2z"/>
+        <path fill="#ffdc8b" d="M2 11h3V9h5V7h10v3h-2v4h-2v3h-2v4h-2v3H5v-2H2z"/>
+        <path fill="#fff1ba" d="M2 11h4V9h4v2H7v2H5v5H2z"/>
+        <path fill="#994420" d="M4 7h4V5h6V3h4v2h4v4h-7V8H9v1H4z"/>
+        <path fill="#7bb343" d="M6 5h2V2h5v3h-2v2H6zm11-2h4v2h2v2h-5z"/>
+        <path fill="#b5dc4c" d="M8 2h3v2H8z"/>
+        <path fill="#ff5337" d="M13 4h4v3h-4z"/>
+        <path fill="#ca783f" d="M5 9h3v2H5zm13 1h3v2h-3zm1 5h2v2h-2zm-4 3h2v2h-2z"/>
+        <path fill="#231d22" d="M3 12h15v3h-1v2h-5v-2h-2v1H9v1H5v-1H4v-2H3zM8 18h2v1h3v-1h1v2h-1v1H9v-1H8z"/>
+        <path fill="#fff" d="M6 13h2v1H6zm7 0h2v1h-2z"/>
+        <path fill="#655968" d="M3 19h3v2h5v1h5v-2h4v3h-2v5h-2v2H5v-2H3z"/>
+        <path fill="#a6acb8" d="M3 21h3v2h5v1h5v-1h2v3h-3v2H6v-1H3z"/>
+        <path fill="#fff" d="M3 21h2v2h3v2H5v-1H3zm7 3h4v2h-4zm-3 3h2v1H7z"/>
+      </g>
+    </symbol>
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.8-.25.8-.56v-2.16c-3.23.7-3.92-1.37-3.92-1.37-.52-1.35-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.09 1.79 1.21 1.79 1.21 1.03 1.78 2.72 1.27 3.38.98.1-.75.41-1.27.74-1.56-2.58-.3-5.3-1.3-5.3-5.74 0-1.27.45-2.31 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.3 3.2 1.2a11 11 0 0 1 5.83 0c2.22-1.5 3.2-1.2 3.2-1.2.63 1.6.23 2.78.11 3.08.75.81 1.2 1.85 1.2 3.12 0 4.46-2.73 5.44-5.32 5.73.42.36.79 1.07.79 2.16v3.16c0 .31.2.67.8.56A11.6 11.6 0 0 0 12 .7Z"/>
+    </symbol>
+    <symbol id="external" viewBox="0 0 20 20">
+      <path d="M5 15 15 5M5 5h10v10" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+        <rect x="8" y="8" width="13" height="13" rx="2"/>
+        <path d="M4.5 15.5Q3 15.5 3 14V5q0-2 2-2h9q1.5 0 1.5 1.5"/>
+      </g>
+    </symbol>
+    <symbol id="check" viewBox="0 0 24 24">
+      <path d="m4 12 5 5L20 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="container">
+    <a href="#top" class="brand" aria-label="brrito home">
+      <svg aria-hidden="true"><use href="#wrap"/></svg>brrito
+    </a>
+    <nav id="navigation" aria-label="Main">
+      <a href="#apps">Apps</a>
+      <a href="#how-it-works">How it works</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="tools">
+      <button id="theme" type="button" aria-label="Night mode" aria-pressed="false">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10.6 2.8a9.4 9.4 0 1 0 10.5 11.8A8.5 8.5 0 0 1 10.6 2.8Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/>
+          <path fill="currentColor" d="M17 2l1.1 3 3.1 1.1L18.1 7 17 10l-1.1-3L13 6l2.9-1z"/>
+        </svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/>
+          </g>
+        </svg>
+      </button>
+      <a class="button source" href="https://github.com/autobrr/brrito" title="View source on GitHub (repository access required)">
+        <svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="external" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+      <button id="menu" type="button" aria-label="Menu" aria-controls="navigation" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <path d="M3 6h18M3 12h18M3 18h18"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+  <main id="main">
+    <div class="sky">
+      <canvas id="landscape" aria-hidden="true"></canvas>
+      <div class="hero container">
+        <div class="pitch">
+          <h1>The seedbox<br>app installer</h1>
+          <p>Install, upgrade, and repair apps on Debian and Ubuntu from the command line.</p>
+          <div class="actions">
+            <a class="button primary" href="#get-started">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m3 5 7 7-7 7m9 0h9"/>
+              </svg>Get started
+            </a>
+            <a class="button" href="#how-it-works">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 6c-3-2-6-2.5-10-1v14c4-1.5 7-1 10 1 3-2 6-2.5 10-1V5c-4-1.5-7-1-10 1Zm0 0v14"/>
+              </svg>How it works
+            </a>
+          </div>
+        </div>
+      </div>
+      <button type="button" id="cheer" aria-label="Give the burrito on the servers heart eyes" hidden>
+        <canvas aria-hidden="true" width="112" height="126"></canvas>
+        <svg viewBox="0 0 112 126" shape-rendering="crispEdges" aria-hidden="true">
+          <g fill="#34313a">
+            <path class="led" d="M25 85h2v2h-2zM72 111h2v2h-2z"/>
+            <path class="led" d="M25 98h2v2h-2zM72 85h2v2h-2z"/>
+          </g>
+          <g class="hearts">
+            <path fill="#2d2833" d="M33 31h13v9H33zm22 0h14v9H55z"/>
+            <defs><g id="heart">
+              <path fill="#ff5642" d="M1 0h3v1h1v1h1V1h1V0h3v1h1v4h-1v1H9v1H8v1H7v1H6v1H5V9H4V8H3V7H2V6H1V5H0V1h1z"/>
+              <path fill="#ffb289" d="M1 1h3v1H2v1H1z"/>
+            </g></defs>
+            <use href="#heart" x="34" y="31"/>
+            <use href="#heart" x="56" y="31"/>
+            <use href="#heart" class="spark" x="12" y="18"/>
+            <use href="#heart" class="spark" x="92" y="9"/>
+          </g>
+        </svg>
+      </button>
+    </div>
+    <section id="apps" class="container">
+      <h2 class="label">Supported apps</h2>
+      <div class="apps">
+        <a data-recipe="qbittorrent" data-description="BitTorrent client with a web UI" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="19" fill="#4384ce" stroke="#2965ac" stroke-width="1.5"/>
+            <path d="M17.5 14v18m0-12a5.4 6 0 1 0-10.8 0 5.4 6 0 0 0 10.8 0Z" fill="none" stroke="#c9eaff" stroke-width="2.3"/>
+            <path d="M22 8v18m0-6a5.4 6 0 1 0 10.8 0A5.4 6 0 0 0 22 20Z" fill="none" stroke="#fff" stroke-width="2.3"/>
+          </svg>
+          qBittorrent
+        </a>
+        <a data-recipe="autobrr" data-description="Download automation" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#hare" fill="#e1f1ff" stroke="#367ebf"/></svg>
+          autobrr
+        </a>
+        <a data-recipe="sonarr" data-description="TV series manager" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="20" fill="#e6eaef"/>
+            <path d="M4 8 8 4l3 3q9 8 18 0l3-3 4 4-3 3q-8 9 0 18l3 3-4 4-3-3q-9-8-18 0l-3 3-4-4 3-3q8-9 0-18Z" fill="#3b4054"/>
+            <circle cx="20" cy="20" r="6" fill="#00c9f9"/>
+            <path d="m6 6 8 8m12 12 8 8M6 34l8-8M26 14l8-8" stroke="#00c9f9" stroke-width=".8"/>
+          </svg>
+          Sonarr
+        </a>
+        <a data-recipe="radarr" data-description="Movie manager" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <path fill="var(--radarr)" d="M3 32V7C3 1 8-2 14 2l21 12q5 3 3 9-1-3-5-5L11 5q-4-2-4 2v28q-4 0-4-3Zm2 5q3 1 6-1l24-14q3 4-2 7L15 39Q9 42 5 37Z"/>
+            <path fill="#ffc12a" d="M13 12v16l14-8Z"/>
+          </svg>
+          Radarr
+        </a>
+        <a data-recipe="prowlarr" data-description="Indexer manager" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="20" fill="#e96107"/>
+            <circle cx="20" cy="20" r="16" fill="#ffe2c9"/>
+            <path d="M32 19Q31 8 23 8q-2 0-2-3" fill="none" stroke="#b64113" stroke-width="3" stroke-linecap="round"/>
+            <path d="M8 24q12-22 27-4l-5 5Z" fill="#e55b1c"/>
+            <g fill="#8e311c"><circle cx="11" cy="16" r="2.3"/><circle cx="26" cy="16" r="2.3"/></g>
+            <path d="M10 23q0-9 9-9t9 9Z" fill="#fa6525"/>
+            <path d="m15 16 4-2 4 2m-6 1.5 2-1 2 1" fill="none" stroke="#9f3719" stroke-width="1.4"/>
+            <g fill="#fff"><circle cx="15" cy="20" r="4"/><circle cx="23" cy="20" r="4"/></g>
+            <g fill="#351b1e"><circle cx="16" cy="20" r="1.5"/><circle cx="22" cy="20" r="1.5"/></g>
+            <path fill="#f6a275" d="M7 23h24v8a16 16 0 0 1-24-1z"/>
+            <path fill="#923219" d="m17 21 2 2 2-2Zm10 5 1.6-2 1.6 2h-1v2H28v-2Z"/>
+          </svg>
+          Prowlarr
+        </a>
+        <a data-recipe="qui" data-description="Web UI for qBittorrent" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="11" fill="#131313"/>
+            <use href="#hare" transform="translate(4 3) scale(.81)" fill="#363636" stroke="#eee"/>
+          </svg>
+          qui
+        </a>
+        <a data-recipe="nginx" data-description="Reverse proxy managed by apt" href="#how-it-works">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <path fill="#069644" d="M20 0 37.5 10v20L20 40 2.5 30V10z"/>
+            <path d="M13 29V11l14 18V11" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </svg>
+          nginx
+        </a>
+        <a data-recipe="caddy" data-description="Reverse proxy with built-in TLS" href="#how-it-works">
+          <svg viewBox="0 0 40 40" fill="none" stroke-width="3" aria-hidden="true">
+            <path d="M12 23v-7h15v12h-7m-5-12v-5a4.5 4.5 0 1 1 9 0v5" stroke="#17b33d" stroke-linejoin="round"/>
+            <path d="M6 30C-7 16 16-9 33 9m2 5c6 12-10 29-23 21" stroke="url(#ring)"/>
+            <g stroke="#54b8ef"><circle cx="34" cy="12" r="2.8"/><circle cx="9" cy="31" r="4.2"/><path d="m12 28 8-6m9-5 3-3"/></g>
+          </svg>
+          Caddy
+        </a>
+      </div>
+    </section>
+    <section class="guide" id="how-it-works">
+      <div class="container split">
+        <div>
+          <h2>How it works</h2>
+          <p>Each app has a recipe that tells brrito which files and systemd services to set up. <span class="interactive">Choose an app and an action to see the command.</span></p>
+          <div class="choices" hidden>
+            <label for="app">App</label>
+            <select id="app"></select>
+            <label for="action">Action</label>
+            <select id="action">
+              <option value="install">Preview install</option>
+              <option value="status">Check status</option>
+              <option value="logs">Read logs</option>
+              <option value="upgrade">Preview upgrade</option>
+              <option value="repair">Repair</option>
+            </select>
+          </div>
+        </div>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <i aria-hidden="true"></i>
+            <span>Command preview</span>
+          </div>
+          <div class="example" aria-live="polite" aria-atomic="true">
+            <div class="app-info">
+              <h3 id="app-title">qBittorrent</h3>
+              <p id="description">BitTorrent client with a web UI</p>
+            </div>
+            <div class="snippet">
+              <code id="command">sudo ./bin/brrito <span class="verb">install</span> <span class="name">qbittorrent</span> <span class="flag">--dry-run</span></code>
+              <button type="button" aria-label="Copy command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+            <p id="hint">Show the plan without changing your machine. Omit --dry-run to install.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="get-started" class="container split">
+      <div>
+        <h2>Get started</h2>
+        <p>On Debian or Ubuntu, you’ll need Git, Make, sudo, and the Go version in <a href="https://github.com/autobrr/brrito/blob/main/go.mod">go.mod</a>.</p>
+        <p class="note"><strong>Early development</strong>You need repository access to build brrito. Commands and file locations may change.</p>
+        <svg class="desk" aria-hidden="true" viewBox="0 0 113 65" shape-rendering="crispEdges">
+          <path fill="#d0804c" opacity=".35" d="M4 58h9v-2h80v-1h12v2h6v2h-9v2H58v2H8v-2H4z"/>
+          <path fill="#291f26" d="M22 6h47v2h5v2h4v34h-3v3h-4v4h-5v5H25v-7h-4v-2h-3V9h2V7h2z"/>
+          <path fill="#907769" d="M64 8h5v2h4v2h3v31h-3v2h-4v2h-5zM27 47h41v6H27z"/>
+          <path fill="#57414a" d="M68 14h2v9h-2zm4 1h2v9h-2zM28 49h38v2H28zm38-8h10v2h-3v2h-7z"/>
+          <path fill="#ebd7af" d="M22 8h41v2h2v35h-2v2H22v-2h-2V10h2z"/>
+          <path fill="#fff9da" d="M22 8h41v2H22v34h-2V10h2z"/>
+          <path fill="#b79980" d="M22 45h40v-2h1V10h2v35h-2v2H22zM25 12h35v24H23V14h2z"/>
+          <path fill="#fff8d9" d="M25 36h33V15h3v23H25z"/>
+          <path fill="#271f29" d="M27 13h29v2h3v19h-2v2H26v-2h-2V15h3zM44 41h16v2H44zm-20-1h6v4h-6z"/>
+          <path fill="#20484a" d="M28 16h26v1h2v15h-2v2H28v-2h-2V18h2z"/>
+          <path fill="#38706a" d="M29 17h9v1h-7v2h-3v4h-1v-5h2zM52 32h2v-4h1v5h-3z"/>
+          <path fill="#acff96" d="M32 21h3v2h3v3h-3v2h-3v-2h2v-3h-2zm8 5h7v2h-7zM26 41h3v2h-3z"/>
+          <path fill="#291f26" d="M16 50h44v2h2v2h2v2h2v5h-2v1H8v-6h2v-2h2v-2h4z"/>
+          <path fill="#baa391" d="M16 52h43v2h2v2h2v2h1v2H10v-3h2v-2h2v-1h2z"/>
+          <path fill="#fff2cb" d="M16 52h43v2h1v2h2v2H10v-1h2v-2h2v-1h2z"/>
+          <path stroke="#846f6d" stroke-width="2" stroke-dasharray="3 1" d="M17 53h39m-41 3h10m23 0h11"/>
+          <path fill="#846f6d" d="M27 55h19v2H27z"/>
+          <path fill="#291f26" d="M88 25h2v-2h5v2h2v13h2v-7h2v-2h3v2h2v9h-2v2h-7v4H87v-4h-5v-2h-2v-7h2v-2h3v2h1v4h2z"/>
+          <path fill="#58874a" d="M90 26h5v14h6v-9h3v9h-2v1h-7v5h-6v-6h-7v-7h2v6h6z"/>
+          <path fill="#b7da60" d="M90 26h4v2h-2v16h-2zm11 5h2v7h-2zm-19 2h2v5h-2z"/>
+          <path fill="#2c2128" d="M82 44h21v7h-2v6h-2v2H86v-2h-2v-6h-2z"/>
+          <path fill="#e67342" d="M84 46h17v3H84zm2 5h13v6H86z"/>
+          <path fill="#ffd68c" d="M84 46h13v1H86v2h-2zm2 5h3v5h-3z"/>
+          <path fill="#a74430" d="M98 47h3v2h-3zm-12 4h13v6h-4v-4h-9z"/>
+          <path fill="#fd8142" d="M6 18h2v4h4v2H8v4H6v-4H2v-2h4zm76-9h2v3h3v2h-3v3h-2v-3h-3v-2h3zM11 12h2v2h-2zm83 10h3v3h-3z"/>
+          <path fill="#ff4c33" d="M89 21h3v2h3v2h-6z"/>
+        </svg>
+      </div>
+      <ol>
+        <li>
+          <h3>Build from source</h3>
+          <div class="snippet">
+            <code>git clone https://github.com/autobrr/brrito.git
+cd brrito
+make build
+./bin/brrito version</code>
+            <button type="button" aria-label="Copy build commands"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+          </div>
+        </li>
+        <li>
+          <h3>Preview your setup</h3>
+          <p>Choose an owner, apps, and an optional proxy. Review the generated config and plan without changing your machine.</p>
+          <div class="snippet">
+            <code>sudo ./bin/brrito init <span class="flag">--dry-run</span></code>
+            <button type="button" aria-label="Copy preview command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+          </div>
+        </li>
+        <li>
+          <h3>Install when you’re ready</h3>
+          <p>Repeat setup without <code>--dry-run</code>. Confirm the plan to write <code>/etc/brrito/brrito.toml</code> and apply it.</p>
+          <div class="snippet">
+            <code>sudo ./bin/brrito init</code>
+            <button type="button" aria-label="Copy setup command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+          </div>
+        </li>
+      </ol>
+    </section>
+    <section id="faq" class="container split">
+      <div>
+        <h2>FAQ</h2>
+        <a class="text-link" href="https://github.com/autobrr/brrito#usage">Read the docs <svg aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+      <div>
+        <details>
+          <summary>Which systems does brrito support?</summary>
+          <p>brrito runs on Debian and Ubuntu with systemd. It needs root access to set up services. By default, your apps run as the user who called sudo.</p>
+        </details>
+        <details>
+          <summary>Can I run two copies of the same app?</summary>
+          <p>Give the second instance its own name with <code>sudo ./bin/brrito install autobrr --name autobrr2</code>. brrito picks a free port. A machine can have one proxy, either nginx or Caddy.</p>
+        </details>
+        <details>
+          <summary>Can I reuse a setup on another machine?</summary>
+          <p>Copy your config to <code>/root/brrito.toml</code> on the new machine. Only root should own and write it. Check that the app users exist, then preview the plan with <code>sudo ./bin/brrito apply --config /root/brrito.toml --dry-run</code>. The file describes your apps and settings. You’ll need to move app data separately.</p>
+        </details>
+        <details>
+          <summary>What happens when I remove an app?</summary>
+          <p><code>brrito remove</code> keeps your config and data by default. Only add <code>--purge</code> if you want to delete them too.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="container">
+      <a class="brand" href="#top" aria-label="brrito home"><svg aria-hidden="true"><use href="#wrap"/></svg>brrito</a>
+      <a href="https://github.com/autobrr/brrito/blob/main/LICENSE">AGPL-3.0-or-later</a>
+      <a href="https://github.com/autobrr/brrito">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+    </div>
+  </footer>
+  <span class="feedback" role="status"></span>
+</body>
+</html>
