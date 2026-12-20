@@ -65,8 +65,10 @@ type planner struct {
 	base *suite
 	// provider is the recipe of the container runtime.
 	provider string
-	sel      selection
-	why      []string
+	// recipes are the recipes that load at the head, by name.
+	recipes recipeList
+	sel     selection
+	why     []string
 }
 
 // makePlan makes the plan of an input.
@@ -80,6 +82,7 @@ func makePlan(in input) (*plan, error) {
 		in:       in,
 		head:     head,
 		provider: providerOf(in.head.recipes),
+		recipes:  loadAll(in.head.recipes),
 		sel: selection{
 			recipes:         map[string]map[string]bool{runtimeNative: {}, runtimeContainer: {}},
 			tests:           map[string]map[string]bool{runtimeNative: {}, runtimeContainer: {}},
@@ -107,7 +110,7 @@ func makePlan(in input) (*plan, error) {
 	case in.full:
 		p.because("the whole matrix runs, as the nightly does")
 
-		jobs = append(slices.Clone(nightlyJobs), p.packBuilds(p.buildTests(), nil)...)
+		jobs = append(p.expectCatalog(nightlyJobs), p.packBuilds(p.buildTests(), nil)...)
 	case !in.diff:
 		p.because("there is no diff to plan from, so the engine matrix runs with every build")
 
@@ -234,7 +237,7 @@ func (p *planner) selectRecipe(app string) {
 
 // selectRuntime runs a recipe's tests on a runtime. A run held to a recipe
 // no test lists would run nothing and pass, so such a recipe runs nothing
-// there. TestUpgrade does not count: what it runs depends on the lock.
+// there. A catalog test's subtest of the recipe counts.
 func (p *planner) selectRuntime(runtime, app string, selected bool) {
 	switch {
 	case !selected:
@@ -252,11 +255,11 @@ func (p *planner) hasImage(app string) bool {
 	return err == nil && r != nil && r.Source.Image != nil
 }
 
-// listedOn reports whether a test of a runtime lists a recipe, other than a
-// catalog test.
+// listedOn reports whether a run of a runtime held to a recipe runs a test:
+// one that lists the recipe, or a catalog test's subtest about it.
 func (p *planner) listedOn(runtime, app string) bool {
 	return slices.ContainsFunc(p.head.sorted(), func(t *suiteTest) bool {
-		return t.runsOn(runtime) && slices.Contains(t.Recipes, app)
+		return t.runsOn(runtime) && (slices.Contains(t.Recipes, app) || len(p.subtests(t, runtime, map[string]bool{app: true})) > 0)
 	})
 }
 
@@ -343,7 +346,7 @@ func (p *planner) jobs() []job {
 	var jobs []job
 
 	if p.sel.engine {
-		jobs = append(jobs, engineJobs...)
+		jobs = append(jobs, p.expectCatalog(engineJobs)...)
 	}
 
 	jobs = append(jobs, p.runtimeJobs(runtimeNative)...)
@@ -386,15 +389,15 @@ type held struct {
 }
 
 // hold works out the run of a runtime: the tests that list a selected
-// recipe, a catalog test when any recipe is selected, and the selected
-// tests. A selected test that lists none of the recipes adds the first it
-// lists, and -run then keeps the tests of that recipe out.
+// recipe, a catalog test that has a subtest about one, and the selected
+// tests. A selected test that lists none of the recipes adds one it lists,
+// and -run then keeps the tests of that recipe out.
 func (p *planner) hold(runtime string) held {
 	recipes := maps.Clone(p.sel.recipes[runtime])
 	h := held{tests: map[string]*suiteTest{}}
 
 	for _, t := range p.head.sorted() {
-		if t.runsOn(runtime) && (t.Catalog && len(recipes) > 0 || slices.ContainsFunc(t.Recipes, func(r string) bool { return recipes[r] })) {
+		if t.runsOn(runtime) && (len(p.subtests(t, runtime, recipes)) > 0 || slices.ContainsFunc(t.Recipes, func(r string) bool { return recipes[r] })) {
 			h.tests[t.Name] = t
 		}
 	}
@@ -415,7 +418,7 @@ func (p *planner) hold(runtime string) held {
 		narrow = true
 
 		if !slices.ContainsFunc(t.Recipes, func(r string) bool { return recipes[r] }) {
-			recipes[t.Recipes[0]] = true
+			recipes[p.quietRecipe(runtime, t.Recipes, h)] = true
 		}
 	}
 
@@ -427,21 +430,44 @@ func (p *planner) hold(runtime string) held {
 	return h
 }
 
-// expect returns the tests a run of a runtime must pass on every release:
-// every test it runs, each of which passes on every release of its runtime
-// that a recipe's job runs on. A test of both runtimes is expected by its
-// subtest of the runtime. A catalog test is not, since what it runs depends
-// on the lock.
-func expect(runtime string, h held) string {
+// quietRecipe picks the recipe a selected test adds to a run so that it
+// runs: the first it lists that brings in no subtest of a catalog test the
+// run already has, since -run cannot keep such a subtest out. TestInit adds
+// nginx, whose package TestRecipe does not test, and not qui. With none
+// such, it is the first.
+func (p *planner) quietRecipe(runtime string, listed []string, h held) string {
+	for _, name := range listed {
+		quiet := true
+
+		for _, t := range h.tests {
+			if len(p.subtests(t, runtime, map[string]bool{name: true})) > 0 {
+				quiet = false
+			}
+		}
+
+		if quiet {
+			return name
+		}
+	}
+
+	return listed[0]
+}
+
+// expect returns the tests a run of a runtime must pass on each release of
+// a group: every test it runs, each of which passes on every release of its
+// runtime that a recipe's job runs on. A test of both runtimes is expected
+// by its subtest of the runtime, and a catalog test by its subtest of each
+// recipe it runs that installs on every release of the group.
+func (p *planner) expect(runtime string, h held, group []release) string {
 	var names []string
 
 	add := func(t *suiteTest) {
 		switch {
-		case t == nil || t.Catalog || !t.runsOn(runtime):
-		case t.EachSource && runtime == runtimeNative:
-			names = append(names, t.Name+"/prebuilt")
+		case t == nil || !t.runsOn(runtime):
+		case t.Catalog:
+			names = append(names, p.subtestNames(t, runtime, h.held(), group)...)
 		case t.EachSource:
-			names = append(names, t.Name+"/image")
+			names = append(names, t.Name+"/"+sourceOf(runtime))
 		default:
 			names = append(names, t.Name)
 		}
@@ -454,6 +480,16 @@ func expect(runtime string, h held) string {
 	slices.Sort(names)
 
 	return strings.Join(names, " ")
+}
+
+// held returns the recipes the run is held to, as a set.
+func (h held) held() map[string]bool {
+	set := make(map[string]bool, len(h.recipes))
+	for _, name := range h.recipes {
+		set[name] = true
+	}
+
+	return set
 }
 
 // runtimeJobs packs the run of a runtime into jobs of several releases each.
@@ -472,13 +508,17 @@ func (p *planner) runtimeJobs(runtime string) []job {
 	var total, longest float64
 
 	for _, t := range h.tests {
-		m := minutesOf(t, runtime, len(h.recipes))
-		total += m
+		// Each subtest of a catalog test runs beside the others.
+		m, n := minutesOf(t, runtime), 1
+		if t.Catalog {
+			n = len(p.subtests(t, runtime, h.held()))
+		}
+
+		total += m * float64(n)
 		longest = max(longest, m)
 	}
 
 	perRelease := releaseMinutes + max(longest, total/parallelTests)
-	expect := expect(runtime, h)
 
 	jobs := make([]job, 0, len(rels))
 
@@ -490,7 +530,7 @@ func (p *planner) runtimeJobs(runtime string) []job {
 			Runtimes:   runtime,
 			Recipes:    strings.Join(h.recipes, ","),
 			Run:        h.run,
-			Expect:     expect,
+			Expect:     p.expect(runtime, h, group),
 			E2ETimeout: strconv.Itoa(recipeE2ETimeout) + "m",
 			Timeout:    len(group)*recipeE2ETimeout + 10,
 			Minutes:    roundMinutes(jobMinutes + float64(len(group))*perRelease),
@@ -513,7 +553,7 @@ func (p *planner) refusalJobs() []job {
 	}
 
 	test := ownTest(p.provider, "")
-	perRelease := releaseMinutes + minutesOf(&suiteTest{Name: test}, runtimeContainer, 1)
+	perRelease := releaseMinutes + minutesOf(&suiteTest{Name: test}, runtimeContainer)
 
 	return []job{{
 		Name:       releaseNames(rels, ""),

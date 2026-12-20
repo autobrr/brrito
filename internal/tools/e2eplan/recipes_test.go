@@ -7,12 +7,13 @@ import (
 )
 
 const (
-	sonarrPrebuiltSHA = "c63c8e96cb7ac10291e9e011bdf64b94783fb1c5bcb6398804621fc56858c9b4"
-	sonarrImageDigest = "sha256:791e14bcd492ce0db21f05800a72b1a42db211946ca502e3d155b655914a9d35"
-	qbittorrentSource = "5b97c28f890a86788288cbcdf2b1f587e4804c8383f97e0f7aa8c5f2f4e2af68"
-	qtbaseURL         = "qt/6.10/6.10.3/submodules/qtbase-everywhere-src-6.10.3.tar.xz"
-	qtbaseSHA         = "383dc907816338f0cba72088a524c07458dfc69ce684ca9132fcc4fe91c24b0b"
-	otherSHA          = "0000000000000000000000000000000000000000000000000000000000000000"
+	sonarrPrebuiltSHA   = "c63c8e96cb7ac10291e9e011bdf64b94783fb1c5bcb6398804621fc56858c9b4"
+	rtorrentPrebuiltSHA = "c6c4347e856555c93759b9c075934d5968f566342aa07e323d9b8f97610c445d"
+	sonarrImageDigest   = "sha256:791e14bcd492ce0db21f05800a72b1a42db211946ca502e3d155b655914a9d35"
+	qbittorrentSource   = "5b97c28f890a86788288cbcdf2b1f587e4804c8383f97e0f7aa8c5f2f4e2af68"
+	qtbaseURL           = "qt/6.10/6.10.3/submodules/qtbase-everywhere-src-6.10.3.tar.xz"
+	qtbaseSHA           = "383dc907816338f0cba72088a524c07458dfc69ce684ca9132fcc4fe91c24b0b"
+	otherSHA            = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
 func TestDiffRecipe(t *testing.T) {

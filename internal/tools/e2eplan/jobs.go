@@ -125,8 +125,12 @@ const (
 // testMinutes is what a test takes on one release, by runtime, from the
 // jobs of #100 on Debian 13 and Ubuntu 22.04 natively and Ubuntu 24.04 in
 // containers. A test of both runtimes is its prebuilt subtest natively and
-// its image subtest in containers. The plan only packs jobs by it, so a test
-// left out takes defaultTestMinute.
+// its image subtest in containers, and a catalog test is its subtest of one
+// recipe. The plan only packs jobs by it, so a test left out takes
+// defaultTestMinute.
+//
+// TestRecipe has not run in CI yet. Its minutes are runs on the Podman
+// stand-in, where a recipe took 1 to 2.5 minutes a source.
 var testMinutes = map[string]map[string]float64{
 	"TestApply":                {runtimeNative: 0.6},
 	"TestApplyImage":           {runtimeContainer: 0.9},
@@ -151,6 +155,7 @@ var testMinutes = map[string]map[string]float64{
 	"TestQbittorrent":          {runtimeNative: 1.6, runtimeContainer: 2.3},
 	"TestQui":                  {runtimeNative: 0.3, runtimeContainer: 0.7},
 	"TestRadarr":               {runtimeNative: 0.7, runtimeContainer: 1.1},
+	"TestRecipe":               {runtimeNative: 2.0, runtimeContainer: 2.4},
 	"TestRoute":                {runtimeNative: 0.9},
 	"TestRouteApps":            {runtimeNative: 1.5},
 	"TestRouteAppsCaddy":       {runtimeNative: 1.4},
@@ -162,26 +167,13 @@ var testMinutes = map[string]map[string]float64{
 	"TestSwitchProxy":          {runtimeNative: 2.5},
 	"TestTLS":                  {runtimeNative: 1.5},
 	"TestTransmission":         {runtimeNative: 0.7},
-	"TestUpgrade":              {runtimeNative: 3.1, runtimeContainer: 2.7},
 	"TestVersion":              {runtimeNative: 0.2},
 }
 
-// catalogRecipeMinutes is what a catalog test takes for each recipe it is
-// held to, on top of its machine, up to what it takes for all of them.
-const (
-	catalogMinutes       = 0.5
-	catalogRecipeMinutes = 0.4
-)
-
-func minutesOf(t *suiteTest, runtime string, held int) float64 {
-	full, ok := testMinutes[t.Name][runtime]
-	if !ok {
-		full = defaultTestMinute
+func minutesOf(t *suiteTest, runtime string) float64 {
+	if m, ok := testMinutes[t.Name][runtime]; ok {
+		return m
 	}
 
-	if t.Catalog {
-		return min(full, catalogMinutes+catalogRecipeMinutes*float64(held))
-	}
-
-	return full
+	return defaultTestMinute
 }

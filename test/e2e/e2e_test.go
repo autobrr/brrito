@@ -12,7 +12,8 @@
 //	BRRITO_E2E_BUILDER host or container is the builder a test that compiles uses
 //	BRRITO_E2E_KEEP    1 keeps the instance of a failed test for inspection
 //	BRRITO_E2E_RECIPES recipes, by commas or spaces, that hold the run to the tests that list one
-//	BRRITO_E2E_EXPECT  tests, by commas or spaces, that each have to pass, or the run fails
+//	BRRITO_E2E_EXPECT  tests, by commas or spaces, that each have to pass, or the run fails;
+//	                   native:<test> expects one only in a run of that runtime
 //
 // Each test lists the recipes it installs with uses, first thing. A run held
 // to recipes leaves out the tests that list none of them, and the engine
@@ -252,7 +253,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
-	if missed := notPassed(fields(os.Getenv(envExpect))); len(missed) > 0 {
+	if missed := notPassed(expected()); len(missed) > 0 {
 		fmt.Fprintf(os.Stderr, "%s names tests that did not pass: %s\n", envExpect, strings.Join(missed, ", "))
 
 		code = 1
@@ -289,6 +290,30 @@ func checkHeld() error {
 	}
 
 	return nil
+}
+
+// expected returns the tests BRRITO_E2E_EXPECT names for this run. A CI job
+// of two runtimes runs them one after the other with the same list, so a
+// name may carry the runtime it is expected in, as
+// native:TestRecipe/prebuilt/sonarr. A run of every runtime expects them all.
+func expected() []string {
+	held := os.Getenv(envRuntime)
+
+	var names []string
+
+	for _, name := range fields(os.Getenv(envExpect)) {
+		if runtime, test, ok := strings.Cut(name, ":"); ok {
+			if held != "" && held != runtime {
+				continue
+			}
+
+			name = test
+		}
+
+		names = append(names, name)
+	}
+
+	return names
 }
 
 // notPassed returns the tests of names that did not pass, each with how it

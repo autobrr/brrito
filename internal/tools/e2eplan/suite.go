@@ -39,7 +39,9 @@ type suiteTest struct {
 	// an engine test, which lists none, and for a catalog test.
 	Recipes []string
 	// Catalog marks a test that lists its recipes in a subtest per recipe of
-	// the catalog, as TestUpgrade does. A run held to any recipe runs it.
+	// the catalog, as TestRecipe does. With EachSource, the subtest of a
+	// recipe is <test>/<source>/<recipe>, and it counts as the recipe's own
+	// test on the runtime of the source.
 	Catalog bool
 	// EachSource marks a test that runs once per source, a subtest each:
 	// prebuilt on the native runtime and image on the container runtime.
@@ -342,7 +344,7 @@ func (ix *suiteIndexer) test(file string, fn *ast.FuncDecl) (*suiteTest, error) 
 		}
 
 		t.Recipes = recipes
-	} else if reached["func uses"] {
+	} else if reached["func uses"] || reached["func usesAbout"] {
 		t.Catalog = true
 	}
 
