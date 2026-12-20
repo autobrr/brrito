@@ -118,21 +118,32 @@ const CapNetBindService = "CAP_NET_BIND_SERVICE"
 // Recipe is one app as recipe.toml declares it, with its lock file and its
 // templates loaded.
 type Recipe struct {
-	Schema      int    `toml:"schema"`
-	Name        string `toml:"name"`
+	// Schema is the version of the recipe format. A recipe of a version
+	// this brrito does not read is refused before any other key is read.
+	Schema int `toml:"schema"`
+	// Name is the app's, in lowercase letters, digits and hyphens. An
+	// instance has it as its name unless the user gives another.
+	Name string `toml:"name"`
+	// Description says in one line what the app is. brrito recipe list and
+	// brrito init show it.
 	Description string `toml:"description"`
-	Homepage    string `toml:"homepage"`
+	// Homepage is the app's site, an http or https URL.
+	Homepage string `toml:"homepage"`
 	// Provides names what the app is to other apps, such as "proxy", and
 	// Requires what it cannot run without. They are names of capabilities and
 	// never of recipes, so that another app can stand in.
 	Provides []string `toml:"provides"`
+	// Requires names the capabilities the app cannot run without, each
+	// provided by another app of the machine.
 	Requires []string `toml:"requires"`
 	// Unsupported names the releases the app does not install on, each with
 	// the reason, which ends the refusal a user reads. It is for an app the
 	// release cannot run, such as one whose package there is too old. A key
 	// with a dot goes in quotes, as in apt.release.
 	Unsupported map[string]string `toml:"unsupported"`
-	Inputs      map[string]Input  `toml:"inputs"`
+	// Inputs are the values the user can set at install, by name, with --set
+	// or in brrito.toml. A template gets one as {{inputs.<name>}}.
+	Inputs map[string]Input `toml:"inputs"`
 	// Variants are build options the user chooses, such as the libtorrent
 	// line of a torrent client. Each value picks another artifact.
 	Variants map[string]Variant `toml:"variants"`
@@ -147,14 +158,22 @@ type Recipe struct {
 	// goes in apt.release.
 	Release map[string]map[string]string `toml:"release"`
 	// Apt lists the packages from the distro's repos that the app needs.
-	Apt    *Apt   `toml:"apt"`
+	Apt *Apt `toml:"apt"`
+	// Source lists the ways to obtain the app: a download, an image, a
+	// build, or a package of the distro.
 	Source Source `toml:"source"`
 	// User makes the app one of the machine's that brrito downloads: it has
 	// no owner, and runs as a user of its own that brrito makes.
-	User    *User    `toml:"user"`
-	Dirs    []Dir    `toml:"dir"`
-	Files   []File   `toml:"file"`
-	Data    *Data    `toml:"data"`
+	User *User `toml:"user"`
+	// Dirs are the directories brrito makes for an instance, below its
+	// config directory.
+	Dirs []Dir `toml:"dir"`
+	// Files are the files brrito writes for an instance from the recipe's
+	// templates, below its config directory.
+	Files []File `toml:"file"`
+	Data  *Data  `toml:"data"`
+	// Service is how the app runs: the command brrito writes a unit around,
+	// or the unit its package ships.
 	Service *Service `toml:"service"`
 	Health  *Health  `toml:"health"`
 	// Route is how a proxy reaches the app. An instance gets a route when a
@@ -190,14 +209,22 @@ const (
 	InputTypeInstance InputType = "instance"
 )
 
+// inputTypes are the types an input can have, in the order a message names
+// them.
+var inputTypes = []InputType{InputTypeString, InputTypePort, InputTypeInstance}
+
 func (t InputType) String() string {
 	return string(t)
 }
 
 // Input is a value the user can set at install.
 type Input struct {
-	Type        InputType `toml:"type"`
-	Description string    `toml:"description"`
+	// Type is what the value is: a string, a port, or the name of another
+	// instance of the same owner.
+	Type InputType `toml:"type"`
+	// Description says what the input sets. brrito init shows it as the
+	// help of its question.
+	Description string `toml:"description"`
 	// Default is what the input is when the user does not set it. An input
 	// without one is required, except a port: the engine picks a free one.
 	// For a port the default is a preference, and the engine takes the next
@@ -230,8 +257,11 @@ func (i Input) DefaultString() (string, bool) {
 // Variant is a build option. The lock has an artifact per value, and the
 // user picks one with --set like an input.
 type Variant struct {
-	Description string   `toml:"description"`
-	Values      []string `toml:"values"`
+	// Description says in one line what the choice is. brrito init shows
+	// it as the help of its question.
+	Description string `toml:"description"`
+	// Values lists the choices, and the lock has an artifact for each.
+	Values []string `toml:"values"`
 	// Default is required, so an install never has to ask. A variant added
 	// to a recipe defaults to the build the recipe shipped before: instances
 	// installed until then are taken to run it.
@@ -243,6 +273,7 @@ type Variant struct {
 // app reads, such as the hash of a password, so the value itself need never
 // be in a file the app's user can read.
 type Secret struct {
+	// Description says in one line what the secret is.
 	Description string `toml:"description"`
 	// Form is what a template gets. Parse fills in plain when the recipe
 	// names none.
@@ -269,6 +300,8 @@ func (s Secret) Generate() string {
 // when the user names none. A recipe can offer a download, an image and a
 // build side by side. A package is an app's one source.
 type Source struct {
+	// Default is the kind of source an install takes when the user names
+	// none, one the recipe declares.
 	Default  string    `toml:"default"`
 	Prebuilt *Prebuilt `toml:"prebuilt"`
 	Image    *Image    `toml:"image"`
@@ -323,6 +356,10 @@ const (
 	FormatBinary = "binary"
 )
 
+// prebuiltFormats are the formats of a download, in the order a message
+// names them.
+var prebuiltFormats = []string{FormatTarGz, FormatBinary}
+
 // Prebuilt is a ready-made download per architecture, pinned in the lock file.
 type Prebuilt struct {
 	// Format is how every download in the lock holds the app. Parse fills in
@@ -360,6 +397,9 @@ const (
 	// and PGID, for an image whose init switches to that user itself.
 	ImageOwnerPUID ImageOwner = "puid"
 )
+
+// imageOwners are the ways an owner can reach an image's app.
+var imageOwners = []ImageOwner{ImageOwnerUser, ImageOwnerPUID}
 
 // The variables brrito sets for an image that takes its user from them.
 const (
@@ -423,9 +463,14 @@ type User struct {
 	Home string `toml:"home"`
 }
 
+// Dir is a directory brrito makes for an instance, owned by the instance's
+// owner.
 type Dir struct {
+	// Path starts with {{config_dir}}, the instance's config directory, or
+	// is that directory itself.
 	Path string `toml:"path"`
-	Perm Perm   `toml:"perm"`
+	// Perm is the directory's permission, 0755 unless set.
+	Perm Perm `toml:"perm"`
 }
 
 // Data names what an app keeps that a newer version may change so that the
@@ -447,11 +492,18 @@ const (
 	FileModeManaged FileMode = "managed"
 )
 
+// fileModes are the modes a file can have, in the order a message names
+// them.
+var fileModes = []FileMode{FileModeSeed, FileModeManaged}
+
 func (m FileMode) String() string {
 	return string(m)
 }
 
+// File is a file brrito writes for an instance from a template of the
+// recipe, owned by the instance's owner.
 type File struct {
+	// Path is below {{config_dir}}, the instance's config directory.
 	Path string `toml:"path"`
 	// Template is the path of the file's template inside the recipe.
 	Template string `toml:"template"`
@@ -459,10 +511,16 @@ type File struct {
 	// value is escaped. Parse takes it from a .toml, .xml or .json path when the
 	// recipe names none.
 	Format FileFormat `toml:"format"`
-	Mode   FileMode   `toml:"mode"`
-	Perm   Perm       `toml:"perm"`
+	// Mode says who keeps the file: seed writes it once and leaves it to
+	// the app, and managed has brrito report and repair what drifts.
+	Mode FileMode `toml:"mode"`
+	// Perm is the file's permission, 0644 unless set. A file that holds a
+	// secret needs one that keeps all but its owner out, such as 0600.
+	Perm Perm `toml:"perm"`
 }
 
+// Service is how the app runs under systemd, from any source but an image,
+// which runs in a container.
 type Service struct {
 	// Exec is the command line that starts the app in the foreground. brrito
 	// writes a unit around it.
@@ -607,6 +665,10 @@ const (
 	// certificates.
 	ProxyCaddy ProxyType = "caddy"
 )
+
+// proxyTypes are the kinds of proxy brrito drives, in the order a message
+// names them.
+var proxyTypes = []ProxyType{ProxyNginx, ProxyCaddy}
 
 // The names a proxy's recipe gives the login in front of the routes.
 const (
@@ -1125,6 +1187,10 @@ func (i Input) validate() error {
 		return errors.New("ask needs a description of one line, which brrito init shows with the question")
 	}
 
+	if !slices.Contains(inputTypes, i.Type) {
+		return errors.New("unknown type '%s': must be %s", i.Type, orList(inputTypes))
+	}
+
 	switch i.Type {
 	case InputTypeString:
 		if _, isString := i.Default.(string); i.Default != nil && !isString {
@@ -1144,8 +1210,6 @@ func (i Input) validate() error {
 		}
 	case InputTypeInstance:
 		return i.validateInstanceDefault()
-	default:
-		return errors.New("unknown type '%s': must be string, port or instance", i.Type)
 	}
 
 	return nil
@@ -1300,15 +1364,13 @@ func (r *Recipe) validatePrebuilt() error {
 		return errors.New("source.prebuilt lists no bins")
 	}
 
-	switch r.Source.Prebuilt.Format {
-	case FormatTarGz:
-	case FormatBinary:
-		// The download becomes the one bin, under the bin's name.
-		if bins := r.Source.Prebuilt.Bins; len(bins) != 1 || strings.Contains(bins[0], "/") {
-			return errors.New("source.prebuilt format binary takes one bin, the file name the download gets")
-		}
-	default:
-		return errors.New("source.prebuilt format '%s' is not tar.gz or binary", r.Source.Prebuilt.Format)
+	if !slices.Contains(prebuiltFormats, r.Source.Prebuilt.Format) {
+		return errors.New("source.prebuilt format '%s' is not %s", r.Source.Prebuilt.Format, orList(prebuiltFormats))
+	}
+
+	// The download becomes the one bin, under the bin's name.
+	if bins := r.Source.Prebuilt.Bins; r.Source.Prebuilt.Format == FormatBinary && (len(bins) != 1 || strings.Contains(bins[0], "/")) {
+		return errors.New("source.prebuilt format binary takes one bin, the file name the download gets")
 	}
 
 	return checkBins("source.prebuilt", "the download", r.Source.Prebuilt.Bins)
@@ -1385,7 +1447,7 @@ func (r *Recipe) validateImage() error {
 		return errors.New("variant '%s' has the name of the setting every app from an image takes", SetDataRoot)
 	}
 
-	if image.Owner != ImageOwnerUser && image.Owner != ImageOwnerPUID {
+	if !slices.Contains(imageOwners, image.Owner) {
 		return errors.New("source.image owner '%s' must be %s, for an image that runs as any user, or %s, for one that takes %s and %s", image.Owner, ImageOwnerUser, ImageOwnerPUID, EnvPUID, EnvPGID)
 	}
 
@@ -1652,8 +1714,8 @@ func (r *Recipe) validateFiles() error {
 
 		seen[file.Path] = struct{}{}
 
-		if file.Mode != FileModeSeed && file.Mode != FileModeManaged {
-			return errors.New("file '%s' has mode '%s': must be seed or managed", file.Path, file.Mode)
+		if !slices.Contains(fileModes, file.Mode) {
+			return errors.New("file '%s' has mode '%s': must be %s", file.Path, file.Mode, orList(fileModes))
 		}
 
 		if err := r.validateFileTemplate(file); err != nil {
@@ -1730,18 +1792,15 @@ func (r *Recipe) validateFileTemplate(file File) error {
 		return errors.New("file '%s' holds a secret, so it needs a perm that keeps all but its owner out, such as \"0600\"", file.Path)
 	}
 
-	switch file.Format {
-	case FileFormatTOML, FileFormatXML, FileFormatQtINI, FileFormatJSON:
-	case FileFormatText:
-		// brrito knows no escape for the file's syntax, so nothing of an
-		// instance goes into it.
-		if len(names) > 0 {
-			return errors.New("file '%s' has format text, which takes no value, and its template uses {{%s}}", file.Path, names[0])
-		}
-	case "":
-		return errors.New("file '%s' needs a format, since brrito takes one only from .toml, .xml and .json: toml, xml, qt-ini, json or text", file.Path)
-	default:
-		return errors.New("file '%s' has format '%s': must be toml, xml, qt-ini, json or text", file.Path, file.Format)
+	switch {
+	case file.Format == "":
+		return errors.New("file '%s' needs a format, since brrito takes one only from .toml, .xml and .json: %s", file.Path, orList(fileFormats))
+	case !slices.Contains(fileFormats, file.Format):
+		return errors.New("file '%s' has format '%s': must be %s", file.Path, file.Format, orList(fileFormats))
+	// brrito knows no escape for the file's syntax, so nothing of an
+	// instance goes into it.
+	case file.Format == FileFormatText && len(names) > 0:
+		return errors.New("file '%s' has format text, which takes no value, and its template uses {{%s}}", file.Path, names[0])
 	}
 
 	if err := file.Format.checkPlacements(content, r.plain); err != nil {
@@ -2149,6 +2208,10 @@ func (r *Recipe) validateProxy() error {
 // validateProxyType checks that the recipe runs its kind of proxy the way
 // brrito drives that kind.
 func (r *Recipe) validateProxyType() error {
+	if !slices.Contains(proxyTypes, r.Proxy.Type) {
+		return errors.New("invalid proxy type '%s': must be %s", r.Proxy.Type, orList(proxyTypes))
+	}
+
 	switch r.Proxy.Type {
 	case ProxyNginx:
 		if !r.Packaged() || r.Service == nil {
@@ -2160,8 +2223,6 @@ func (r *Recipe) validateProxyType() error {
 		if r.User == nil || r.Service == nil || r.Service.Reload == "" || !r.Service.Notify {
 			return errors.New("proxy of type %s needs a [user] and a service with reload and notify, which brrito has it read its config with", ProxyCaddy)
 		}
-	default:
-		return errors.New("invalid proxy type '%s': must be %s or %s", r.Proxy.Type, ProxyNginx, ProxyCaddy)
 	}
 
 	return nil

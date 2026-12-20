@@ -1,0 +1,206 @@
+{
+  "$id": "https://raw.githubusercontent.com/autobrr/brrito/main/schema/lock.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "A versions.lock: every version of an app brrito can install, and each download, image and build source of it, pinned by its hash.",
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "Schema is the version of the lock format. A lock of a version this brrito does not read is refused before any other key is read.",
+      "type": "integer"
+    },
+    "version": {
+      "description": "Versions lists the newest first, and Newest takes the first that has a build.",
+      "items": {
+        "additionalProperties": false,
+        "description": "LockVersion is one version of the app, with what each kind of source installs it from.",
+        "properties": {
+          "build": {
+            "description": "Builds holds the sources of one build per set of variant values. A build is of every architecture, and a source that differs by architecture names its own.",
+            "items": {
+              "additionalProperties": false,
+              "description": "LockBuild is what one build compiles: its sources, each pinned by its hash.",
+              "properties": {
+                "source": {
+                  "description": "Sources are the downloads the build starts from, in the order the build gets them.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "BuildSource is one download a build starts from: a tarball it unpacks and compiles, or a Python wheel it installs.",
+                    "properties": {
+                      "arch": {
+                        "anyOf": [
+                          {
+                            "const": ""
+                          },
+                          {
+                            "enum": [
+                              "amd64",
+                              "arm64"
+                            ]
+                          }
+                        ],
+                        "description": "Arch limits the source to one architecture, for a download that holds compiled code, such as a wheel with a C extension. A build then lists the name once for each architecture. Empty is every architecture.",
+                        "type": "string"
+                      },
+                      "builder": {
+                        "anyOf": [
+                          {
+                            "const": ""
+                          },
+                          {
+                            "enum": [
+                              "container",
+                              "host"
+                            ]
+                          }
+                        ],
+                        "description": "Builder limits the source to one builder, such as a library that the container builder compiles and the host builder takes from apt. Empty is every builder.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Name is how the script finds the source, as BRRITO_SRC_<NAME>, and the directory the recipe's patches of it are in.",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "description": "SHA256 is the hash of the download, in lowercase hex.",
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      "url": {
+                        "description": "URL is a .tar.gz, .tar.xz, .tar.bz2 or .whl over https. A git checkout is not taken: a tag can move, and a file's sha256 cannot.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "url",
+                      "sha256"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "variants": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Variants holds a value for every variant the recipe declares, and is empty for a recipe without any.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "image": {
+            "description": "Images holds one image per set of variant values, for the architectures it is built for. A version may have a download and no image, or an image and no download.",
+            "items": {
+              "additionalProperties": false,
+              "description": "LockImage is one image, pinned by its digest.",
+              "properties": {
+                "arch": {
+                  "description": "Arch lists the architectures the image is built for.",
+                  "items": {
+                    "enum": [
+                      "amd64",
+                      "arm64"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "digest": {
+                  "description": "Digest names the content, as sha256 and 64 hex characters. It is the digest of the index when the image has one, from which the container runtime picks the machine's platform. An install goes by it alone and asks no registry what the tag points at.",
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "image": {
+                  "description": "Image is the reference with its tag, such as ghcr.io/autobrr/autobrr:v1.92.0. The tag is for people to read.",
+                  "type": "string"
+                },
+                "variants": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Variants holds a value for every variant the recipe declares, and is empty for a recipe without any.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "arch",
+                "image",
+                "digest"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "prebuilt": {
+            "description": "Prebuilt holds one artifact per architecture and set of variant values. A version may lack some: upstream does not build every variant of every version.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Artifact is one download, pinned by its hash.",
+              "properties": {
+                "arch": {
+                  "description": "Arch is the architecture the download is for, as Go names it.",
+                  "enum": [
+                    "amd64",
+                    "arm64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "description": "SHA256 is the hash of the download, in lowercase hex.",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "URL is where the download is, over https.",
+                  "type": "string"
+                },
+                "variants": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Variants holds a value for every variant the recipe declares, and is empty for a recipe without any.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "arch",
+                "url",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Version is the app's version as upstream names it, such as 4.0.14. The store names a directory after it.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "version"
+  ],
+  "title": "brrito versions.lock",
+  "type": "object"
+}

@@ -32,6 +32,10 @@ const (
 	FileFormatJSON FileFormat = "json"
 )
 
+// fileFormats are the formats a file can have, in the order a message names
+// them.
+var fileFormats = []FileFormat{FileFormatTOML, FileFormatXML, FileFormatQtINI, FileFormatJSON, FileFormatText}
+
 func (f FileFormat) String() string {
 	return string(f)
 }

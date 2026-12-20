@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 
 	"github.com/autobrr/brrito/pkg/errors"
@@ -57,14 +58,27 @@ func (f Form) String() string {
 	return string(f)
 }
 
+// forms are the forms brrito can make, in the order a message names them.
+var forms = []Form{FormPlain, FormQBittorrentPBKDF2, FormBcrypt, FormDelugeSHA1}
+
+// Forms returns every form brrito can make. Validate refuses any other, and
+// the JSON Schema of a recipe lists these.
+func Forms() []Form {
+	return slices.Clone(forms)
+}
+
 // Validate refuses a form this brrito cannot make.
 func (f Form) Validate() error {
-	switch f {
-	case FormPlain, FormQBittorrentPBKDF2, FormBcrypt, FormDelugeSHA1:
+	if slices.Contains(forms, f) {
 		return nil
-	default:
-		return errors.New("unknown form '%s': must be plain, qbittorrent-pbkdf2, bcrypt or deluge-sha1", f)
 	}
+
+	names := make([]string, len(forms))
+	for n, form := range forms {
+		names[n] = string(form)
+	}
+
+	return errors.New("unknown form '%s': must be %s or %s", f, strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
 }
 
 // DefaultLength is how many characters Generate makes for a recipe that names

@@ -23,6 +23,7 @@ sudo brrito secret qbittorrent             # print generated secrets for an app
 sudo brrito gc                             # remove what no installed app uses
 brrito recipe list                         # the apps this brrito can install, as any user
 brrito recipe lint ./recipes/sonarr        # check a recipe directory, for recipe authors
+brrito recipe schema lock                  # the JSON Schema of versions.lock, for editors and tools
 ```
 
 ## Interactive setup (`brrito init`)
