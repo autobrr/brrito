@@ -108,7 +108,12 @@ type ManifestBuild struct {
 	// Definition is the hash over the recipe's script and its patches
 	// that applied.
 	Definition string `json:"definition"`
-	Builder    string `json:"builder"`
+	// Identity is the hash the build is published by, the same on every
+	// architecture, which build.Identity gives again from brrito's main for
+	// a release that is current. A build with patches of the user's has
+	// none, and neither has one the store held already: see identityOf.
+	Identity string `json:"identity,omitzero"`
+	Builder  string `json:"builder"`
 	// Image is the builder image of a container build, by digest, and
 	// Release the release a host build was compiled against.
 	Image   string           `json:"image,omitzero"`
@@ -560,6 +565,7 @@ func newManifest(spec *build.Spec, res build.Result, file string, packed store.P
 			ID:         res.ID,
 			Hash:       spec.Hash(),
 			Definition: record.Definition,
+			Identity:   identityOf(spec, res.Built),
 			Builder:    record.Builder,
 			Image:      record.Image,
 			Release:    record.Release,
@@ -576,4 +582,19 @@ func newManifest(spec *build.Spec, res build.Result, file string, packed store.P
 	}
 
 	return m
+}
+
+// identityOf is the identity a build's manifest carries, which says the
+// archive was compiled from what the identity is over. A build with patches
+// of the user's has none, since it is not the recipe's build. Nor has one
+// this run took from the store: the store keys a build by its hash, which
+// leaves the packages out, so a build compiled before a package was added is
+// taken as it is and would carry an identity of packages it never had.
+// autobrr/brrito-builds publishes only what a run compiled.
+func identityOf(spec *build.Spec, built bool) string {
+	if len(spec.Patches) > 0 || !built {
+		return ""
+	}
+
+	return spec.Identity()
 }

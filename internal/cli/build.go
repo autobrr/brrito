@@ -28,8 +28,17 @@ recipe, the version, the variant values and the architecture:
                           reads it
   <name>.manifest.json    what went into the build: its sources, the hash of
                           the recipe's script and patches, the builder image,
-                          the sha256 of each program, and the brrito that ran
-                          it
+                          the build's identity, the sha256 of each program,
+                          and the brrito that ran it
+
+The identity is a hash over the version, the script, the recipe's patches,
+the sources, bins and variants, the builder image's digest or the host
+release, and the build's packages. It leaves out the architecture, so the
+amd64 and arm64 builds of one version have the same identity. A published
+build is current while the lock on brrito's main gives its manifest's
+identity. A build with --set patches has no identity, since it is not the
+recipe's build, and neither has one taken from the store, which may have
+been compiled with other packages.
 
 The build runs in a container with no network, which needs Podman, and its
 program runs on every release. With --set builder=host it runs on the machine
@@ -46,10 +55,10 @@ Build compiles for the machine it runs on. --arch is there for a script to
 say what it expects: one that is not the machine's is refused.
 
 --output=json prints the result as the last line when the build is done:
-the paths of the three files, the archive's sha256 and size, the build's id,
-and whether this run compiled it or took it from the store. A run that
-compiles prints a build and a built event before it, a line each, as an
-install does.
+the paths of the three files, the archive's sha256 and size, the build's id
+and identity, and whether this run compiled it or took it from the store. A
+run that compiles prints a build and a built event before it, a line each,
+as an install does.
 
 The build is kept in brrito's store. An instance of the same version,
 variants, builder and patches then installs without compiling, and a second
@@ -141,6 +150,10 @@ func CommandBuild(a *app) *cobra.Command {
 type builtJSON struct {
 	// ID is the build's name in the store.
 	ID string `json:"id"`
+	// Identity is what the build is published by, the same on every
+	// architecture. It is empty for a build with patches of the user's,
+	// and for one taken from the store.
+	Identity string `json:"identity,omitzero"`
 	// Compiled is false for a build the store held already, which was
 	// written out as it was.
 	Compiled bool `json:"compiled"`
@@ -157,6 +170,7 @@ type builtJSON struct {
 func newBuiltJSON(export *engine.Export) builtJSON {
 	return builtJSON{
 		ID:       export.Manifest.Build.ID,
+		Identity: export.Manifest.Build.Identity,
 		Compiled: export.Built,
 		Log:      export.Log,
 		Archive:  export.Archive,

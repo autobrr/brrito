@@ -124,6 +124,7 @@ cd out && sha256sum --check *.sha256
     "id": "5.3.1-2e492b2f896f",
     "hash": "<sha256 over everything that went into the build>",
     "definition": "<sha256 over the recipe's build script and its patches>",
+    "identity": "<sha256 the build is published by, the same on amd64 and arm64>",
     "builder": "container",
     "image": "docker.io/library/alpine@sha256:<digest>",
     "sources": [
@@ -141,6 +142,7 @@ cd out && sha256sum --check *.sha256
 | `format`, `bins` | What a `prebuilt` source for the archive names |
 | `build.id` | The build's directory name in brrito's store. Two builds with the same ID had the same inputs |
 | `build.definition` | Changes when the recipe's build script or one of its applied patches changes |
+| `build.identity` | What a published build is known by. A hash over the version, the sources, the build script, the recipe's applied patches, the bins, the variants, the builder image's digest or the host release, and the build's packages. The architecture is not part of it, so the amd64 and arm64 builds of one version have the same identity. Left out when the build has your own patches, and when it was written out from brrito's store, which may hold a build compiled with other packages |
 | `build.image` | The builder image by digest. Container builds only |
 | `build.release` | The release the program is linked to, such as `debian-13`. Host builds only |
 | `build.patches` | Your own patches from `--set patches`, each with its source, file name and sha256. Left out when there are none |
@@ -157,6 +159,7 @@ With `--output json`, the last line `brrito build` prints is the result:
 ```json
 {
   "id": "5.3.1-2e492b2f896f",
+  "identity": "<sha256, as in the manifest>",
   "compiled": true,
   "log": "/var/lib/brrito/builds/qbittorrent/5.3.1-2e492b2f896f.log",
   "archive": "/home/ze0s/out/qbittorrent-5.3.1-libtorrent-2.1-amd64.tar.gz",
@@ -167,7 +170,7 @@ With `--output json`, the last line `brrito build` prints is the result:
 }
 ```
 
-- `compiled` is `false` when the build was already in brrito's store and was written out from there. `log` is then left out.
+- `compiled` is `false` when the build was already in brrito's store and was written out from there. `log` and `identity` are then left out.
 - The paths are absolute.
 - A run that compiles prints two lines before the result, `{"type":"build",…}` when the compile starts and `{"type":"built",…}` when it ends, as `brrito install` does. Read the last line: `brrito build … --output json | tail -n 1`.
 - A build that fails prints no result. The error goes to standard error.
