@@ -1206,7 +1206,7 @@ func TestStore_Add_InvalidArtifact(t *testing.T) {
 		{name: "version_dots", change: func(a *Artifact) { a.Version = ".." }, wantErr: "version '..'"},
 		{name: "sha256_uppercase", change: func(a *Artifact) { a.SHA256 = strings.ToUpper(a.SHA256) }, wantErr: "sha256 must be 64 lowercase hex characters"},
 		{name: "sha256_short", change: func(a *Artifact) { a.SHA256 = a.SHA256[:40] }, wantErr: "sha256 must be 64 lowercase hex characters"},
-		{name: "format_empty", change: func(a *Artifact) { a.Format = "" }, wantErr: "unknown format '': must be tar.gz or binary"},
+		{name: "format_empty", change: func(a *Artifact) { a.Format = "" }, wantErr: "unknown format '': must be tar.gz, tar.xz or binary"},
 		{name: "format_zip", change: func(a *Artifact) { a.Format = "zip" }, wantErr: "unknown format 'zip'"},
 		{name: "binary_two_bins", change: func(a *Artifact) { a.Format = FormatBinary }, wantErr: "a binary download has one bin, the file name it gets: [autobrr autobrrctl]"},
 		{name: "binary_bin_in_a_directory", change: func(a *Artifact) { a.Format, a.Bins = FormatBinary, []string{"bin/autobrr"} }, wantErr: "a binary download has one bin"},

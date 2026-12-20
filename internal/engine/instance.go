@@ -148,7 +148,10 @@ type instance struct {
 	format   store.Format
 	// bins are the executables in the artifact, from the recipe or, for a
 	// version its lock no longer lists, from what state recorded.
-	bins   []string
+	bins []string
+	// extras are the downloads the artifact holds beside its own, from the
+	// lock or, as bins, from what state recorded.
+	extras []store.Extra
 	inputs map[string]string
 	// values are the template variables.
 	values map[string]string
@@ -291,6 +294,10 @@ func (e *Engine) setValues(i *instance) {
 	if !i.contained() {
 		i.values[recipe.VarBin] = filepath.Join(e.link(i.key), "bin")
 		i.values[recipe.VarFiles] = filepath.Join(e.link(i.key), "files")
+
+		for _, name := range i.recipe.Source.ExtraNames() {
+			i.values[recipe.VarExtra(name)] = filepath.Join(e.link(i.key), store.ExtraDir(name))
+		}
 	}
 
 	for name, value := range i.inputs {
@@ -813,20 +820,59 @@ func (e *Engine) useCustom(i *instance, rawURL, sha256 string) error {
 	i.bins = i.recipe.Source.Prebuilt.Bins
 	i.format = store.Format(i.recipe.Source.Prebuilt.Format)
 
-	if i.recorded == nil {
+	if i.recorded != nil {
+		running, err := e.recordedArtifact(i.recorded)
+		if err != nil {
+			return err
+		}
+
+		if running != nil && running.URL == rawURL && running.SHA256 == sha256 && hasExtras(i.recipe, running.Extras) {
+			i.bins, i.format, i.extras = running.Bins, running.Format, running.Extras
+
+			return nil
+		}
+	}
+
+	return e.customExtras(i)
+}
+
+// customExtras gives a new custom build the extras of the newest download
+// the lock pins for the machine and the variants. The user gives the app's
+// build alone, and the extras are programs of their own, which upstream
+// does not build for each version of the app.
+func (e *Engine) customExtras(i *instance) error {
+	names := i.recipe.Source.ExtraNames()
+	if len(names) == 0 {
 		return nil
 	}
 
-	running, err := e.recordedArtifact(i.recorded)
-	if err != nil {
-		return err
+	newest, ok := i.recipe.Lock.Newest(recipe.SourcePrebuilt, e.arch, i.variants)
+	if !ok {
+		return errors.Invalid("recipe %s runs with %s, which its lock pins beside each download, and it has no %s download%s to take them from", i.recipe.Name, strings.Join(names, " and "), e.arch, withVariants(i.variants))
 	}
 
-	if running != nil && running.URL == rawURL && running.SHA256 == sha256 {
-		i.bins, i.format = running.Bins, running.Format
-	}
+	artifact, _ := newest.Artifact(e.arch, i.variants)
+	i.extras = storeExtras(i.recipe, artifact)
 
 	return nil
+}
+
+// storeExtras returns the extras of a download of the lock as the store
+// keeps them, with the formats the recipe gives them.
+func storeExtras(r *recipe.Recipe, artifact recipe.Artifact) []store.Extra {
+	if len(artifact.Extra) == 0 {
+		return nil
+	}
+
+	extras := make([]store.Extra, 0, len(artifact.Extra))
+
+	for _, extra := range artifact.Extra {
+		// Parse held the lock to the extras the recipe names.
+		format := r.Source.Prebuilt.Extra[extra.Name].Format
+		extras = append(extras, store.Extra{Name: extra.Name, URL: extra.URL, SHA256: extra.SHA256, Format: store.Format(format)})
+	}
+
+	return extras
 }
 
 // checkURL holds a custom build to what the store can fetch and state can
@@ -867,6 +913,7 @@ func (i *instance) storeArtifact() store.Artifact {
 		SHA256:  i.artifact.SHA256,
 		Format:  i.format,
 		Bins:    i.bins,
+		Extras:  i.extras,
 	}
 }
 
@@ -941,6 +988,7 @@ func (e *Engine) usePinned(i *instance, version recipe.LockVersion) (bool, error
 
 	i.artifact, i.bins = artifact, i.recipe.Source.Prebuilt.Bins
 	i.format = store.Format(i.recipe.Source.Prebuilt.Format)
+	i.extras = storeExtras(i.recipe, artifact)
 
 	return true, nil
 }
@@ -1148,10 +1196,28 @@ func (e *Engine) keepRunning(i *instance) (bool, error) {
 		return true, e.keepBuilt(i, running)
 	}
 
+	// A recipe that has since named an extra starts the app with it, and
+	// the build stored before has none.
+	if !hasExtras(i.recipe, running.Extras) {
+		return false, nil
+	}
+
 	i.artifact = recipe.Artifact{URL: running.URL, SHA256: running.SHA256}
-	i.bins, i.format = running.Bins, running.Format
+	i.bins, i.format, i.extras = running.Bins, running.Format, running.Extras
 
 	return true, nil
+}
+
+// hasExtras reports whether a stored artifact holds every extra the recipe
+// names, which its templates may point at.
+func hasExtras(r *recipe.Recipe, extras []store.Extra) bool {
+	for _, name := range r.Source.ExtraNames() {
+		if !slices.ContainsFunc(extras, func(extra store.Extra) bool { return extra.Name == name }) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // recordedImage returns the image of the version state says the instance

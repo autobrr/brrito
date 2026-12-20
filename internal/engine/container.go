@@ -47,7 +47,7 @@ Wants=network-online.target
 Image={{image}}
 ContainerName={{container}}
 Network=host
-{{timezone}}{{user}}{{volumes}}{{environment}}{{exec}}PodmanArgs=--stop-timeout={{stop}}
+{{timezone}}{{user}}{{volumes}}{{environment}}{{exec}}{{entrypoint}}PodmanArgs=--stop-timeout={{stop}}
 
 [Service]
 Restart=always
@@ -169,6 +169,12 @@ func (i *instance) quadletText(zoned bool) (string, error) {
 		return "", err
 	}
 
+	// The recipe checked the path, which needs no quoting.
+	entrypoint := ""
+	if image.Entrypoint != "" {
+		entrypoint = "PodmanArgs=--entrypoint=" + image.Entrypoint + "\n"
+	}
+
 	uid, gid := strconv.Itoa(i.owner.UID), strconv.Itoa(i.owner.GID)
 
 	// An image that runs as any user starts as the owner. One that switches
@@ -197,6 +203,7 @@ func (i *instance) quadletText(zoned bool) (string, error) {
 		"volumes":     i.volumes(),
 		"environment": environment,
 		"exec":        exec,
+		"entrypoint":  entrypoint,
 		"stop":        strconv.Itoa(containerStop),
 		"timeout":     strconv.Itoa(unitStop),
 	})

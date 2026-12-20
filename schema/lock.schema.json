@@ -156,6 +156,36 @@
                   ],
                   "type": "string"
                 },
+                "extra": {
+                  "description": "Extra holds one download for each extra the recipe's prebuilt source names, for the same architecture, which the app runs with.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "ArtifactExtra is one extra download of an artifact, pinned by its hash.",
+                    "properties": {
+                      "name": {
+                        "description": "Name is the extra of the recipe's prebuilt source it is.",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "description": "SHA256 is the hash of the download, in lowercase hex.",
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      "url": {
+                        "description": "URL is where the download is, over https.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "url",
+                      "sha256"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "sha256": {
                   "description": "SHA256 is the hash of the download, in lowercase hex.",
                   "pattern": "^[0-9a-f]{64}$",

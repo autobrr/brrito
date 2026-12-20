@@ -2,7 +2,6 @@ package store
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"io"
 	"io/fs"
@@ -44,11 +43,23 @@ func (s *Store) unpack(ctx context.Context, a Artifact, archive, dir string) (er
 	if a.Format == FormatBinary {
 		err = s.place(archive, filepath.Join(partial, filesDir, a.Bins[0]))
 	} else {
-		err = s.extract(ctx, a, archive, filepath.Join(partial, filesDir))
+		err = s.extract(ctx, a.Format, archive, filepath.Join(partial, filesDir), a.Bins)
 	}
 
 	if err != nil {
 		return errors.Wrap(err, "could not unpack: %s", a.URL)
+	}
+
+	for _, extra := range a.Extras {
+		root := filepath.Join(partial, ExtraDir(extra.Name))
+
+		if err = s.files.MkdirAll(root, dirMode); err != nil {
+			return errors.Wrap(err, "could not unpack: %s", extra.URL)
+		}
+
+		if err = s.extract(ctx, extra.Format, s.archive(extra.SHA256), root, nil); err != nil {
+			return errors.Wrap(err, "could not unpack: %s", extra.URL)
+		}
 	}
 
 	if err = s.linkBins(a.Bins, partial, "download"); err != nil {
@@ -82,7 +93,9 @@ func (s *Store) place(download, name string) error {
 	return nil
 }
 
-func (s *Store) extract(ctx context.Context, a Artifact, archive, root string) error {
+// extract unpacks a tar archive of a format into root. A file named as one
+// of bins is made executable.
+func (s *Store) extract(ctx context.Context, format Format, archive, root string, bins []string) error {
 	file, err := s.files.Open(archive)
 	if err != nil {
 		return errors.Wrap(err, "could not read archive")
@@ -90,16 +103,23 @@ func (s *Store) extract(ctx context.Context, a Artifact, archive, root string) e
 
 	defer file.Close()
 
-	gz, err := gzip.NewReader(file)
-	if err != nil {
-		return errors.Wrap(err, "could not read archive")
+	compression := CompressionGzip
+	if format == FormatTarXz {
+		compression = CompressionXz
 	}
 
-	defer gz.Close()
+	r, err := decompress(file, compression)
+	if err != nil {
+		return err
+	}
 
-	e := newExtraction(s.files, root, a.Bins)
+	if closer, ok := r.(io.Closer); ok {
+		defer closer.Close()
+	}
 
-	return e.run(ctx, gz)
+	e := newExtraction(s.files, root, bins)
+
+	return e.run(ctx, r)
 }
 
 func newExtraction(files machine, root string, bins []string) *extraction {

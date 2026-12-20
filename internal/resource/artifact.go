@@ -56,6 +56,10 @@ type Artifact struct {
 	// existed has none, and that download was a tar.gz.
 	Format store.Format `json:"format"`
 	Bins   []string     `json:"bins"`
+	// Extras are the downloads the artifact holds beside its own. State
+	// from before they existed has none, and so does every artifact of a
+	// recipe that declares none.
+	Extras []store.Extra `json:"extras,omitzero"`
 	// Dir is the artifact's directory in the store. State keeps it so that
 	// what an instance uses can be told without its recipe.
 	Dir string `json:"dir"`
@@ -143,6 +147,7 @@ func NewArtifact(files artifactFiles, artifacts artifactStore, link string, a st
 		SHA256:  a.SHA256,
 		Format:  a.Format,
 		Bins:    a.Bins,
+		Extras:  a.Extras,
 		Dir:     artifacts.Dir(a),
 		files:   files,
 		store:   artifacts,
@@ -247,6 +252,7 @@ func (a *Artifact) fetch(ctx context.Context) (string, error) {
 		SHA256:  a.SHA256,
 		Format:  a.Format,
 		Bins:    a.Bins,
+		Extras:  a.Extras,
 	})
 	if err != nil {
 		return "", errors.Wrap(err, "could not store artifact: %s %s", a.App, a.Version)

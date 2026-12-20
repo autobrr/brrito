@@ -58,6 +58,7 @@ const (
 const (
 	prefixInput   = "inputs."
 	prefixVariant = "variants."
+	prefixExtra   = "extra."
 	prefixSecret  = "secrets."
 	// prefixConfigDirOf starts the variable that holds the config directory
 	// of the instance an instance input names.
@@ -88,6 +89,13 @@ func VarConfigDirOf(input string) string {
 // follows the rule for a recipe's name.
 func IsInstanceName(name string) bool {
 	return rxpRecipeName.MatchString(name)
+}
+
+// VarExtra is the name of the variable that holds the directory an extra
+// download of the installed version is unpacked in. It is root's and anyone
+// reads it, as {{files}} is.
+func VarExtra(name string) string {
+	return prefixExtra + name
 }
 
 // VarVariant is the name of the variable that holds a variant's value.

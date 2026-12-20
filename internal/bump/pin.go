@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -18,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/autobrr/brrito/internal/host"
 	"github.com/autobrr/brrito/internal/recipe"
@@ -95,6 +97,11 @@ var architectures = []string{"amd64", "arm64"}
 func (j *job) pinPrebuilt(ctx context.Context, c *candidate) ([]recipe.Artifact, []PrebuiltPin, error) {
 	spec := j.up.PrebuiltOf(c.track)
 
+	extras, err := j.pickExtras(ctx, spec)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	var (
 		artifacts []recipe.Artifact
 		pins      []PrebuiltPin
@@ -111,12 +118,98 @@ func (j *job) pinPrebuilt(ctx context.Context, c *candidate) ([]recipe.Artifact,
 			}
 
 			pin.Variants = variantsOf(combo)
+			artifact := recipe.Artifact{Arch: arch, Variants: pin.Variants, URL: pin.URL, SHA256: pin.SHA256}
+
+			for _, name := range slices.Sorted(maps.Keys(spec.Extra)) {
+				extra, picked := spec.Extra[name], extras[name]
+				values := upstream.Values{Version: picked.version, Tag: picked.name, Variants: combo}
+
+				extraPin, err := j.pinDownload(ctx, extra.Track(), extra.Prebuilt(), picked, values, arch)
+				if err != nil {
+					return nil, nil, errors.Wrap(err, "extra %s %s", name, picked.version)
+				}
+
+				pin.Extras = append(pin.Extras, ExtraPin{Name: name, Version: picked.version, PrebuiltPin: extraPin})
+				artifact.Extra = append(artifact.Extra, recipe.ArtifactExtra{Name: name, URL: extraPin.URL, SHA256: extraPin.SHA256})
+			}
+
 			pins = append(pins, pin)
-			artifacts = append(artifacts, recipe.Artifact{Arch: arch, Variants: pin.Variants, URL: pin.URL, SHA256: pin.SHA256})
+			artifacts = append(artifacts, artifact)
 		}
 	}
 
 	return artifacts, pins, nil
+}
+
+// pickExtras takes the release of each extra a new version is pinned with:
+// the newest the extra's match takes that has been out for its wait. It is
+// picked once per run, so every download of the version has the same.
+func (j *job) pickExtras(ctx context.Context, spec *upstream.Prebuilt) (map[string]*tag, error) {
+	picked := make(map[string]*tag, len(spec.Extra))
+
+	for _, name := range slices.Sorted(maps.Keys(spec.Extra)) {
+		t := spec.Extra[name].Track()
+
+		tg, err := j.pickExtra(ctx, t)
+		if err != nil {
+			return nil, errors.Wrap(err, "extra %s", name)
+		}
+
+		picked[name] = tg
+	}
+
+	return picked, nil
+}
+
+// pickExtra finds the newest release of an extra's track that is past its
+// wait, a page at a time. Releases with the same numbers, such as a
+// packaging revision upstream writes after a dash, go by upstream's order,
+// which lists the newest first.
+func (j *job) pickExtra(ctx context.Context, t *upstream.Track) (*tag, error) {
+	var young []string
+
+	for page := 1; page <= maxPages; page++ {
+		tags, more, err := j.page(ctx, t, page)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not read the releases of %s", t.Repo)
+		}
+
+		var taken []*tag
+
+		for _, listed := range tags {
+			tg := *listed
+			if takes(j.r, t, &tg) {
+				taken = append(taken, &tg)
+			}
+		}
+
+		slices.SortStableFunc(taken, func(a, b *tag) int { return compareVersions(b.version, a.version) })
+
+		for _, tg := range taken {
+			published, err := j.published(ctx, t, tg)
+			if err != nil {
+				return nil, errors.Wrap(err, "could not tell when %s came out", tg.name)
+			}
+
+			if age := j.now().Sub(published); age < t.WaitOr() {
+				young = append(young, fmt.Sprintf("%s is %s old", tg.version, age.Round(time.Hour)))
+
+				continue
+			}
+
+			return tg, nil
+		}
+
+		if !more {
+			break
+		}
+	}
+
+	if len(young) > 0 {
+		return nil, errors.Wrap(errMissing, "%s has no release past its wait of %s: %s", t.Repo, t.WaitOr(), strings.Join(young, ", "))
+	}
+
+	return nil, errors.New("%s has no release that match '%s' takes", t.Repo, t.Match)
 }
 
 // variantsOf is a set of variant values as the lock holds it: nil for a

@@ -130,6 +130,10 @@ func probesOf(v recipe.LockVersion, kind string) []probe {
 	case recipe.SourcePrebuilt:
 		for _, a := range v.Prebuilt {
 			probes = append(probes, probe{version: v.Version, url: a.URL})
+
+			for _, extra := range a.Extra {
+				probes = append(probes, probe{version: v.Version, url: extra.URL})
+			}
 		}
 	case recipe.SourceImage:
 		for _, i := range v.Images {

@@ -77,26 +77,6 @@ func KeyRules() map[string]KeyRule {
 		"Secret.Form":   {Enum: stringsOf(secret.Forms()), Unset: true},
 		"Secret.Length": {Minimum: secret.DefaultLength, Maximum: secret.MaxLength},
 
-		"Source.Default": {Required: true, Enum: Sources()},
-
-		"Prebuilt.Format": {Enum: prebuiltFormats, Unset: true},
-
-		"Package.Name": {Required: true, Pattern: rxpPackageName},
-
-		"Image.Image": {Required: true, Pattern: rxpRepository, MaxLength: maxRepository},
-		"Image.Owner": {Required: true, Enum: stringsOf(imageOwners)},
-		"Image.Env":   {Keys: envNames},
-
-		"Build.Script":              {Required: true},
-		"Build.Builders":            {Required: true, MinItems: 1, Unique: true, Elem: &KeyRule{Enum: builders}},
-		"BuildContainer.Image":      {Required: true},
-		"BuildContainer.Packages":   {Elem: &KeyRule{Pattern: rxpImagePackage}, Unique: true},
-		"BuildHost.Packages":        *packages,
-		"BuildHost.Runtime":         *packages,
-		"BuildHost.Release":         {Keys: releases},
-		"BuildHostRelease.Packages": *packages,
-		"BuildHostRelease.Runtime":  *packages,
-
 		"Apt.Packages": *packages,
 		"Apt.Release":  {Keys: releases, Elem: packages},
 		"Apt.Stop":     {Elem: &KeyRule{Pattern: rxpUnitName}},
@@ -124,9 +104,39 @@ func KeyRules() map[string]KeyRule {
 		"Hook.Packages": *packages,
 	}
 
+	maps.Copy(rules, sourceKeyRules(packages, releases, envNames))
 	maps.Copy(rules, lockKeyRules())
 
 	return rules
+}
+
+// sourceKeyRules returns the rules of the keys of [source] and its tables.
+func sourceKeyRules(packages, releases, envNames *KeyRule) map[string]KeyRule {
+	return map[string]KeyRule{
+		"Source.Default": {Required: true, Enum: Sources()},
+
+		"Prebuilt.Format":      {Enum: prebuiltFormats, Unset: true},
+		"Prebuilt.Extra":       {Keys: &KeyRule{Pattern: rxpExtraName}},
+		"PrebuiltExtra.Format": {Enum: extraFormats, Unset: true},
+
+		"Package.Name": {Required: true, Pattern: rxpPackageName},
+
+		"Image.Image": {Required: true, Pattern: rxpRepository, MaxLength: maxRepository},
+		"Image.Owner": {Required: true, Enum: stringsOf(imageOwners)},
+		"Image.Env":   {Keys: envNames},
+
+		"Image.Entrypoint": {Pattern: rxpMountPath},
+
+		"Build.Script":              {Required: true},
+		"Build.Builders":            {Required: true, MinItems: 1, Unique: true, Elem: &KeyRule{Enum: builders}},
+		"BuildContainer.Image":      {Required: true},
+		"BuildContainer.Packages":   {Elem: &KeyRule{Pattern: rxpImagePackage}, Unique: true},
+		"BuildHost.Packages":        *packages,
+		"BuildHost.Runtime":         *packages,
+		"BuildHost.Release":         {Keys: releases},
+		"BuildHostRelease.Packages": *packages,
+		"BuildHostRelease.Runtime":  *packages,
+	}
 }
 
 func lockKeyRules() map[string]KeyRule {
@@ -141,6 +151,10 @@ func lockKeyRules() map[string]KeyRule {
 		"Artifact.Arch":   {Required: true, Enum: architectures},
 		"Artifact.URL":    {Required: true},
 		"Artifact.SHA256": {Required: true, Pattern: rxpSHA256},
+
+		"ArtifactExtra.Name":   {Required: true, Pattern: rxpExtraName},
+		"ArtifactExtra.URL":    {Required: true},
+		"ArtifactExtra.SHA256": {Required: true, Pattern: rxpSHA256},
 
 		"LockImage.Arch":   {Required: true, MinItems: 1, Unique: true, Elem: arch},
 		"LockImage.Image":  {Required: true},

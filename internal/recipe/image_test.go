@@ -254,6 +254,10 @@ digest   = "sha256:2222222222222222222222222222222222222222222222222222222222222
 			edits: []func(*testing.T, map[string]string){edit("recipe.toml", `owner  = "user"`, "owner  = \"user\"\nexec   = [\"--config\", \"/config\", \"--port={{inputs.port}}\", \"{{instance}} {{owner}} {{version}}\"]")},
 		},
 		{
+			name:  "entrypoint",
+			edits: []func(*testing.T, map[string]string){edit("recipe.toml", `owner  = "user"`, "owner      = \"user\"\nentrypoint = \"/bin/sh\"\nexec       = [\"/config/start.sh\", \"{{inputs.port}}\"]")},
+		},
+		{
 			name: "own_PUID_when_the_image_runs_as_the_owner",
 			edits: []func(*testing.T, map[string]string){
 				edit("recipe.toml", `AUTOBRR__HOST = "{{inputs.host}}"`, `PUID = "0"`),
@@ -339,6 +343,24 @@ func TestParse_Image_Errors(t *testing.T) {
 			from:    `owner  = "user"`,
 			to:      "owner  = \"user\"\ntag    = \"latest\"",
 			wantErr: "could not parse recipe.toml: unknown key",
+		},
+		{
+			name:    "entrypoint_with_arguments",
+			from:    `owner  = "user"`,
+			to:      "owner  = \"user\"\nentrypoint = \"/bin/sh -c\"",
+			wantErr: "source.image entrypoint '/bin/sh -c' must be the absolute path of a program in the image",
+		},
+		{
+			name:    "entrypoint_without_exec",
+			from:    `owner  = "user"`,
+			to:      "owner  = \"user\"\nentrypoint = \"/bin/sh\"",
+			wantErr: "source.image entrypoint '/bin/sh' has no exec to start",
+		},
+		{
+			name:    "entrypoint_relative",
+			from:    `owner  = "user"`,
+			to:      "owner  = \"user\"\nentrypoint = \"sh\"",
+			wantErr: "source.image entrypoint 'sh' must be the absolute path of a program in the image",
 		},
 		{
 			name:    "an_input_named_as_the_data_root",

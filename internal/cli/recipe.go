@@ -566,6 +566,13 @@ type lockArtifactJSON struct {
 	Variants map[string]string `json:"variants,omitzero"`
 	URL      string            `json:"url"`
 	SHA256   string            `json:"sha256"`
+	Extra    []lockExtraJSON   `json:"extra,omitzero"`
+}
+
+type lockExtraJSON struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
 }
 
 type lockImageJSON struct {
@@ -672,7 +679,13 @@ func newLockVersionJSON(v recipe.LockVersion) lockVersionJSON {
 	}
 
 	for _, a := range v.Prebuilt {
-		out.Prebuilt = append(out.Prebuilt, lockArtifactJSON{Arch: a.Arch, Variants: a.Variants, URL: a.URL, SHA256: a.SHA256})
+		artifact := lockArtifactJSON{Arch: a.Arch, Variants: a.Variants, URL: a.URL, SHA256: a.SHA256}
+
+		for _, extra := range a.Extra {
+			artifact.Extra = append(artifact.Extra, lockExtraJSON{Name: extra.Name, URL: extra.URL, SHA256: extra.SHA256})
+		}
+
+		out.Prebuilt = append(out.Prebuilt, artifact)
 	}
 
 	for _, i := range v.Images {

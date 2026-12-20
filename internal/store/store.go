@@ -47,8 +47,10 @@ const (
 
 	downloadsDir = "downloads"
 	// The download unpacks into files, and bin links to its executables.
+	// Each extra download unpacks into a directory of its own in extra.
 	filesDir = "files"
 	binDir   = "bin"
+	extraDir = "extra"
 
 	// A unit runs as the instance's owner, who has to read everything in here.
 	dirMode  fs.FileMode = 0o755
@@ -99,6 +101,9 @@ type Format string
 const (
 	// FormatTarGz is a gzipped tar archive, unpacked into the artifact.
 	FormatTarGz Format = "tar.gz"
+	// FormatTarXz is a tar archive compressed with xz, unpacked the same
+	// way.
+	FormatTarXz Format = "tar.xz"
 	// FormatBinary is a download that is the program itself, such as a
 	// static build. It goes into the artifact under the name of its one bin.
 	FormatBinary Format = "binary"
@@ -115,7 +120,29 @@ type Artifact struct {
 	// Bins are the executables inside the download, as paths relative to
 	// its root. A binary download has one, which is the name it gets.
 	Bins []string
+	// Extras are more downloads the app runs with, such as a program it
+	// calls, each unpacked into a directory of its own beside the files.
+	Extras []Extra
 }
+
+// Extra is a download an artifact holds beside its own, pinned by its hash
+// as the artifact's is.
+type Extra struct {
+	// Name is the extra's directory in the artifact.
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	// Format is an archive's, tar.gz or tar.xz.
+	Format Format `json:"format"`
+}
+
+// ExtraDir is the directory an artifact's directory holds an extra in.
+func ExtraDir(name string) string {
+	return filepath.Join(extraDir, name)
+}
+
+// rxpExtraName holds an extra's name to one plain directory name.
+var rxpExtraName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // ID names the artifact's directory: the version, then a hash over
 // everything that decides what the directory holds. Two artifacts that
@@ -134,7 +161,18 @@ func (a Artifact) ID() string {
 		input = string(a.Format) + "\n" + input
 	}
 
-	sum := sha256.Sum256([]byte(input))
+	// An artifact without extras hashes as it did before they existed. The
+	// lines of the extras hold tabs, which validate refuses in a bin, so
+	// they never read as one.
+	var b strings.Builder
+
+	b.WriteString(input)
+
+	for _, extra := range slices.SortedFunc(slices.Values(a.Extras), func(x, y Extra) int { return strings.Compare(x.Name, y.Name) }) {
+		b.WriteString("\nextra\t" + extra.Name + "\t" + string(extra.Format) + "\t" + extra.SHA256)
+	}
+
+	sum := sha256.Sum256([]byte(b.String()))
 
 	return a.Version + "-" + hex.EncodeToString(sum[:])[:12]
 }
@@ -158,16 +196,44 @@ func (a Artifact) Validate() error {
 	}
 
 	switch a.Format {
-	case FormatTarGz:
+	case FormatTarGz, FormatTarXz:
 	case FormatBinary:
 		if len(a.Bins) != 1 || strings.Contains(a.Bins[0], "/") {
 			return errors.New("a binary download has one bin, the file name it gets: %v", a.Bins)
 		}
 	default:
-		return errors.New("unknown format '%s': must be tar.gz or binary", a.Format)
+		return errors.New("unknown format '%s': must be tar.gz, tar.xz or binary", a.Format)
+	}
+
+	if err := validateExtras(a.Extras); err != nil {
+		return err
 	}
 
 	return validateBins(a.Bins, "download")
+}
+
+// validateExtras holds each extra to a name that is one directory, of its
+// own, and to a hash and an archive the store unpacks.
+func validateExtras(extras []Extra) error {
+	for n, extra := range extras {
+		if !rxpExtraName.MatchString(extra.Name) {
+			return errors.New("extra '%s' must be named with a lowercase letter, then lowercase letters, digits and underscores", extra.Name)
+		}
+
+		if slices.ContainsFunc(extras[:n], func(other Extra) bool { return other.Name == extra.Name }) {
+			return errors.New("two extras are named '%s'", extra.Name)
+		}
+
+		if !rxpSHA256.MatchString(extra.SHA256) {
+			return errors.New("extra %s: sha256 must be 64 lowercase hex characters", extra.Name)
+		}
+
+		if extra.Format != FormatTarGz && extra.Format != FormatTarXz {
+			return errors.New("extra %s: unknown format '%s': must be tar.gz or tar.xz", extra.Name, extra.Format)
+		}
+	}
+
+	return nil
 }
 
 // validateBins holds bins to plain paths inside what holds them, a download
@@ -243,7 +309,7 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 	}
 
 	dir := s.Dir(a)
-	archive := filepath.Join(s.cacheDir, downloadsDir, a.SHA256)
+	archive := s.archive(a.SHA256)
 
 	info, err := s.files.Stat(dir)
 
@@ -251,6 +317,12 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		if err := s.fetch(ctx, a.URL, a.SHA256, archive); err != nil {
 			return "", err
+		}
+
+		for _, extra := range a.Extras {
+			if err := s.fetch(ctx, extra.URL, extra.SHA256, s.archive(extra.SHA256)); err != nil {
+				return "", err
+			}
 		}
 
 		if err := s.unpack(ctx, a, archive, dir); err != nil {
@@ -269,7 +341,18 @@ func (s *Store) Add(ctx context.Context, a Artifact) (string, error) {
 		return "", errors.Wrap(err, "could not remove download: %s", a.URL)
 	}
 
+	for _, extra := range a.Extras {
+		if err := s.files.RemoveAll(s.archive(extra.SHA256)); err != nil {
+			return "", errors.Wrap(err, "could not remove download: %s", extra.URL)
+		}
+	}
+
 	return dir, nil
+}
+
+// archive is where a download waits to be unpacked, by its hash.
+func (s *Store) archive(sum string) string {
+	return filepath.Join(s.cacheDir, downloadsDir, sum)
 }
 
 // fetch leaves what the URL names at name, verified against its sha256. It
