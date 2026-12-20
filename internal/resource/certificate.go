@@ -3,16 +3,20 @@ package resource
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io/fs"
+	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/pkg/errors"
 )
 
@@ -31,7 +35,24 @@ const (
 	certificateDirMode   fs.FileMode = 0o700
 	certificateChainMode fs.FileMode = 0o644
 	certificateKeyMode   fs.FileMode = 0o600
+
+	// The proxy's workers read the probe, as they read the authority's
+	// answer.
+	probeMode fs.FileMode = 0o644
+	// probeTimeout is how long a reload of the proxy has to take the
+	// server that answers the authority. A reload takes well under a
+	// second; a machine that runs behind takes longer.
+	probeTimeout = 30 * time.Second
+	probeEvery   = 100 * time.Millisecond
 )
+
+// certificateServer is the proxy the certificate is for, and the machine
+// that asks it over HTTP.
+type certificateServer interface {
+	proxyServer
+
+	HTTPStatus(ctx context.Context, url string) (int, error)
+}
 
 // issuer asks a certificate authority for a certificate, over ACME. account
 // is the file it keeps its account with the authority in.
@@ -80,12 +101,15 @@ type Certificate struct {
 	reread bool
 
 	files  certificateFiles
-	server proxyServer
+	server certificateServer
 	issuer issuer
 	now    func() time.Time
+	// probeTimeout and probeEvery are how long Apply waits for the proxy
+	// to hand out the probe, and how often it asks.
+	probeTimeout, probeEvery time.Duration
 }
 
-func NewCertificate(files certificateFiles, server proxyServer, authority issuer, check ProxyCheck, unit, dir, account, domain, directory, email string) *Certificate {
+func NewCertificate(files certificateFiles, server certificateServer, authority issuer, check ProxyCheck, unit, dir, account, domain, directory, email string) *Certificate {
 	return &Certificate{
 		Domain:  domain,
 		Dir:     dir,
@@ -98,14 +122,17 @@ func NewCertificate(files certificateFiles, server proxyServer, authority issuer
 		server:  server,
 		issuer:  authority,
 		now:     time.Now,
+
+		probeTimeout: probeTimeout,
+		probeEvery:   probeEvery,
 	}
 }
 
 // LoadCertificate builds a certificate from what state keeps of it, with
 // the check of the proxy that runs as its unit. It can be deleted and
 // restored, and asks no authority for anything.
-func LoadCertificate(files certificateFiles, server proxyServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*Certificate, error) {
-	c := &Certificate{Domain: id, files: files, server: server, now: time.Now}
+func LoadCertificate(files certificateFiles, server certificateServer, checkOf func(unit string) ProxyCheck, id string, attrs jsontext.Value) (*Certificate, error) {
+	c := &Certificate{Domain: id, files: files, server: server, now: time.Now, probeTimeout: probeTimeout, probeEvery: probeEvery}
 
 	if err := json.Unmarshal(attrs, c); err != nil {
 		return nil, errors.Wrap(err, "could not read certificate from state: %s", id)
@@ -232,6 +259,9 @@ func (c *Certificate) differences(chain, key []byte) []Difference {
 // other that no one serves. A config that is refused for this certificate
 // alone, which is missing or does not go with its key, is what Apply is
 // here to mend.
+//
+// Then the proxy has to hand out what is in the challenge directory, as
+// the authority will ask it to: see awaitChallenges.
 func (c *Certificate) Apply(ctx context.Context) error {
 	change, err := c.Diff(ctx)
 	if err != nil {
@@ -251,6 +281,10 @@ func (c *Certificate) Apply(ctx context.Context) error {
 	}
 
 	if err := checkConfig(ctx, c.server, c.check, "what is there now, so brrito asks for no certificate"); err != nil && !c.refusedForItself(err) {
+		return err
+	}
+
+	if err := c.awaitChallenges(ctx); err != nil {
 		return err
 	}
 
@@ -281,6 +315,83 @@ func (c *Certificate) Apply(ctx context.Context) error {
 	}
 
 	return settle(ctx, c.server, c.check, c.Unit, "the certificate of "+c.Domain)
+}
+
+// awaitChallenges waits until the proxy that runs hands out a file of the
+// challenge directory on port 80, as the authority asks for its answer.
+//
+// The steps before reload the proxy to take the server that does, and a
+// reload is a signal: systemctl returns before nginx has read its config
+// again and opened its ports. On a fresh machine the default site went in
+// the reload before, which leaves nothing on port 80 for a moment. An
+// authority that asks then fails the validation, which it counts against
+// the name, and the apply is undone.
+//
+// The probe is a file of brrito's own, which only the new config hands out:
+// a 200 for it is that config loaded. A port that takes connections is not,
+// since the old config may still hold it.
+//
+// The probe asks over loopback and names no host, and the authority asks
+// the public address for the domain. brrito's server takes both, as the
+// default one on port 80, unless the admin has a server of their own that
+// listens on 127.0.0.1 or is named so, such as one for nginx's status page.
+// That one answers the probe and never with the file. So a port 80 that
+// answers, but not with the probe, is no reason to give up: the authority
+// is asked once the wait is over, as it was before brrito waited. A port 80
+// that never answers is, since the authority would find nothing there.
+func (c *Certificate) awaitChallenges(ctx context.Context) error {
+	token := "brrito-probe-" + rand.Text()
+	name := proxy.ChallengeFile(token)
+	url := proxy.LocalChallengeURL(token)
+
+	if err := c.files.WriteFile(name, []byte(token+"\n"), probeMode); err != nil {
+		return errors.Wrap(err, "could not write the probe for the certificate authority's question: %s", name)
+	}
+
+	// A probe that is left behind does no harm, and an apply that already
+	// failed reports what it failed on.
+	defer func() { _ = c.files.Remove(name) }()
+
+	wait, cancel := context.WithTimeout(ctx, c.probeTimeout)
+	defer cancel()
+
+	ticker := time.NewTicker(c.probeEvery)
+	defer ticker.Stop()
+
+	var (
+		last     = url + " was never answered"
+		answered bool
+	)
+
+	for {
+		status, err := c.server.HTTPStatus(wait, url)
+
+		switch {
+		case err == nil && status == http.StatusOK:
+			return nil
+		case err == nil:
+			last, answered = url+" answered "+strconv.Itoa(status), true
+		case wait.Err() == nil:
+			last, answered = err.Error(), false
+		}
+
+		select {
+		case <-wait.Done():
+			// The caller gave up, which is another thing than a proxy
+			// that never answered.
+			if cause := ctx.Err(); cause != nil {
+				return errors.Wrap(cause, "could not wait for %s to answer for %s", c.Unit, c.Domain)
+			}
+
+			if answered {
+				return nil
+			}
+
+			return errors.New("%s did not hand out the answers to the certificate authority within %s, so brrito asks for no certificate for %s: %s",
+				c.Unit, c.probeTimeout, c.Domain, last)
+		case <-ticker.C:
+		}
+	}
 }
 
 // refusedForItself reports whether the proxy refuses its config over this

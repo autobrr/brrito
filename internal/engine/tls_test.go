@@ -11,6 +11,7 @@ import (
 
 	"github.com/autobrr/brrito/internal/acme"
 	"github.com/autobrr/brrito/internal/host"
+	"github.com/autobrr/brrito/internal/proxy"
 	"github.com/autobrr/brrito/internal/state"
 	"github.com/autobrr/brrito/pkg/errors"
 
@@ -86,6 +87,13 @@ func newTLSMachine(t *testing.T) (*Engine, *host.Fake, *state.Repo, *acme.Fake, 
 	f.OnRun(func(cmd host.Command) (host.Result, error) {
 		if cmd.String() != "/usr/sbin/nginx -t -q" {
 			return host.Result{}, nil
+		}
+
+		// nginx hands out what is in the challenge directory once it has
+		// read brrito's server on port 80, and not before. An apply that
+		// asked the authority first would find nothing there.
+		if _, err := f.Lstat(gateServer); err == nil {
+			f.ServeDir(proxy.LocalChallengeURL(""), proxy.ChallengeDir)
 		}
 
 		if _, err := f.Lstat(tlsServer); err != nil {
