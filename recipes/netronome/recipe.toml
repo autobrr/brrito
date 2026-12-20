@@ -1,0 +1,128 @@
+schema      = 1
+name        = "netronome"
+description = "Network speed tests, packet loss and DNS monitoring"
+homepage    = "https://netrono.me"
+
+[inputs.host]
+type        = "string"
+description = "Address the web UI listens on. brrito checks health on 127.0.0.1, so use that or 0.0.0.0"
+default     = "127.0.0.1"
+
+[inputs.port]
+type        = "port"
+description = "Port the web UI listens on"
+default     = 7575
+
+# netronome opens registration to whoever visits first while it has no user,
+# and takes one user only. The hook below signs the owner up with this.
+[secrets.webui_password]
+description = "Password of netronome's web UI, whose user is the owner"
+
+# netronome signs its session cookies with this. Without one it keeps the
+# sessions in memory, and everyone signs in again after each restart.
+[secrets.session_secret]
+description = "Secret netronome signs session cookies with, of 32 characters or more"
+length      = 64
+
+# netronome runs these for its iperf3 tests, traceroutes and packet loss
+# monitors, and finds them on its PATH. Speedtest.net tests and DNS monitors
+# need none. MTR and ping want a raw socket, and brrito gives an owner's
+# service no capability. mtr-packet brings its own, as a file capability or
+# setuid root, on every release. ping does too, but on Debian 13, where it
+# counts on net.ipv4.ping_group_range, which is the machine's to set. No
+# release has librespeed-cli, so its tests fail until the owner puts one on
+# the PATH. Speed tests and notifications go out over TLS.
+[apt]
+packages = ["ca-certificates", "iperf3", "iputils-ping", "mtr-tiny", "traceroute"]
+
+[source]
+default = "prebuilt"
+
+[source.prebuilt]
+bins = ["netronome"]
+
+# netronome's own image, which runs as any user and comes with the tools
+# above and librespeed-cli. Its entrypoint runs netronome with the arguments
+# here. The variables are the service's. The image's updates are brrito's to
+# make, so netronome still looks for none.
+[source.image]
+image  = "ghcr.io/autobrr/netronome"
+config = "/data"
+owner  = "user"
+exec   = ["serve", "--config=/data/config.toml"]
+
+[source.image.env]
+NETRONOME__HOST              = "{{inputs.host}}"
+NETRONOME__PORT              = "{{inputs.port}}"
+NETRONOME__BASE_URL          = "{{base_url}}"
+NETRONOME__CHECK_FOR_UPDATES = "false"
+
+# The database in here holds the login and the keys of notification
+# services. netronome makes the directory it keeps the database in 0755 at
+# each start, so that is a directory of its own in here, which config.toml
+# names, and this one stays the owner's alone.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# netronome reads this at each start and never writes it, so brrito writes it
+# once and leaves it to the owner.
+[[file]]
+path     = "{{config_dir}}/config.toml"
+template = "templates/config.toml"
+mode     = "seed"
+perm     = "0600"
+
+# netronome migrates its database at the first start of a new version. brrito
+# copies these before it changes the version and puts them back when the
+# change fails. The -wal and -shm files are SQLite's, which has them while
+# netronome runs.
+[data]
+files = [
+    "{{config_dir}}/db/netronome.db",
+    "{{config_dir}}/db/netronome.db-wal",
+    "{{config_dir}}/db/netronome.db-shm",
+]
+
+[service]
+exec = "{{bin}}/netronome serve --config={{config_dir}}/config.toml"
+
+# netronome takes these over what config.toml says, so a change to an input
+# reaches an installed instance through here.
+#
+# Versions are brrito's to change. With the check off, the web UI shows no
+# new release, and netronome asks GitHub for none.
+#
+# Behind nginx netronome answers under its base URL, web UI and API both.
+# Without nginx the variable is empty and left out, and the base URL is what
+# config.toml says.
+[service.env]
+NETRONOME__HOST              = "{{inputs.host}}"
+NETRONOME__PORT              = "{{inputs.port}}"
+NETRONOME__BASE_URL          = "{{base_url}}"
+NETRONOME__CHECK_FOR_UPDATES = "false"
+
+# netronome has no health endpoint. This one needs no login, answers under
+# the base URL, and reads the database.
+[health]
+http = "{{base_url}}/api/auth/status"
+port = "{{inputs.port}}"
+
+# netronome has its own login behind the login of nginx, which an instance
+# turns off with basic_auth=false.
+[route]
+port = "{{inputs.port}}"
+
+# Until the owner is signed up, anyone who reaches the port can sign up in
+# the owner's place. The hook calls the API the web UI signs up with, with
+# curl, and builds the request with jq. It runs on the machine, whether
+# netronome does or runs in a container.
+[hooks.post_install]
+script   = "hooks/sign-up.sh"
+packages = ["curl", "jq"]
+
+[hooks.post_install.env]
+PORT     = "{{inputs.port}}"
+BASE_URL = "{{base_url}}"
+USERNAME = "{{owner}}"
+PASSWORD = "{{secrets.webui_password}}"

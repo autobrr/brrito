@@ -2,7 +2,7 @@
 
 ## Managed updates
 
-Only brrito changes the version of an app it downloads. The built-in updaters in Sonarr, Radarr, Prowlarr and qui are disabled, and none of them have write permission to the directory where brrito stores their binaries.
+Only brrito changes the version of an app it downloads. The built-in updaters in Sonarr, Radarr, Prowlarr and qui, and netronome's update check, are disabled, and none of them have write permission to the directory where brrito stores their binaries.
 
 ## Version constraints (`--version`)
 
@@ -38,7 +38,7 @@ Behavior:
 
 ## Database backups and rollback
 
-autobrr, qui, Sonarr, Radarr and Prowlarr migrate their database the first time a new version starts.
+autobrr, qui, netronome, Sonarr, Radarr and Prowlarr migrate their database the first time a new version starts.
 
 Before changing the version of one of these apps, brrito stops the app and copies its database (plus `config.xml` for Sonarr, Radarr and Prowlarr) to `/var/lib/brrito`. Make sure `/var/lib/brrito` has enough free space for the copy. Transmission has its `settings.json` copied the same way. qBittorrent has nothing copied.
 

@@ -1,0 +1,37 @@
+schema = 1
+
+[[version]]
+version = "0.17.0"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/netronome/releases/download/v0.17.0/netronome_0.17.0_linux_x86_64.tar.gz"
+sha256 = "4b772dea84f85ecc2b92d7e8ca8caffe4a39f0459d743551fa90fa770a9b951f"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/autobrr/netronome/releases/download/v0.17.0/netronome_0.17.0_linux_arm64.tar.gz"
+sha256 = "ad8d770dadc18b30b3fbfceaffa1dbb7b185952d641c7c6b2f0ec2268cfff618"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/autobrr/netronome:v0.17.0"
+digest = "sha256:6fca12258fd3290e532c49d6853f8078db4af8fd9602fe085168b812fffb14f5"
+
+[[version]]
+version = "0.16.0"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://github.com/autobrr/netronome/releases/download/v0.16.0/netronome_0.16.0_linux_x86_64.tar.gz"
+sha256 = "0d179ef53e187dcb5e3954438043e5017277e583036dc3696fb87731bb95d163"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://github.com/autobrr/netronome/releases/download/v0.16.0/netronome_0.16.0_linux_arm64.tar.gz"
+sha256 = "2359bb679f0ea4710ffa5df71e431b1d8839331031eefe336a026740442fc8ff"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/autobrr/netronome:v0.16.0"
+digest = "sha256:e6e43960e60e5a84e1eff325af179ebe383ea3c63b57a142d696729f825e867b"

@@ -4,10 +4,11 @@
 
 brrito generates an app's secrets on its first install:
 
-- Web UI passwords for qBittorrent, Transmission, Sonarr, Radarr and Prowlarr (with the app's `--owner` as the username)
+- Web UI passwords for qBittorrent, Transmission, Sonarr, Radarr, Prowlarr and netronome (with the app's `--owner` as the username)
 - The web UI password for Deluge, which has no username
 - API keys for Sonarr, Radarr and Prowlarr
 - The encryption secret qui uses to store qBittorrent passwords
+- The secret netronome signs its session cookies with
 - HTTP basic auth passwords for nginx and Caddy (see [Proxies and TLS](proxies.md#http-basic-auth))
 
 Secrets are stored readable by root only. Print them with `brrito secret`:
@@ -29,7 +30,7 @@ sudo brrito install qbittorrent --secret-file webui_password=/root/qbittorrent-p
 ## Persistence and app changes
 
 - An instance keeps its secrets across updates and across `brrito remove` without `--purge`.
-- brrito writes these apps' config files (and sets Prowlarr's login through its API) once at first install and then leaves them to the app. If you later change a password in qBittorrent's or Deluge's web UI or reset an API key in Sonarr, Radarr or Prowlarr, the change stays in the app while `brrito secret` continues to print the original value brrito generated.
+- brrito writes these apps' config files (and sets the logins of Prowlarr and netronome through their API) once at first install and then leaves them to the app. If you later change a password in qBittorrent's or Deluge's web UI or reset an API key in Sonarr, Radarr or Prowlarr, the change stays in the app while `brrito secret` continues to print the original value brrito generated.
 
 ## First-visit sign-up (autobrr and qui)
 

@@ -1,0 +1,30 @@
+# Written by brrito when this instance was installed. brrito does not touch the
+# file again, so it is yours from here. netronome reads it at each start.
+#
+# Host and port are not in here. brrito sets them on the service, and they win
+# over this file. So does check_for_updates, since versions are brrito's to
+# change, and the base URL for as long as a proxy serves this instance. To
+# change the host or the port:
+#
+#   brrito install netronome --owner {{owner}} --name {{instance}} --set port=7576
+#
+# Every option: https://netrono.me/reference/configuration-file/
+
+# netronome makes the directory of its database open to everyone at each
+# start, so the database has one of its own, inside the instance's.
+[database]
+type = "sqlite"
+path = "db/netronome.db"
+
+[logging]
+level = "info"
+
+# netronome lets anyone from a network in auth.whitelist in without a login.
+# Behind nginx every request comes from 127.0.0.1, so a whitelist with
+# loopback in it lets anyone who reaches nginx in.
+[auth]
+whitelist = []
+
+# netronome signs session cookies with this. Changing it signs everyone out.
+[session]
+session_secret = "{{secrets.session_secret}}"

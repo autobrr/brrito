@@ -1471,6 +1471,18 @@ func TestCatalog_Images(t *testing.T) {
 				"AUTOBRR__BASE_URL": "{{route_path}}",
 			},
 		},
+		"netronome": {
+			Image:  "ghcr.io/autobrr/netronome",
+			Config: "/data",
+			Owner:  recipe.ImageOwnerUser,
+			Exec:   []string{"serve", "--config=/data/config.toml"},
+			Env: map[string]string{
+				"NETRONOME__HOST":              "{{inputs.host}}",
+				"NETRONOME__PORT":              "{{inputs.port}}",
+				"NETRONOME__BASE_URL":          "{{base_url}}",
+				"NETRONOME__CHECK_FOR_UPDATES": "false",
+			},
+		},
 		"qui": {
 			Image:  "ghcr.io/autobrr/qui",
 			Config: "/config",

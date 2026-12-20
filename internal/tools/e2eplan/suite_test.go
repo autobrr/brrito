@@ -39,7 +39,7 @@ func TestIndexSuite_Runtimes(t *testing.T) {
 		"TestFreshMachine": native, "TestFreshMachineCaddy": native,
 		"TestHostApt": native, "TestHostIsolated": native, "TestHostIsolatedUnnested": native,
 		"TestHostPodman": container, "TestHostUsers": native,
-		"TestInit": native, "TestInstallScript": native, "TestLocalPort": both,
+		"TestInit": native, "TestInstallScript": native, "TestLocalPort": both, "TestNetronome": both,
 		"TestNginx": native, "TestNoCACertificates": native, "TestPodman": container,
 		"TestProwlarr": both, "TestQbittorrent": both, "TestQbittorrentBuild": build,
 		"TestQui": both, "TestRadarr": both, "TestRecipe": both,
