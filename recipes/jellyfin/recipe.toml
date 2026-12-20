@@ -1,0 +1,149 @@
+schema      = 1
+name        = "jellyfin"
+description = "Media server that streams your movies, shows and music"
+homepage    = "https://jellyfin.org"
+
+[inputs.host]
+type        = "string"
+description = "Address the server listens on: 127.0.0.1, or 0.0.0.0 for every address. Jellyfin takes no other"
+default     = "127.0.0.1"
+
+[inputs.port]
+type        = "port"
+description = "Port the server's web UI and API listen on"
+default     = 8096
+
+# Jellyfin asks for its first user in a setup wizard, which anyone who
+# reaches the server can finish until someone has. The hook below finishes
+# it with the owner and this password, right after the first start.
+[secrets.webui_password]
+description = "Password of Jellyfin's first user, an administrator named after the owner"
+
+# Jellyfin comes with its .NET runtime and SQLite. The runtime loads ICU and
+# OpenSSL from the system, and does not start without them. The library
+# Jellyfin draws its images with loads fontconfig. Jellyfin fetches
+# metadata over TLS. ICU and OpenSSL carry their version in their name.
+[apt]
+packages = ["ca-certificates", "libfontconfig1"]
+
+[apt.release]
+debian-12      = ["libicu72", "libssl3"]
+debian-13      = ["libicu76", "libssl3t64"]
+"ubuntu-22.04" = ["libicu70", "libssl3"]
+"ubuntu-24.04" = ["libicu74", "libssl3t64"]
+"ubuntu-26.04" = ["libicu78", "libssl3t64"]
+
+[source]
+default = "prebuilt"
+
+# Upstream's tarball holds the server, its .NET runtime and the web UI.
+# Jellyfin transcodes with jellyfin-ffmpeg, upstream's own build of FFmpeg,
+# and not with the release's FFmpeg: the server is tested against it and
+# asks for its version. The portable build needs nothing of the release's
+# but glibc, and comes in beside the server as a download of its own.
+[source.prebuilt]
+bins = ["jellyfin/jellyfin"]
+
+[source.prebuilt.extra.ffmpeg]
+format = "tar.xz"
+
+# Upstream's image, with jellyfin-ffmpeg in it. It runs as any user. Its
+# entrypoint is the server, so the shell takes its place to run the script
+# the service runs, with the paths the image has.
+#
+# The config directory is at the path it has on the machine, as for the
+# torrent clients, so a library's paths mean the same from either source.
+# The home is the config directory, as the service's is, and so is the
+# cache, which the image puts in a volume that goes with the container.
+[source.image]
+image      = "ghcr.io/jellyfin/jellyfin"
+config     = "{{config_dir}}"
+owner      = "user"
+entrypoint = "/bin/sh"
+exec       = ["{{config_dir}}/brrito-start.sh", "/jellyfin/jellyfin", "/jellyfin/jellyfin-web", "/usr/lib/jellyfin-ffmpeg/ffmpeg", "{{config_dir}}", "{{inputs.host}}", "{{inputs.port}}", "{{base_url}}/"]
+
+[source.image.env]
+HOME           = "{{config_dir}}"
+XDG_CACHE_HOME = "{{config_dir}}/.cache"
+
+# The database in here holds the users and their password hashes, and the
+# API keys of the apps that call Jellyfin.
+[[dir]]
+path = "{{config_dir}}"
+perm = "0700"
+
+# Jellyfin takes its port, the address it listens on and its base URL from
+# network.xml alone, which it keeps with its other network settings. This
+# script sets the three in it and then starts the server. It is brrito's, and is put
+# back when it changes. Nothing of the instance is in it: the service hands
+# it every value.
+[[file]]
+path     = "{{config_dir}}/brrito-start.sh"
+template = "templates/brrito-start.sh"
+format   = "text"
+mode     = "managed"
+
+# Jellyfin migrates its database at the first start of a new version, and
+# an older Jellyfin does not read what a newer one made of it. Its
+# migrations rewrite its config files too. brrito copies these before it
+# changes the version and puts them back when the change fails. The -wal
+# and -shm files are SQLite's, which has them while Jellyfin runs.
+[data]
+files = [
+    "{{config_dir}}/data/jellyfin.db",
+    "{{config_dir}}/data/jellyfin.db-wal",
+    "{{config_dir}}/data/jellyfin.db-shm",
+    "{{config_dir}}/config/system.xml",
+    "{{config_dir}}/config/network.xml",
+    "{{config_dir}}/config/encoding.xml",
+]
+
+# Jellyfin's data, config, cache and logs all go in the config directory,
+# where its image keeps them too. The web UI is the download's and FFmpeg
+# the extra download's, which brrito keeps at the same paths from one
+# version to the next, so the paths Jellyfin keeps in its config stay right.
+[service]
+exec = "/bin/sh {{config_dir}}/brrito-start.sh {{bin}}/jellyfin {{files}}/jellyfin/jellyfin-web {{extra.ffmpeg}}/ffmpeg {{config_dir}} {{inputs.host}} {{inputs.port}} {{base_url}}/"
+
+# Jellyfin and what it loads keep files of their own in the home: ASP.NET's
+# data protection keys in ~/.aspnet, fontconfig's cache and the dictionaries
+# of its subtitle library. They go with the rest of the
+# instance in its config directory, as they do in the image, and a purge
+# takes them.
+[service.env]
+HOME = "{{config_dir}}"
+
+# Jellyfin migrates its database at its start, which can take minutes on a
+# large library after a new version. Meanwhile a server of its own for the
+# start answers on the port, 200 to /health with "Degraded" among it. The
+# server then answers its ping and its web UI before it has started, and 503
+# to the rest of its API until it has. The branding is the API's that asks
+# for no login. It answers under the base URL.
+[health]
+http    = "{{base_url}}/Branding/Configuration"
+port    = "{{inputs.port}}"
+timeout = "10m"
+
+# Jellyfin has its own login behind the login of nginx. Its apps for phones
+# and TVs have no way to give the login of nginx, so an instance they reach
+# turns it off with basic_auth=false.
+[route]
+port = "{{inputs.port}}"
+
+# Until it has a user with a password, Jellyfin lets anyone who reaches it
+# sign in as its first user, or make that user theirs and finish the wizard.
+# This does it as the owner right after the first start, and fails the
+# install when anyone else got in first: another user, a session that is
+# not its own, or an API key. The server listens on 127.0.0.1 unless told
+# otherwise, and behind the login of nginx unless basic_auth is off.
+# The hook calls Jellyfin's API with curl, and makes its requests with jq.
+# It runs on the machine, whether Jellyfin does or runs in a container.
+[hooks.post_install]
+script   = "hooks/finish-wizard.sh"
+packages = ["curl", "jq"]
+
+[hooks.post_install.env]
+PORT     = "{{inputs.port}}"
+BASE     = "{{base_url}}"
+USERNAME = "{{owner}}"
+PASSWORD = "{{secrets.webui_password}}"

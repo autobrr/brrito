@@ -38,9 +38,9 @@ Behavior:
 
 ## Database backups and rollback
 
-autobrr, qui, netronome, Sonarr, Radarr and Prowlarr migrate their database the first time a new version starts.
+autobrr, qui, netronome, Sonarr, Radarr, Prowlarr and Jellyfin migrate their database the first time a new version starts.
 
-Before changing the version of one of these apps, brrito stops the app and copies its database (plus `config.xml` for Sonarr, Radarr and Prowlarr) to `/var/lib/brrito`. Make sure `/var/lib/brrito` has enough free space for the copy. Transmission has its `settings.json` copied the same way. qBittorrent has nothing copied.
+Before changing the version of one of these apps, brrito stops the app and copies its database (plus `config.xml` for Sonarr, Radarr and Prowlarr, and `system.xml`, `network.xml` and `encoding.xml` for Jellyfin) to `/var/lib/brrito`. Make sure `/var/lib/brrito` has enough free space for the copy. Transmission has its `settings.json` copied the same way. qBittorrent has nothing copied.
 
 - If the new version fails to start, brrito restores the previous version and the copied files.
 - If the new version starts, brrito deletes the copy. Backups from the app's own web UI are still your responsibility.

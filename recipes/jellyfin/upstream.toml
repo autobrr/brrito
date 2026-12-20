@@ -1,0 +1,32 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "jellyfin/jellyfin"
+match = '^v(\d+\.\d+(?:\.\d+)?)$'
+
+# Upstream's own mirror has the tarballs, which the GitHub release does not.
+# It signs nothing and publishes no checksum file. The mirror answers a
+# hash of each file itself, from the same server as the file, which a
+# download over TLS already is. So the pin is the hash of what bump
+# downloaded.
+[prebuilt]
+amd64    = "https://repo.jellyfin.org/files/server/linux/stable/{{tag}}/amd64/jellyfin_{{version}}-amd64.tar.gz"
+arm64    = "https://repo.jellyfin.org/files/server/linux/stable/{{tag}}/arm64/jellyfin_{{version}}-arm64.tar.gz"
+checksum = ["download"]
+verify   = "none"
+
+# jellyfin-ffmpeg's portable build, which a new version of Jellyfin takes
+# the newest of. Its releases carry GitHub's digest of each asset.
+[prebuilt.extra.ffmpeg]
+from     = "github-release"
+repo     = "jellyfin/jellyfin-ffmpeg"
+match    = '^v(\d+\.\d+\.\d+-\d+)$'
+amd64    = "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/{{tag}}/jellyfin-ffmpeg_{{version}}_portable_linux64-gpl.tar.xz"
+arm64    = "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/{{tag}}/jellyfin-ffmpeg_{{version}}_portable_linuxarm64-gpl.tar.xz"
+checksum = ["github-digest"]
+verify   = "none"
+
+[image]
+tag    = "{{version}}"
+verify = "none"

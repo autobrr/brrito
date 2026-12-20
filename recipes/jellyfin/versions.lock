@@ -1,0 +1,57 @@
+schema = 1
+
+[[version]]
+version = "12.4"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://repo.jellyfin.org/files/server/linux/stable/v12.4/amd64/jellyfin_12.4-amd64.tar.gz"
+sha256 = "e835e224571ac9186eed1d2239eeb0e972ab31eb61ade44594289afc94c15875"
+
+[[version.prebuilt.extra]]
+name   = "ffmpeg"
+url    = "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz"
+sha256 = "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://repo.jellyfin.org/files/server/linux/stable/v12.4/arm64/jellyfin_12.4-arm64.tar.gz"
+sha256 = "88c81e58fabba2c58762b3cb626e0648a4127695e95d34b66ef57d4e96671de4"
+
+[[version.prebuilt.extra]]
+name   = "ffmpeg"
+url    = "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linuxarm64-gpl.tar.xz"
+sha256 = "6522585818059cc886363fb1dee86ac9b8579fec3b914337fb92974ef9eb9884"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/jellyfin/jellyfin:12.4"
+digest = "sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+
+[[version]]
+version = "12.3"
+
+[[version.prebuilt]]
+arch   = "amd64"
+url    = "https://repo.jellyfin.org/files/server/linux/stable/v12.3/amd64/jellyfin_12.3-amd64.tar.gz"
+sha256 = "24dd53e431a722efd84349d61e65cd24970e36c7911105052debd2883fd7a592"
+
+[[version.prebuilt.extra]]
+name   = "ffmpeg"
+url    = "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz"
+sha256 = "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6"
+
+[[version.prebuilt]]
+arch   = "arm64"
+url    = "https://repo.jellyfin.org/files/server/linux/stable/v12.3/arm64/jellyfin_12.3-arm64.tar.gz"
+sha256 = "04af121309cfa31a96d0ec921ea76fd2b0c5c052af2556d3108e8de7a1d416d0"
+
+[[version.prebuilt.extra]]
+name   = "ffmpeg"
+url    = "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linuxarm64-gpl.tar.xz"
+sha256 = "6522585818059cc886363fb1dee86ac9b8579fec3b914337fb92974ef9eb9884"
+
+[[version.image]]
+arch   = ["amd64", "arm64"]
+image  = "ghcr.io/jellyfin/jellyfin:12.3"
+digest = "sha256:2038fe038ab3876a80f6e7b7e0aef6607b032c7dc0c9b3ad3296d0b2eba3bbb5"

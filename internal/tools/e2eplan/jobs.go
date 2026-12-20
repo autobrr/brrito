@@ -171,6 +171,7 @@ var testMinutes = map[string]map[string]float64{
 	"TestHostUsers":            {runtimeNative: 0.2},
 	"TestInit":                 {runtimeNative: 0.7},
 	"TestInstallScript":        {runtimeNative: 0.4},
+	"TestJellyfin":             {runtimeNative: 1.3, runtimeContainer: 1.6},
 	"TestLocalPort":            {runtimeNative: 0.4, runtimeContainer: 0.7},
 	"TestNginx":                {runtimeNative: 0.6},
 	"TestNoCACertificates":     {runtimeNative: 0.7},
