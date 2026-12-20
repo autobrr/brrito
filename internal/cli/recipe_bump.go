@@ -183,6 +183,16 @@ type bumpPrebuiltJSON struct {
 	SHA256    string            `json:"sha256"`
 	Checksums []string          `json:"checksums"`
 	Verified  string            `json:"verified"`
+	Extra     []bumpExtraJSON   `json:"extra,omitzero"`
+}
+
+type bumpExtraJSON struct {
+	Name      string   `json:"name"`
+	Version   string   `json:"version"`
+	URL       string   `json:"url"`
+	SHA256    string   `json:"sha256"`
+	Checksums []string `json:"checksums"`
+	Verified  string   `json:"verified"`
 }
 
 type bumpImageJSON struct {
@@ -212,8 +222,15 @@ func (p *printer) bump(report *bump.Report, lock string) error {
 
 	for _, added := range report.Added {
 		for _, pin := range added.Prebuilt {
+			label := strings.TrimSpace(pin.Arch + " " + recipe.FormatVariants(pin.Variants))
+
 			p.line("%s: %s prebuilt %s: %s sha256 %s from %s, signature %s",
-				name, added.Version, strings.TrimSpace(pin.Arch+" "+recipe.FormatVariants(pin.Variants)), pin.URL, pin.SHA256, strings.Join(pin.Checksums, ", "), pin.Verified)
+				name, added.Version, label, pin.URL, pin.SHA256, strings.Join(pin.Checksums, ", "), pin.Verified)
+
+			for _, extra := range pin.Extras {
+				p.line("%s: %s prebuilt %s extra %s %s: %s sha256 %s from %s, signature %s",
+					name, added.Version, label, extra.Name, extra.Version, extra.URL, extra.SHA256, strings.Join(extra.Checksums, ", "), extra.Verified)
+			}
 		}
 
 		for _, pin := range added.Images {
@@ -288,7 +305,13 @@ func newBumpJSON(report *bump.Report) bumpJSON {
 		}
 
 		for _, pin := range added.Prebuilt {
-			entry.Prebuilt = append(entry.Prebuilt, bumpPrebuiltJSON{Arch: pin.Arch, Variants: pin.Variants, URL: pin.URL, SHA256: pin.SHA256, Checksums: pin.Checksums, Verified: pin.Verified})
+			prebuilt := bumpPrebuiltJSON{Arch: pin.Arch, Variants: pin.Variants, URL: pin.URL, SHA256: pin.SHA256, Checksums: pin.Checksums, Verified: pin.Verified}
+
+			for _, extra := range pin.Extras {
+				prebuilt.Extra = append(prebuilt.Extra, bumpExtraJSON{Name: extra.Name, Version: extra.Version, URL: extra.URL, SHA256: extra.SHA256, Checksums: extra.Checksums, Verified: extra.Verified})
+			}
+
+			entry.Prebuilt = append(entry.Prebuilt, prebuilt)
 		}
 
 		for _, pin := range added.Images {

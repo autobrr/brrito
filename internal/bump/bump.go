@@ -189,6 +189,16 @@ type PrebuiltPin struct {
 	Checksums []string
 	// Verified is the signature check that passed.
 	Verified string
+	// Extras are the extra downloads pinned beside this one.
+	Extras []ExtraPin
+}
+
+// ExtraPin is an extra download pinned beside an artifact, with the
+// version of the extra's own release it is of.
+type ExtraPin struct {
+	Name    string
+	Version string
+	PrebuiltPin
 }
 
 type ImagePin struct {

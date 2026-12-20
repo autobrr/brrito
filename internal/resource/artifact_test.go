@@ -247,3 +247,35 @@ func TestArtifact_State(t *testing.T) {
 	_, err = LoadArtifact(f, s, a.ID(), []byte(`{"bins":"autobrr"}`))
 	assert.ErrorContains(t, err, "could not read artifact from state: "+testLink)
 }
+
+// An artifact with extras keeps them in state, and hands them to the store.
+func TestArtifact_State_Extras(t *testing.T) {
+	f := host.NewFake()
+	s := &fakeStore{files: f}
+
+	a := release("1.92.0")
+	a.Extras = []store.Extra{{Name: "ffmpeg", URL: "https://example.com/ffmpeg.tar.xz", SHA256: "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6", Format: store.FormatTarXz}}
+
+	artifact := NewArtifact(f, s, testLink, a)
+
+	attrs, err := artifact.Attrs()
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"app": "autobrr",
+		"version": "1.92.0",
+		"url": "https://example.com/autobrr_1.92.0_linux_x86_64.tar.gz",
+		"sha256": "ca210f9516cd4232766b4f5526505faad123dc2e52510cbf83a884039b6a9420",
+		"format": "tar.gz",
+		"bins": ["autobrr", "autobrrctl"],
+		"extras": [{"name": "ffmpeg", "url": "https://example.com/ffmpeg.tar.xz", "sha256": "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6", "format": "tar.xz"}],
+		"dir": "/opt/brrito/store/autobrr/1.92.0"
+	}`, string(attrs))
+
+	loaded, err := LoadArtifact(f, s, artifact.ID(), attrs)
+	require.NoError(t, err)
+	assert.Equal(t, artifact, loaded)
+
+	require.NoError(t, loaded.Apply(t.Context()))
+	require.Len(t, s.added, 1)
+	assert.Equal(t, a.Extras, s.added[0].Extras)
+}

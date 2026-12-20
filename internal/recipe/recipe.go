@@ -351,6 +351,8 @@ func Sources() []string {
 const (
 	// FormatTarGz is a gzipped tar archive. It is the default.
 	FormatTarGz = "tar.gz"
+	// FormatTarXz is a tar archive compressed with xz.
+	FormatTarXz = "tar.xz"
 	// FormatBinary is a download that is the program itself, such as a
 	// static build.
 	FormatBinary = "binary"
@@ -358,7 +360,11 @@ const (
 
 // prebuiltFormats are the formats of a download, in the order a message
 // names them.
-var prebuiltFormats = []string{FormatTarGz, FormatBinary}
+var prebuiltFormats = []string{FormatTarGz, FormatTarXz, FormatBinary}
+
+// extraFormats are the formats of an extra download, which is always a
+// directory of files.
+var extraFormats = []string{FormatTarGz, FormatTarXz}
 
 // Prebuilt is a ready-made download per architecture, pinned in the lock file.
 type Prebuilt struct {
@@ -369,6 +375,28 @@ type Prebuilt struct {
 	// root. They are what {{bin}} holds. A download that a route with php
 	// serves can have none, when a program of the release runs it.
 	Bins []string `toml:"bins"`
+	// Extra names more downloads the app runs with, which upstream publishes
+	// apart from it, such as the build of ffmpeg Jellyfin calls. The lock
+	// pins one of each beside every download of the app, and the instance
+	// finds it unpacked in {{extra.<name>}}.
+	Extra map[string]*PrebuiltExtra `toml:"extra"`
+}
+
+// PrebuiltExtra is one extra download of a prebuilt app.
+type PrebuiltExtra struct {
+	// Format is how every download of the extra in the lock is packed.
+	// Parse fills in FormatTarGz when the recipe names none.
+	Format string `toml:"format"`
+}
+
+// ExtraNames returns the names of the prebuilt source's extra downloads,
+// sorted, and none for a recipe without a prebuilt source.
+func (s Source) ExtraNames() []string {
+	if s.Prebuilt == nil {
+		return nil
+	}
+
+	return slices.Sorted(maps.Keys(s.Prebuilt.Extra))
 }
 
 // Package is the app as an apt package from the distro's own repos, such as
@@ -914,6 +942,12 @@ func (r *Recipe) Variables() []string {
 		names = slices.DeleteFunc(names, func(name string) bool { return name == VarBin || name == VarFiles })
 	}
 
+	// The extras come with the download, so a recipe has them where it has
+	// {{files}}.
+	if slices.Contains(names, VarFiles) {
+		names = append(names, r.extraVariables()...)
+	}
+
 	if r.Route != nil {
 		names = append(names, VarBaseURL, VarRoutePath)
 
@@ -1373,8 +1407,49 @@ func (r *Recipe) validatePrebuilt() error {
 		return errors.New("source.prebuilt format binary takes one bin, the file name the download gets")
 	}
 
+	if err := r.validateExtras(); err != nil {
+		return err
+	}
+
 	return checkBins("source.prebuilt", "the download", r.Source.Prebuilt.Bins)
 }
+
+// validateExtras checks the extra downloads of the prebuilt source.
+func (r *Recipe) validateExtras() error {
+	for _, name := range r.Source.ExtraNames() {
+		extra := r.Source.Prebuilt.Extra[name]
+
+		if !rxpExtraName.MatchString(name) {
+			return errors.New("source.prebuilt extra '%s' must be named with a lowercase letter, then lowercase letters, digits and underscores, at most 32 characters", name)
+		}
+
+		if extra == nil || !slices.Contains(extraFormats, extra.Format) {
+			return errors.New("source.prebuilt extra %s format '%s' is not %s", name, extra.formatOr(), orList(extraFormats))
+		}
+	}
+
+	// A build or a custom download of the app would come without them, and
+	// the service that names one would start without it.
+	if len(r.Source.ExtraNames()) > 0 && r.Source.Build != nil {
+		return errors.New("source.prebuilt has an extra download, and a build of the recipe would have none: a recipe with [source.build] has no extras")
+	}
+
+	return nil
+}
+
+// formatOr returns the extra's format, or nothing for a table that is not
+// there.
+func (e *PrebuiltExtra) formatOr() string {
+	if e == nil {
+		return ""
+	}
+
+	return e.Format
+}
+
+// rxpExtraName is the name of an extra download, which is a directory in
+// the store and a variable of the recipe's.
+var rxpExtraName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // checkBins holds the bins of a source to plain paths relative to the root
 // they are found in, each with a file name of its own.
@@ -1412,10 +1487,21 @@ func isPlainPath(p string) bool {
 // path the image names, unless the recipe mounts it at its own.
 func (r *Recipe) hostVariables() []string {
 	if r.Source.Image.AtItsPath() {
-		return []string{VarBin, VarFiles, VarHome}
+		return append([]string{VarBin, VarFiles, VarHome}, r.extraVariables()...)
 	}
 
-	return []string{VarBin, VarFiles, VarConfigDir, VarHome}
+	return append([]string{VarBin, VarFiles, VarConfigDir, VarHome}, r.extraVariables()...)
+}
+
+// extraVariables returns the variables of the prebuilt source's extra
+// downloads.
+func (r *Recipe) extraVariables() []string {
+	names := r.Source.ExtraNames()
+	for n, name := range names {
+		names[n] = VarExtra(name)
+	}
+
+	return names
 }
 
 // validateImage checks the image an app can run from, and what the container
@@ -2594,7 +2680,7 @@ func (r *Recipe) validateText(text string, more ...string) error {
 // hook. The directories of a download are the variables a source lacks, and
 // only the service, which is the download's own, can name them.
 func (r *Recipe) validateShared(names []string) error {
-	for _, name := range []string{VarBin, VarFiles} {
+	for _, name := range append([]string{VarBin, VarFiles}, r.extraVariables()...) {
 		if r.Source.Image != nil && slices.Contains(names, name) {
 			return errors.New("variable '%s' is the directory of a download, which an install from the image does not have", name)
 		}

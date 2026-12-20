@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bufio"
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
@@ -125,8 +126,11 @@ func decompress(r io.Reader, compression string) (io.Reader, error) {
 		return gz, nil
 	case CompressionXz:
 		// Go has no xz of its own, and the xz program would hand its output
-		// to brrito through memory or a file as large as the source.
-		reader, err := xz.NewReader(r)
+		// to brrito through memory or a file as large as the source. The
+		// reader reads its input a few bytes at a time, which from a file
+		// is a system call each: buffered, jellyfin-ffmpeg's 60 MB unpack
+		// in 8 seconds and not 50.
+		reader, err := xz.NewReader(bufio.NewReaderSize(r, 64<<10))
 		if err != nil {
 			return nil, errors.Wrap(err, "could not read archive")
 		}

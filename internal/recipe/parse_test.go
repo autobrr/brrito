@@ -832,7 +832,7 @@ func TestParse_Errors(t *testing.T) {
 		{
 			name:    "format_unknown",
 			edit:    replace("recipe.toml", `bins = ["autobrr", "autobrrctl"]`, "format = \"zip\"\nbins = [\"autobrr\", \"autobrrctl\"]"),
-			wantErr: "source.prebuilt format 'zip' is not tar.gz or binary",
+			wantErr: "source.prebuilt format 'zip' is not tar.gz, tar.xz or binary",
 		},
 		{
 			// The download becomes the bin, so there is one.

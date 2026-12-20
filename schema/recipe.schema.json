@@ -707,6 +707,36 @@
               },
               "type": "array"
             },
+            "extra": {
+              "additionalProperties": {
+                "additionalProperties": false,
+                "description": "PrebuiltExtra is one extra download of a prebuilt app.",
+                "properties": {
+                  "format": {
+                    "anyOf": [
+                      {
+                        "const": ""
+                      },
+                      {
+                        "enum": [
+                          "tar.gz",
+                          "tar.xz"
+                        ]
+                      }
+                    ],
+                    "description": "Format is how every download of the extra in the lock is packed. Parse fills in FormatTarGz when the recipe names none.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "description": "Extra names more downloads the app runs with, which upstream publishes apart from it, such as the build of ffmpeg Jellyfin calls. The lock pins one of each beside every download of the app, and the instance finds it unpacked in {{extra.<name>}}.",
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "type": "string"
+              },
+              "type": "object"
+            },
             "format": {
               "anyOf": [
                 {
@@ -715,6 +745,7 @@
                 {
                   "enum": [
                     "tar.gz",
+                    "tar.xz",
                     "binary"
                   ]
                 }

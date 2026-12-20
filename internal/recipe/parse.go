@@ -106,6 +106,14 @@ func parseRecipe(fsys fs.FS) (*Recipe, error) {
 		r.Source.Prebuilt.Format = FormatTarGz
 	}
 
+	if r.Source.Prebuilt != nil {
+		for _, extra := range r.Source.Prebuilt.Extra {
+			if extra != nil && extra.Format == "" {
+				extra.Format = FormatTarGz
+			}
+		}
+	}
+
 	for name, s := range r.Secrets {
 		if s.Form == "" {
 			s.Form = secret.FormPlain

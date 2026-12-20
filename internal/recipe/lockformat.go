@@ -16,7 +16,8 @@ import (
 // this form holds only what changed.
 //
 // The form: schema first, then the versions in the lock's own order, each
-// with its downloads, then its images, then its builds. Downloads go by
+// with its downloads, each download followed by its extras in name order,
+// then its images, then its builds. Downloads go by
 // variant values and then architecture, images and builds by variant
 // values, and the values of a variant in the order the recipe lists them.
 // Every table has its keys in a fixed order, with the = signs lined up, and
@@ -42,6 +43,14 @@ func (l *Lock) Format(variants map[string]Variant) []byte {
 				{"url", tomlString(a.URL)},
 				{"sha256", tomlString(a.SHA256)},
 			})
+
+			for _, extra := range slices.SortedFunc(slices.Values(a.Extra), func(x, y ArtifactExtra) int { return cmp.Compare(x.Name, y.Name) }) {
+				w.table("[[version.prebuilt.extra]]", []keyValue{
+					{"name", tomlString(extra.Name)},
+					{"url", tomlString(extra.URL)},
+					{"sha256", tomlString(extra.SHA256)},
+				})
+			}
 		}
 
 		for _, i := range sortedImages(v.Images, variants) {

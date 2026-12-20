@@ -165,6 +165,63 @@ type Prebuilt struct {
 	Signature   string `toml:"signature"`
 	Certificate string `toml:"certificate"`
 	Signer
+	// Extra is how each extra download the recipe's prebuilt source names
+	// is found, by its name.
+	Extra map[string]*Extra `toml:"extra"`
+}
+
+// Extra is how an extra download of a version is found: the newest release
+// of its own repository that has been out for its wait, at the time bump
+// pins the version. It moves with the app's versions and never on its own,
+// so a version once pinned keeps its extras. Its URLs are templates of the
+// extra's own release: {{version}} and {{tag}} are the extra's.
+type Extra struct {
+	From string `toml:"from"`
+	// Repo is the GitHub repository, as owner/name.
+	Repo string `toml:"repo"`
+	// Match is what a tag has to be to be read at all, and its first group
+	// is the extra's version. It has no group named for a variant.
+	Match   string          `toml:"match"`
+	Channel string          `toml:"channel"`
+	Wait    recipe.Duration `toml:"wait"`
+
+	AMD64        string   `toml:"amd64"`
+	ARM64        string   `toml:"arm64"`
+	Checksum     []string `toml:"checksum"`
+	ChecksumFile string   `toml:"checksum_file"`
+	Verify       string   `toml:"verify"`
+
+	track    *Track
+	prebuilt *Prebuilt
+}
+
+// Track returns the extra as a track of its repository, which bump reads
+// its releases by. Parse made it.
+func (e *Extra) Track() *Track {
+	return e.track
+}
+
+// Prebuilt returns how the extra's downloads are found and checked. Parse
+// made it.
+func (e *Extra) Prebuilt() *Prebuilt {
+	return e.prebuilt
+}
+
+func (e *Extra) validate(r *recipe.Recipe) error {
+	e.track = &Track{From: e.From, Repo: e.Repo, Match: e.Match, Channel: e.Channel, Wait: e.Wait}
+	e.prebuilt = &Prebuilt{AMD64: e.AMD64, ARM64: e.ARM64, Checksum: e.Checksum, ChecksumFile: e.ChecksumFile, Verify: e.Verify}
+
+	if err := e.track.validate(r); err != nil {
+		return err
+	}
+
+	// A variant's value is the app's, which its tag says and the extra's
+	// does not.
+	if names := e.track.Variants(); len(names) > 0 {
+		return errors.New("match '%s' has a group named %s: an extra follows no variant", e.Match, names[0])
+	}
+
+	return e.prebuilt.validateDownloads(r, e.track)
 }
 
 // Image is how a version's image is found and checked. The repository is
@@ -461,6 +518,16 @@ func (u *Upstream) validateKinds(r *recipe.Recipe, t *Track) error {
 }
 
 func (p *Prebuilt) validate(r *recipe.Recipe, t *Track) error {
+	if err := p.validateDownloads(r, t); err != nil {
+		return err
+	}
+
+	return p.validateExtras(r)
+}
+
+// validateDownloads checks how the downloads of a version are found, and
+// what they are checked against.
+func (p *Prebuilt) validateDownloads(r *recipe.Recipe, t *Track) error {
 	for _, arch := range architectures {
 		if p.URL(arch) == "" {
 			return errors.New("no URL for %s", arch)
@@ -476,6 +543,35 @@ func (p *Prebuilt) validate(r *recipe.Recipe, t *Track) error {
 	}
 
 	return p.validateVerify(r, t)
+}
+
+// validateExtras holds the extras to those the recipe's prebuilt source
+// names: one way to find each, and none for an extra it does not name.
+func (p *Prebuilt) validateExtras(r *recipe.Recipe) error {
+	names := r.Source.ExtraNames()
+
+	for _, name := range slices.Sorted(maps.Keys(p.Extra)) {
+		if !slices.Contains(names, name) {
+			return errors.New("extra %s is not one source.prebuilt names", name)
+		}
+
+		extra := p.Extra[name]
+		if extra == nil {
+			return errors.New("extra %s is empty", name)
+		}
+
+		if err := extra.validate(r); err != nil {
+			return errors.Wrap(err, "extra %s", name)
+		}
+	}
+
+	for _, name := range names {
+		if _, ok := p.Extra[name]; !ok {
+			return errors.New("no [prebuilt.extra.%s], and source.prebuilt names it: say how its downloads are found", name)
+		}
+	}
+
+	return nil
 }
 
 func (p *Prebuilt) validateChecksum(r *recipe.Recipe, t *Track) error {

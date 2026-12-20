@@ -162,6 +162,30 @@ type Artifact struct {
 	URL string `toml:"url"`
 	// SHA256 is the hash of the download, in lowercase hex.
 	SHA256 string `toml:"sha256"`
+	// Extra holds one download for each extra the recipe's prebuilt source
+	// names, for the same architecture, which the app runs with.
+	Extra []ArtifactExtra `toml:"extra"`
+}
+
+// ArtifactExtra is one extra download of an artifact, pinned by its hash.
+type ArtifactExtra struct {
+	// Name is the extra of the recipe's prebuilt source it is.
+	Name string `toml:"name"`
+	// URL is where the download is, over https.
+	URL string `toml:"url"`
+	// SHA256 is the hash of the download, in lowercase hex.
+	SHA256 string `toml:"sha256"`
+}
+
+// FindExtra returns the artifact's extra of a name.
+func (a Artifact) FindExtra(name string) (ArtifactExtra, bool) {
+	for _, extra := range a.Extra {
+		if extra.Name == name {
+			return extra, true
+		}
+	}
+
+	return ArtifactExtra{}, false
 }
 
 // LockImage is one image, pinned by its digest.
@@ -767,12 +791,71 @@ func (a Artifact) validate(r *Recipe) error {
 	// The store takes the format from the recipe and not from the URL. A
 	// recipe that left the format out for a bare binary would fail at
 	// install, so the lock is held to the suffix the format has.
-	if r.Source.Prebuilt != nil && r.Source.Prebuilt.Format == FormatTarGz && !isTarGz(u.Path) {
-		return errors.New("%s url '%s' is not a .tar.gz or .tgz: set format = \"binary\" in source.prebuilt for a download that is the program itself", label, a.URL)
+	if r.Source.Prebuilt != nil {
+		switch format := r.Source.Prebuilt.Format; {
+		case format == FormatTarGz && !isTarGz(u.Path):
+			return errors.New("%s url '%s' is not a .tar.gz or .tgz: set format = \"binary\" in source.prebuilt for a download that is the program itself", label, a.URL)
+		case format == FormatTarXz && !strings.HasSuffix(u.Path, ".tar.xz"):
+			return errors.New("%s url '%s' is not a .tar.xz, which source.prebuilt format says", label, a.URL)
+		}
 	}
 
 	if !rxpSHA256.MatchString(a.SHA256) {
 		return errors.New("%s sha256 must be 64 lowercase hex characters", label)
+	}
+
+	return a.validateExtras(r, label)
+}
+
+// validateExtras holds the artifact to one download of each extra the
+// recipe names, and none it does not: the engine installs the artifact with
+// all of them, and a service that names one would start without it.
+func (a Artifact) validateExtras(r *Recipe, label string) error {
+	names := r.Source.ExtraNames()
+
+	for n, extra := range a.Extra {
+		if !slices.Contains(names, extra.Name) {
+			return errors.New("%s artifact has extra '%s', which source.prebuilt does not name", label, extra.Name)
+		}
+
+		if slices.ContainsFunc(a.Extra[:n], func(other ArtifactExtra) bool { return other.Name == extra.Name }) {
+			return errors.New("%s artifact lists extra %s twice", label, extra.Name)
+		}
+
+		if err := extra.validate(r.Source.Prebuilt.Extra[extra.Name].Format); err != nil {
+			return errors.Wrap(err, "%s artifact", label)
+		}
+	}
+
+	for _, name := range names {
+		if _, ok := a.FindExtra(name); !ok {
+			return errors.New("%s artifact has no extra %s, which source.prebuilt names", label, name)
+		}
+	}
+
+	return nil
+}
+
+func (e ArtifactExtra) validate(format string) error {
+	u, err := url.Parse(e.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("extra %s url '%s' is not an https url", e.Name, e.URL)
+	}
+
+	// The error leaves the URL out, since what it holds is a secret.
+	if u.User != nil {
+		return errors.New("extra %s url must not hold a user or a password", e.Name)
+	}
+
+	switch {
+	case format == FormatTarGz && !isTarGz(u.Path):
+		return errors.New("extra %s url '%s' is not a .tar.gz or .tgz, which its format says", e.Name, e.URL)
+	case format == FormatTarXz && !strings.HasSuffix(u.Path, ".tar.xz"):
+		return errors.New("extra %s url '%s' is not a .tar.xz, which its format says", e.Name, e.URL)
+	}
+
+	if !rxpSHA256.MatchString(e.SHA256) {
+		return errors.New("extra %s sha256 must be 64 lowercase hex characters", e.Name)
 	}
 
 	return nil
