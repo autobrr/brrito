@@ -1,0 +1,18 @@
+schema = 1
+
+[[track]]
+from  = "github-release"
+repo  = "autobrr/netronome"
+match = '^v(\d+\.\d+\.\d+)$'
+
+# The amd64 archive says x86_64. netronome signs nothing.
+[prebuilt]
+amd64         = "https://github.com/autobrr/netronome/releases/download/{{tag}}/netronome_{{version}}_linux_x86_64.tar.gz"
+arm64         = "https://github.com/autobrr/netronome/releases/download/{{tag}}/netronome_{{version}}_linux_arm64.tar.gz"
+checksum      = ["file", "github-digest"]
+checksum_file = "https://github.com/autobrr/netronome/releases/download/{{tag}}/checksums.txt"
+verify        = "none"
+
+[image]
+tag    = "{{tag}}"
+verify = "none"

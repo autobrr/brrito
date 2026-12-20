@@ -12,7 +12,7 @@ brrito is a successor to [swizzin](https://github.com/swizzin/swizzin)'s `box`, 
 > - There are no support guarantees.
 > - Test only on a throwaway VM or test box.
 >
-> brrito currently installs twelve apps (autobrr, qBittorrent, rTorrent, ruTorrent, Transmission, Deluge, Sonarr, Radarr, Prowlarr, qui, nginx and Caddy) and Podman as the container runtime.
+> brrito currently installs thirteen apps (autobrr, qBittorrent, rTorrent, ruTorrent, Transmission, Deluge, Sonarr, Radarr, Prowlarr, qui, netronome, nginx and Caddy) and Podman as the container runtime.
 
 ## Goals
 
