@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "run": 51759315356,
-  "url": "https://github.com/autobrr/brrito/actions/runs/51759315356",
+  "run": 51922929236,
+  "url": "https://github.com/autobrr/brrito/actions/runs/51922929236",
   "commit": "32be28f4b3b21237649e596528930d0141828c1d",
-  "date": "2026-12-25",
+  "date": "2026-12-26",
   "recipes": [
     {
       "name": "autobrr",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "caddy",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "deluge",
       "default": "build",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "jellyfin",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "netronome",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "nginx",
@@ -43,42 +43,42 @@
     {
       "name": "prowlarr",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "qbittorrent",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "qui",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "radarr",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "rtorrent",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "rutorrent",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "sonarr",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     },
     {
       "name": "transmission",
       "default": "prebuilt",
-      "level": "New"
+      "level": "Tested"
     }
   ],
   "cells": [
@@ -88,7 +88,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 37
+      "seconds": 36.5
     },
     {
       "recipe": "autobrr",
@@ -104,7 +104,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 45.3
+      "seconds": 42.5
     },
     {
       "recipe": "autobrr",
@@ -112,7 +112,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 42.6
+      "seconds": 30.3
     },
     {
       "recipe": "autobrr",
@@ -120,7 +120,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 45.2
+      "seconds": 35.2
     },
     {
       "recipe": "autobrr",
@@ -136,7 +136,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 43.7
+      "seconds": 41
     },
     {
       "recipe": "autobrr",
@@ -144,7 +144,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 45.7
+      "seconds": 52
     },
     {
       "recipe": "autobrr",
@@ -152,7 +152,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 47.5
+      "seconds": 43.1
     },
     {
       "recipe": "autobrr",
@@ -160,7 +160,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 53.8
+      "seconds": 75
     },
     {
       "recipe": "autobrr",
@@ -168,7 +168,7 @@
       "arch": "arm64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 34.7
+      "seconds": 39.5
     },
     {
       "recipe": "autobrr",
@@ -176,7 +176,7 @@
       "arch": "arm64",
       "source": "image",
       "result": "pass",
-      "seconds": 29.8
+      "seconds": 39.1
     },
     {
       "recipe": "caddy",
@@ -184,7 +184,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 14.4
+      "seconds": 11
     },
     {
       "recipe": "caddy",
@@ -192,7 +192,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 14.5
+      "seconds": 13.9
     },
     {
       "recipe": "caddy",
@@ -200,7 +200,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 7
+      "seconds": 4.9
     },
     {
       "recipe": "caddy",
@@ -216,7 +216,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 9.7
+      "seconds": 7.1
     },
     {
       "recipe": "caddy",
@@ -224,7 +224,7 @@
       "arch": "arm64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 6.6
+      "seconds": 8.8
     },
     {
       "recipe": "deluge",
@@ -240,7 +240,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 51.6
+      "seconds": 50.8
     },
     {
       "recipe": "deluge",
@@ -255,163 +255,67 @@
       "release": "ubuntu-24.04",
       "arch": "amd64",
       "source": "image",
-      "result": "pass",
-      "seconds": 72.4
-    },
-    {
-      "recipe": "deluge",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 74.9
-    },
-    {
-      "recipe": "deluge",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 39
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 121.8
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 113.1
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 100.7
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 130
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 154.3
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 114.1
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 126.1
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 121
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 85.9
-    },
-    {
-      "recipe": "jellyfin",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 71.1
-    },
-    {
-      "recipe": "netronome",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 56.7
-    },
-    {
-      "recipe": "netronome",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "netronome",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 60
-    },
-    {
-      "recipe": "netronome",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 41.1
-    },
-    {
-      "recipe": "netronome",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
       "result": "pass",
       "seconds": 77.1
     },
     {
-      "recipe": "netronome",
+      "recipe": "deluge",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 89.2
+    },
+    {
+      "recipe": "deluge",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 64
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 137.5
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 124.7
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 104.6
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 103.8
+    },
+    {
+      "recipe": "jellyfin",
       "release": "ubuntu-22.04",
       "arch": "amd64",
       "source": "image",
@@ -419,572 +323,668 @@
       "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
     },
     {
-      "recipe": "netronome",
+      "recipe": "jellyfin",
       "release": "ubuntu-24.04",
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 61.5
+      "seconds": 114.4
     },
     {
-      "recipe": "netronome",
+      "recipe": "jellyfin",
       "release": "ubuntu-24.04",
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 45.6
+      "seconds": 136.7
     },
     {
-      "recipe": "netronome",
+      "recipe": "jellyfin",
       "release": "ubuntu-26.04",
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 65.9
+      "seconds": 136
     },
     {
-      "recipe": "netronome",
+      "recipe": "jellyfin",
       "release": "ubuntu-26.04",
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 55.8
+      "seconds": 140.3
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 111.3
+    },
+    {
+      "recipe": "jellyfin",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 93
+    },
+    {
+      "recipe": "netronome",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 48.9
+    },
+    {
+      "recipe": "netronome",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
     },
     {
       "recipe": "netronome",
       "release": "debian-13",
-      "arch": "arm64",
+      "arch": "amd64",
       "source": "prebuilt",
+      "result": "pass",
+      "seconds": 61.7
+    },
+    {
+      "recipe": "netronome",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
       "result": "pass",
       "seconds": 46.3
     },
     {
       "recipe": "netronome",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 36.7
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 58.5
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 73.4
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 78.1
-    },
-    {
-      "recipe": "prowlarr",
       "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 78.9
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 77.8
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 105.5
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 79.3
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 99.6
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 53.8
-    },
-    {
-      "recipe": "prowlarr",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 63
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 25.7
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 30.1
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 34
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 33.8
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 32.6
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 45.3
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 29.4
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 51.6
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 22.6
-    },
-    {
-      "recipe": "qbittorrent",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 27.6
-    },
-    {
-      "recipe": "qui",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 37.8
-    },
-    {
-      "recipe": "qui",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "qui",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 44.4
-    },
-    {
-      "recipe": "qui",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 32.8
-    },
-    {
-      "recipe": "qui",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 43.7
-    },
-    {
-      "recipe": "qui",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "qui",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 36.3
-    },
-    {
-      "recipe": "qui",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 42.3
-    },
-    {
-      "recipe": "qui",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 45.3
-    },
-    {
-      "recipe": "qui",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 48.5
-    },
-    {
-      "recipe": "qui",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 34.7
-    },
-    {
-      "recipe": "qui",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 28.1
-    },
-    {
-      "recipe": "radarr",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 42.3
-    },
-    {
-      "recipe": "radarr",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "radarr",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 38
-    },
-    {
-      "recipe": "radarr",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 56
-    },
-    {
-      "recipe": "radarr",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 44.7
-    },
-    {
-      "recipe": "radarr",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "radarr",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 43.9
-    },
-    {
-      "recipe": "radarr",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 62.4
-    },
-    {
-      "recipe": "radarr",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 46.2
-    },
-    {
-      "recipe": "radarr",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 68.7
-    },
-    {
-      "recipe": "radarr",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 25
-    },
-    {
-      "recipe": "radarr",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 43.8
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 14.8
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 19.9
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 17.3
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 14.9
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "unsupported",
-      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 12.4
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "ubuntu-24.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 22.5
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 13.7
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "ubuntu-26.04",
-      "arch": "amd64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 25.7
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 11.1
-    },
-    {
-      "recipe": "rtorrent",
-      "release": "debian-13",
-      "arch": "arm64",
-      "source": "image",
-      "result": "pass",
-      "seconds": 16.2
-    },
-    {
-      "recipe": "rutorrent",
-      "release": "debian-12",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 51.4
-    },
-    {
-      "recipe": "rutorrent",
-      "release": "debian-13",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 63.5
-    },
-    {
-      "recipe": "rutorrent",
-      "release": "ubuntu-22.04",
-      "arch": "amd64",
-      "source": "prebuilt",
-      "result": "pass",
-      "seconds": 79.9
-    },
-    {
-      "recipe": "rutorrent",
-      "release": "ubuntu-24.04",
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
       "seconds": 62.7
     },
     {
+      "recipe": "netronome",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "netronome",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 62
+    },
+    {
+      "recipe": "netronome",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 54.4
+    },
+    {
+      "recipe": "netronome",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 65.5
+    },
+    {
+      "recipe": "netronome",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 64
+    },
+    {
+      "recipe": "netronome",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 53.5
+    },
+    {
+      "recipe": "netronome",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 44.1
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 76.3
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 74.8
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 81.5
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 64.2
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 66.9
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 104.8
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 85.1
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 111.4
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 61.7
+    },
+    {
+      "recipe": "prowlarr",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 80.9
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 24.5
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 24
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 31.6
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 22
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 26.8
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 53
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 29.2
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 62.4
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 20.7
+    },
+    {
+      "recipe": "qbittorrent",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 38.1
+    },
+    {
+      "recipe": "qui",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 35.8
+    },
+    {
+      "recipe": "qui",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "qui",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 41.3
+    },
+    {
+      "recipe": "qui",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 31.7
+    },
+    {
+      "recipe": "qui",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 42.1
+    },
+    {
+      "recipe": "qui",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "qui",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 45
+    },
+    {
+      "recipe": "qui",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 48.3
+    },
+    {
+      "recipe": "qui",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 49.5
+    },
+    {
+      "recipe": "qui",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 58.6
+    },
+    {
+      "recipe": "qui",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 38.3
+    },
+    {
+      "recipe": "qui",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 37.7
+    },
+    {
+      "recipe": "radarr",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 28.4
+    },
+    {
+      "recipe": "radarr",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "radarr",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 49.9
+    },
+    {
+      "recipe": "radarr",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 52.8
+    },
+    {
+      "recipe": "radarr",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 36.2
+    },
+    {
+      "recipe": "radarr",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "radarr",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 39.1
+    },
+    {
+      "recipe": "radarr",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 78.5
+    },
+    {
+      "recipe": "radarr",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 52.1
+    },
+    {
+      "recipe": "radarr",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 85.2
+    },
+    {
+      "recipe": "radarr",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 35.8
+    },
+    {
+      "recipe": "radarr",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 59.8
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 16.2
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 4.3, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 19.1
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 18.9
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 9.6
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "unsupported",
+      "reason": "it ships Podman 3.4, and brrito runs containers through Quadlet, which came with Podman 4.4"
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 11.7
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 26.6
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 15.3
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "ubuntu-26.04",
+      "arch": "amd64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 34.7
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 12.7
+    },
+    {
+      "recipe": "rtorrent",
+      "release": "debian-13",
+      "arch": "arm64",
+      "source": "image",
+      "result": "pass",
+      "seconds": 21
+    },
+    {
+      "recipe": "rutorrent",
+      "release": "debian-12",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 52.8
+    },
+    {
+      "recipe": "rutorrent",
+      "release": "debian-13",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 62.5
+    },
+    {
+      "recipe": "rutorrent",
+      "release": "ubuntu-22.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 56.9
+    },
+    {
+      "recipe": "rutorrent",
+      "release": "ubuntu-24.04",
+      "arch": "amd64",
+      "source": "prebuilt",
+      "result": "pass",
+      "seconds": 71.6
+    },
+    {
       "recipe": "rutorrent",
       "release": "ubuntu-26.04",
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 75.9
+      "seconds": 78.9
     },
     {
       "recipe": "rutorrent",
@@ -992,7 +992,7 @@
       "arch": "arm64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 40.4
+      "seconds": 50.9
     },
     {
       "recipe": "sonarr",
@@ -1000,7 +1000,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 72.5
+      "seconds": 69.8
     },
     {
       "recipe": "sonarr",
@@ -1016,7 +1016,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 77.3
+      "seconds": 86.5
     },
     {
       "recipe": "sonarr",
@@ -1024,7 +1024,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 73.2
+      "seconds": 65.3
     },
     {
       "recipe": "sonarr",
@@ -1032,7 +1032,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 80.6
+      "seconds": 56.2
     },
     {
       "recipe": "sonarr",
@@ -1048,7 +1048,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 82.7
+      "seconds": 71.8
     },
     {
       "recipe": "sonarr",
@@ -1056,7 +1056,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 80.7
+      "seconds": 100.4
     },
     {
       "recipe": "sonarr",
@@ -1064,7 +1064,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 76.5
+      "seconds": 86.9
     },
     {
       "recipe": "sonarr",
@@ -1072,7 +1072,7 @@
       "arch": "amd64",
       "source": "image",
       "result": "pass",
-      "seconds": 88
+      "seconds": 103.6
     },
     {
       "recipe": "sonarr",
@@ -1080,7 +1080,7 @@
       "arch": "arm64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 56.1
+      "seconds": 67.1
     },
     {
       "recipe": "sonarr",
@@ -1088,7 +1088,7 @@
       "arch": "arm64",
       "source": "image",
       "result": "pass",
-      "seconds": 57.2
+      "seconds": 80.8
     },
     {
       "recipe": "transmission",
@@ -1096,7 +1096,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 42.3
+      "seconds": 36.7
     },
     {
       "recipe": "transmission",
@@ -1112,7 +1112,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 43.7
+      "seconds": 36.5
     },
     {
       "recipe": "transmission",
@@ -1120,7 +1120,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 43.2
+      "seconds": 46.2
     },
     {
       "recipe": "transmission",
@@ -1128,7 +1128,7 @@
       "arch": "amd64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 39.3
+      "seconds": 45.7
     },
     {
       "recipe": "transmission",
@@ -1136,7 +1136,10 @@
       "arch": "arm64",
       "source": "prebuilt",
       "result": "pass",
-      "seconds": 34.9
+      "seconds": 39.4
     }
+  ],
+  "failed_jobs": [
+    "ci / e2e (ubuntu-24.04, container)"
   ]
 }
