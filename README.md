@@ -1,6 +1,6 @@
 # brrito nightly status
 
-The nightly [run 52083732708](https://github.com/autobrr/brrito/actions/runs/52083732708) of 2026-12-27 on `32be28f`: 112 cells passed, 0 failed (0 upstream, 0 brrito), 0 not run, and 20 where the recipe does not install.
+The nightly [run 52269446357](https://github.com/autobrr/brrito/actions/runs/52269446357) of 2026-12-28 on `32be28f`: 112 cells passed, 0 failed (0 upstream, 0 brrito), 0 not run, and 20 where the recipe does not install.
 
 Each cell is a recipe from one source on one release and architecture, taken through `TestRecipe`'s life cycle on a machine of its own: installed from its previous pin, upgraded, routed behind nginx, restarted, repaired, applied again and removed. `status.json` has the same cells, and `runs/` the last 30 runs. This branch shares no history with `main`, and the nightly workflow commits to it each night.
 
@@ -26,10 +26,6 @@ A failure is upstream's when a step that downloads, pulls or runs apt failed wit
 
 Levels come from the last seven runs: **Tested**, every cell the recipe supports passed in each. **Unstable**, some cell failed or was not run, and the default source passed in the two newest. **Failing**, the default source failed on some release in one of the two newest. **New**, fewer than seven runs have seen the recipe. A failure upstream caused counts, since the recipe fails for its users either way.
 
-## Failed jobs
-
-- ci / e2e (debian-13-vm, container)
-
 ## Not in the table
 
 - nginx: TestRecipe runs the prebuilt and image sources, and nginx has neither. Its own e2e tests run in the nightly.
@@ -39,6 +35,7 @@ Levels come from the last seven runs: **Tested**, every cell the recipe supports
 
 | Date | Run | Commit | Passed | Failed | Not run |
 |---|---|---|---|---|---|
+| 2026-12-28 | [run 52269446357](https://github.com/autobrr/brrito/actions/runs/52269446357) | `32be28f` | 112 | 0 | 0 |
 | 2026-12-27 | [run 52083732708](https://github.com/autobrr/brrito/actions/runs/52083732708) | `32be28f` | 112 | 0 | 0 |
 | 2026-12-26 | [run 51922929236](https://github.com/autobrr/brrito/actions/runs/51922929236) | `32be28f` | 112 | 0 | 0 |
 | 2026-12-25 | [run 51759315356](https://github.com/autobrr/brrito/actions/runs/51759315356) | `32be28f` | 112 | 0 | 0 |
