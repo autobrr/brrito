@@ -1,6 +1,6 @@
 # brrito nightly status
 
-The nightly [run 53121243648](https://github.com/autobrr/brrito/actions/runs/53121243648) of 2027-01-01 on `32be28f`: 112 cells passed, 0 failed (0 upstream, 0 brrito), 0 not run, and 20 where the recipe does not install.
+The nightly [run 53276328709](https://github.com/autobrr/brrito/actions/runs/53276328709) of 2027-01-02 on `3f539b7`: 112 cells passed, 0 failed (0 upstream, 0 brrito), 0 not run, and 20 where the recipe does not install.
 
 Each cell is a recipe from one source on one release and architecture, taken through `TestRecipe`'s life cycle on a machine of its own: installed from its previous pin, upgraded, routed behind nginx, restarted, repaired, applied again and removed. `status.json` has the same cells, and `runs/` the last 30 runs. This branch shares no history with `main`, and the nightly workflow commits to it each night.
 
@@ -35,6 +35,7 @@ Levels come from the last seven runs: **Tested**, every cell the recipe supports
 
 | Date | Run | Commit | Passed | Failed | Not run |
 |---|---|---|---|---|---|
+| 2027-01-02 | [run 53276328709](https://github.com/autobrr/brrito/actions/runs/53276328709) | `3f539b7` | 112 | 0 | 0 |
 | 2027-01-01 | [run 53121243648](https://github.com/autobrr/brrito/actions/runs/53121243648) | `32be28f` | 112 | 0 | 0 |
 | 2026-12-31 | [run 52939376910](https://github.com/autobrr/brrito/actions/runs/52939376910) | `32be28f` | 112 | 0 | 0 |
 | 2026-12-30 | [run 52719880852](https://github.com/autobrr/brrito/actions/runs/52719880852) | `32be28f` | 112 | 0 | 0 |
